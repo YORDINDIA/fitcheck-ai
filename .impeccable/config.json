@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-02T20:48:08.373Z",
+        "reason": "repository design system: Inter is intentionally used for product UI and body text, while Manrope and display faces provide marketing personality"
+      }
+    ]
+  }
+}

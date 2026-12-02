@@ -5,6 +5,7 @@ import { ArrowRight, Calendar, Clock } from 'lucide-react'
 import { BlogImage } from '@/components/blog/BlogImage'
 import { CrayonBox, CrayonButton, CrayonLink } from '@/components/crayon/CrayonPrimitives'
 import { AnimatedSection } from '@/components/landing/AnimatedSection'
+import { buildCollectionPageSchema } from '@/components/seo/JsonLd'
 import SEO from '@/components/seo/SEO'
 import { InfiniteScrollSentinel } from '@/components/ui/infinite-scroll-sentinel'
 import { useBlogCategories } from '@/hooks/useBlog'
@@ -55,6 +56,23 @@ export default function BlogIndexPage() {
     enabled: !categoryIsResolving && !categoryIsInvalid,
   })
 
+  const noIndex = Boolean(searchQuery || categoryIsInvalid)
+  const canonicalPath = category && !categoryIsInvalid ? `/blog/category/${category}` : '/blog'
+  const collectionSchema = posts.length
+    ? buildCollectionPageSchema({
+        name: category ? `${categoryFilter || category} | FitCheck AI Blog` : 'Style & Wardrobe Blog | FitCheck AI',
+        url: `https://fitcheckaiapp.com${canonicalPath}`,
+        description: category
+          ? `${categoryFilter || category} articles on digital closets, AI outfit planning, and style from FitCheck AI.`
+          : 'Guides on digital closets, AI outfit planning, virtual try-on, cost-per-wear, and getting more from clothes you own.',
+        items: posts.slice(0, 12).map((post) => ({
+          name: post.title,
+          url: `https://fitcheckaiapp.com/blog/${post.slug}`,
+          image: post.featured_image_url,
+        })),
+      })
+    : undefined
+
   const handleSearchSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setSearchParams((prev) => {
@@ -86,7 +104,9 @@ export default function BlogIndexPage() {
             ? `${categoryFilter || category} articles on digital closets, AI outfit planning, and style from FitCheck AI.`
             : 'Guides on digital closets, AI outfit planning, virtual try-on, cost-per-wear, and getting more from clothes you own.'
         }
-        canonicalUrl={`https://fitcheckaiapp.com/blog${category ? `/category/${category}` : ''}`}
+        canonicalUrl={`https://fitcheckaiapp.com${canonicalPath}`}
+        noIndex={noIndex}
+        jsonLd={collectionSchema}
         keywords="wardrobe blog, AI fashion tips, digital closet guides, outfit planning"
       />
 
