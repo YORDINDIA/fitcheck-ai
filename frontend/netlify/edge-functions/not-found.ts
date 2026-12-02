@@ -48,7 +48,6 @@ const KNOWN_PREFIXES = [
   '/recommendations',
   '/try-on',
   '/photoshoot',
-  '/gamification',
   '/profile',
   '/settings',
   '/auth/',
@@ -58,6 +57,10 @@ const KNOWN_PREFIXES = [
   '/.netlify/',
   '/assets/',
 ]
+
+// Gift claim pages are public. og-tags.ts serves them with OG tags and calls
+// next() for them, so they must pass here too. Same shape as og-tags' match.
+const GIFT_PATH = /^\/gift\/[a-f0-9-]+$/i
 
 const CRAWLER_USER_AGENTS = [
   'facebookexternalhit',
@@ -105,6 +108,7 @@ function isKnownPath(pathname: string): boolean {
   const clean = pathname.replace(/\/+$/, '') || '/'
   if (EXACT_PUBLIC.has(clean) || EXACT_PUBLIC.has(pathname)) return true
   if (KNOWN_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return true
+  if (GIFT_PATH.test(pathname)) return true
   if (pathname === '/index.html' || pathname === '/') return true
   return false
 }
