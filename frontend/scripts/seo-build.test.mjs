@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import {
+  buildSitemapXml,
+  fetchBlogSlugs,
+  readExistingBlogPosts,
+} from './generate-sitemap.mjs'
+import { blogMarkdown, fetchBlogPosts } from './generate-llms.mjs'
+import { SEO_ROUTES } from './seo-content.mjs'
+
+test('preserves blog URLs from the previous sitemap', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fitcheck-seo-'))
+  const file = join(dir, 'sitemap.xml')
+  writeFileSync(
+    file,
+    `<urlset><url><loc>https://fitcheckaiapp.com/blog/wardrobe-guide</loc><lastmod>2026-08-01</lastmod></url></urlset>`,
+  )
+
+  try {
+    assert.deepEqual(readExistingBlogPosts(file), [
+      { slug: 'wardrobe-guide', lastmod: '2026-08-01' },
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('reports an API failure so the caller can use the sitemap fallback', async () => {
+  const result = await fetchBlogSlugs(async () => ({ ok: false }))
+  assert.deepEqual(result, { ok: false, posts: [] })
+})
+
+test('normalizes blog metadata for LLM mirrors', async () => {
+  const posts = await fetchBlogPosts(async () => ({
+    ok: true,
+    json: async () => ({
+      posts: [
+        {
+          slug: 'wardrobe-guide',
+          title: 'Wardrobe Guide',
+          excerpt: 'A practical guide.',
+          category: 'Wardrobe',
+          date: '2026-12-01T00:00:00Z',
+          keywords: ['closet', 'outfits'],
+        },
+      ],
+      total_pages: 1,
+    }),
+  }))
+
+  assert.equal(posts.ok, true)
+  assert.equal(posts.posts.length, 1)
+  assert.match(blogMarkdown(posts.posts[0]), /Canonical: https:\/\/fitcheckaiapp\.com\/blog\/wardrobe-guide/)
+  assert.match(blogMarkdown(posts.posts[0]), /Keywords: closet, outfits/)
+})
+
+test('emits verified lastmod values for blog routes', () => {
+  const xml = buildSitemapXml([
+    { slug: 'wardrobe-guide', lastmod: '2026-08-01' },
+    { slug: 'bad-date', lastmod: 'not-a-date' },
+  ])
+
+  assert.match(xml, /<loc>https:\/\/fitcheckaiapp\.com\/blog\/wardrobe-guide<\/loc>[\s\S]*<lastmod>2026-08-01<\/lastmod>/)
+  assert.doesNotMatch(xml, /<loc>https:\/\/fitcheckaiapp\.com\/blog\/bad-date<\/loc>[\s\S]*<lastmod>/)
+  assert.doesNotMatch(xml, /<lastmod>2026-99-99<\/lastmod>/)
+})
+
+test('keeps the edge SEO manifest aligned with build routes', () => {
+  const edgeSource = readFileSync(
+    join(import.meta.dirname, '../netlify/edge-functions/public-routes.ts'),
+    'utf8',
+  )
+  const edgePaths = new Set(
+    [...edgeSource.matchAll(/^\s*'([^']+)',?$/gm)].map((match) => match[1]),
+  )
+  const buildPaths = SEO_ROUTES.map((route) => route.path)
+
+  assert.deepEqual([...edgePaths].sort(), [...buildPaths].sort())
+
+  const runtimeSource = readFileSync(
+    join(import.meta.dirname, '../src/routes/publicRoutes.ts'),
+    'utf8',
+  )
+  const runtimePaths = new Set([
+    ...[...runtimeSource.matchAll(/path:\s*'([^']+)'/g)].map((match) => match[1]),
+    ...[...runtimeSource.matchAll(/^\s*'([^']+)',?$/gm)].map((match) => match[1]),
+  ])
+  assert.ok(
+    buildPaths.every(
+      (path) => runtimePaths.has(path) || (path.startsWith('/wear/') && runtimePaths.has('/wear/:citySlug')),
+    ),
+  )
+})

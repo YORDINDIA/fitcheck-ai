@@ -6,6 +6,7 @@ import { HelmetProvider } from 'react-helmet-async'
 import { initAnalytics } from './lib/analytics'
 import { captureException, initErrorReporting } from './lib/error-reporting'
 import { captureGiftClaimCredentialFromLocation } from './lib/gift-claim-credential'
+import { captureOrganicAttribution } from './lib/organic-attribution'
 import { hydratePrerenderedState } from './lib/prerenderState'
 import { preloadRoute } from './routes/publicRoutes'
 import { preloadInitialLocale } from './i18n'
@@ -26,6 +27,7 @@ import './index.css'
 // chunk, on the critical path of every marketing pageview. See
 // lib/error-reporting.ts and lib/analytics.ts.
 captureGiftClaimCredentialFromLocation()
+captureOrganicAttribution()
 initErrorReporting()
 initAnalytics()
 

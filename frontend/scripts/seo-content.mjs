@@ -4,12 +4,14 @@
  *
  * Keep in sync with:
  * - src/App.tsx public routes
- * - src/components/seo/seo-config.ts STATIC_PUBLIC_ROUTES
  * - src/components/seo/content/intent-pages.ts (+ city-wear-pages.ts)
  */
 export const SITE = 'https://fitcheckaiapp.com'
 
-/** @type {Array<{path:string,title:string,description:string,priority:string,changefreq:string,keyPoints?:string[]}>} */
+/**
+ * @typedef {{path:string,title:string,description:string,priority:string,changefreq:string,lastmod?:string,keyPoints?:string[]}} SeoRoute
+ * @type {SeoRoute[]}
+ */
 export const SEO_ROUTES = [
   {
     path: '/',

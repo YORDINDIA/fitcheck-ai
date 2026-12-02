@@ -55,6 +55,7 @@ export function SEO({
       <meta property="og:title" content={pageTitle} />
       <meta property="og:description" content={pageDescription} />
       <meta property="og:image" content={pageImage} />
+      <meta property="og:image:alt" content={pageTitle} />
       <meta property="og:image:width" content="1200" />
       <meta property="og:image:height" content="630" />
       <meta property="og:site_name" content={SEO_CONFIG.siteName} />
@@ -65,6 +66,7 @@ export function SEO({
       <meta name="twitter:title" content={pageTitle} />
       <meta name="twitter:description" content={pageDescription} />
       <meta name="twitter:image" content={pageImage} />
+      <meta name="twitter:image:alt" content={pageTitle} />
       {SEO_CONFIG.twitterHandle && (
         <meta name="twitter:site" content={SEO_CONFIG.twitterHandle} />
       )}

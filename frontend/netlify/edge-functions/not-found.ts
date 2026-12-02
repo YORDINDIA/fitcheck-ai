@@ -10,37 +10,12 @@
  * those functions return a Response for the paths they own, ending the chain.
  */
 import type { Context } from '@netlify/edge-functions'
+import { isCrawler } from './crawler-user-agents'
+import { PUBLIC_SEO_PATHS } from './public-routes'
 
 // Exact public paths (see scripts/seo-content.mjs — keep in sync)
-const EXACT_PUBLIC = new Set([
-  '/',
-  '/features',
-  '/features/ai-wardrobe-extraction',
-  '/features/virtual-try-on',
-  '/features/ai-photoshoot-generator',
-  '/features/outfit-recommendations',
-  '/features/wardrobe-analytics',
-  '/about',
-  '/faq',
-  '/blog',
-  '/support',
-  '/privacy',
-  '/terms',
-  '/tools/cost-per-wear-calculator',
-])
-
 // Prefixes that are valid public or app surfaces (app routes are robots-disallowed)
 const KNOWN_PREFIXES = [
-  '/features/',
-  '/blog/',
-  '/best/',
-  '/compare/',
-  '/alternatives/',
-  '/for/',
-  '/guides/',
-  '/wear/',
-  '/tools/',
-  '/shared/outfits/',
   '/dashboard',
   '/wardrobe',
   '/outfits',
@@ -48,7 +23,6 @@ const KNOWN_PREFIXES = [
   '/recommendations',
   '/try-on',
   '/photoshoot',
-  '/gamification',
   '/profile',
   '/settings',
   '/auth/',
@@ -59,43 +33,9 @@ const KNOWN_PREFIXES = [
   '/assets/',
 ]
 
-const CRAWLER_USER_AGENTS = [
-  'facebookexternalhit',
-  'Facebot',
-  'Twitterbot',
-  'LinkedInBot',
-  'Pinterest',
-  'Slackbot',
-  'WhatsApp',
-  'TelegramBot',
-  'Discordbot',
-  'Googlebot',
-  'bingbot',
-  'Applebot',
-  'ChatGPT-User',
-  'GPTBot',
-  'OAI-SearchBot',
-  'Claude-Web',
-  'ClaudeBot',
-  'Anthropic-AI',
-  'anthropic-ai',
-  'CCBot',
-  'Google-Extended',
-  'PerplexityBot',
-  'Perplexity-User',
-  'Bytespider',
-  'cohere-ai',
-  'Meta-ExternalAgent',
-  'Amazonbot',
-  'YouBot',
-  'Grokbot',
-]
-
-function isCrawler(userAgent: string | null): boolean {
-  if (!userAgent) return false
-  const ua = userAgent.toLowerCase()
-  return CRAWLER_USER_AGENTS.some((crawler) => ua.includes(crawler.toLowerCase()))
-}
+// Gift claim pages are public. og-tags.ts serves them with OG tags and calls
+// next() for them, so they must pass here too. Same shape as og-tags' match.
+const GIFT_PATH = /^\/gift\/[a-f0-9-]+$/i
 
 function hasFileExtension(pathname: string): boolean {
   return /\.[a-z0-9]{1,8}$/i.test(pathname) && !pathname.endsWith('/')
@@ -103,8 +43,12 @@ function hasFileExtension(pathname: string): boolean {
 
 function isKnownPath(pathname: string): boolean {
   const clean = pathname.replace(/\/+$/, '') || '/'
-  if (EXACT_PUBLIC.has(clean) || EXACT_PUBLIC.has(pathname)) return true
+  if (PUBLIC_SEO_PATHS.has(clean) || PUBLIC_SEO_PATHS.has(pathname)) return true
+  if (/^\/blog\/[a-z0-9-]+$/i.test(clean)) return true
+  if (/^\/blog\/category\/[a-z0-9-]+$/i.test(clean)) return true
+  if (/^\/shared\/outfits\/[a-f0-9-]+$/i.test(clean)) return true
   if (KNOWN_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return true
+  if (GIFT_PATH.test(pathname)) return true
   if (pathname === '/index.html' || pathname === '/') return true
   return false
 }

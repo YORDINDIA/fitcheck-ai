@@ -6,7 +6,6 @@
  *
  * Keep ROUTES in sync with:
  * - src/App.tsx public routes
- * - src/components/seo/seo-config.ts STATIC_PUBLIC_ROUTES
  * - src/components/seo/content/intent-pages.ts
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, cpSync } from 'node:fs'

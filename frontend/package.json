@@ -13,6 +13,7 @@
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:seo": "node --test scripts/seo-build.test.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {

@@ -3,42 +3,11 @@
  * Shared outfits remain handled by og-tags.ts.
  */
 import type { Context } from '@netlify/edge-functions'
+import { isCrawler } from './crawler-user-agents'
 
 const BACKEND_API_URL = 'https://api.fitcheckaiapp.com'
 const SITE_URL = 'https://fitcheckaiapp.com'
 const DEFAULT_OG_IMAGE = `${SITE_URL}/og-default.jpg`
-
-const CRAWLER_USER_AGENTS = [
-  'facebookexternalhit',
-  'Facebot',
-  'Twitterbot',
-  'LinkedInBot',
-  'Pinterest',
-  'Slackbot',
-  'WhatsApp',
-  'TelegramBot',
-  'Discordbot',
-  'Googlebot',
-  'bingbot',
-  'Applebot',
-  'ChatGPT-User',
-  'GPTBot',
-  'Claude-Web',
-  'ClaudeBot',
-  'Anthropic-AI',
-  'anthropic-ai',
-  'CCBot',
-  'Google-Extended',
-  'PerplexityBot',
-  'Bytespider',
-  'cohere-ai',
-]
-
-function isCrawler(userAgent: string | null): boolean {
-  if (!userAgent) return false
-  const ua = userAgent.toLowerCase()
-  return CRAWLER_USER_AGENTS.some((crawler) => ua.includes(crawler.toLowerCase()))
-}
 
 function escapeHtml(text: string): string {
   return text
@@ -70,33 +39,41 @@ function generateBlogHead(post: BlogPost, url: string): string {
   )
   const ogImage = escapeHtml(post.cover_image || post.image_url || DEFAULT_OG_IMAGE)
   const safeUrl = escapeHtml(url)
-  const datePublished = post.date || new Date().toISOString()
-  const dateModified = post.updated_at || datePublished
-  const author = escapeHtml(post.author || 'FitCheck AI')
+  const datePublished = toIsoDate(post.date)
+  const dateModified = toIsoDate(post.updated_at || post.date)
+  const authorName = post.author?.trim()
+  const author = escapeHtml(authorName || 'FitCheck AI')
 
   const articleLd = {
     '@context': 'https://schema.org',
     '@type': 'Article',
     headline: post.title,
     description: post.excerpt || post.title,
-    author: { '@type': 'Person', name: post.author || 'FitCheck AI' },
+    author: authorName
+      ? { '@type': 'Person', name: authorName }
+      : { '@type': 'Organization', name: 'FitCheck AI' },
     publisher: {
       '@type': 'Organization',
       name: 'FitCheck AI',
       logo: { '@type': 'ImageObject', url: DEFAULT_OG_IMAGE },
     },
-    datePublished,
-    dateModified,
     mainEntityOfPage: url,
     image: post.cover_image || post.image_url || DEFAULT_OG_IMAGE,
-    keywords: (post.keywords || []).join(', '),
-    articleSection: post.category,
+    ...(datePublished ? { datePublished } : {}),
+    ...(dateModified ? { dateModified } : {}),
+    ...((post.keywords || []).length ? { keywords: post.keywords!.join(', ') } : {}),
+    ...(post.category ? { articleSection: post.category } : {}),
+    speakable: {
+      '@type': 'SpeakableSpecification',
+      cssSelector: ['#article-lede', '#article-body'],
+    },
   }
 
   return `
     <title>${title}</title>
     <meta name="title" content="${title}" />
     <meta name="description" content="${description}" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <link rel="canonical" href="${safeUrl}" />
     <meta property="og:type" content="article" />
     <meta property="og:url" content="${safeUrl}" />
@@ -112,6 +89,12 @@ function generateBlogHead(post: BlogPost, url: string): string {
     <meta name="author" content="${author}" />
     <script type="application/ld+json">${JSON.stringify(articleLd)}</script>
   `
+}
+
+function toIsoDate(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
 }
 
 export default async function handler(
@@ -157,14 +140,28 @@ export default async function handler(
     }
 
     if (!apiResponse.ok) {
-      return context.next()
+      // Crawler-only 503s ask search engines to retry instead of indexing the
+      // generic SPA shell during a backend incident. Real users pass through.
+      return new Response('Temporary blog metadata failure', {
+        status: 503,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'x-robots-tag': 'noindex, nofollow',
+        },
+      })
     }
 
     const json = await apiResponse.json()
     const post: BlogPost = json.data || json
 
     if (!post?.title) {
-      return context.next()
+      return new Response('Blog post metadata unavailable', {
+        status: 503,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'x-robots-tag': 'noindex, nofollow',
+        },
+      })
     }
 
     const response = await context.next()
