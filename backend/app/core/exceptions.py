@@ -454,16 +454,6 @@ class SocialImportLoginFailedError(SocialImportError):
         super().__init__(message=message)
 
 
-class SocialImportMFARequiredError(SocialImportError):
-    """Raised when scraper login requires MFA verification."""
-
-    status_code = status.HTTP_409_CONFLICT
-    error_code = "SOCIAL_IMPORT_MFA_REQUIRED"
-
-    def __init__(self, message: str = "Additional verification is required"):
-        super().__init__(message=message)
-
-
 class SocialImportEncryptionConfigError(SocialImportError):
     """Raised when secure auth session encryption is not configured."""
 

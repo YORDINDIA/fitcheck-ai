@@ -2473,6 +2473,88 @@ async def test_get_generation_status_degrades_unexpected_errors_to_database_erro
         await outfits_module.get_generation_status(generation_id=UUID(GENERATION_ID), user_id=USER_ID, db=db)
 
 
+@pytest.mark.asyncio
+async def test_fail_generation_records_failure_for_owned_processing_row():
+    db = _OutfitsFakeDB(
+        {
+            "outfit_generations": [
+                {
+                    "id": GENERATION_ID,
+                    "user_id": USER_ID,
+                    "outfit_id": OUTFIT_ID,
+                    "status": "processing",
+                }
+            ]
+        }
+    )
+
+    result = await outfits_module.fail_generation(
+        outfit_id=UUID(OUTFIT_ID),
+        generation_id=UUID(GENERATION_ID),
+        request=outfits_module.GenerationFailureRequest(error="AI failed"),
+        user_id=USER_ID,
+        db=db,
+    )
+
+    assert result["data"]["status"] == "failed"
+    assert db.rows["outfit_generations"][0]["status"] == "failed"
+    assert db.rows["outfit_generations"][0]["error"] == "AI failed"
+
+
+@pytest.mark.asyncio
+async def test_fail_generation_does_not_overwrite_completed_row():
+    db = _OutfitsFakeDB(
+        {
+            "outfit_generations": [
+                {
+                    "id": GENERATION_ID,
+                    "user_id": USER_ID,
+                    "outfit_id": OUTFIT_ID,
+                    "status": "completed",
+                    "error": None,
+                }
+            ]
+        }
+    )
+
+    result = await outfits_module.fail_generation(
+        outfit_id=UUID(OUTFIT_ID),
+        generation_id=UUID(GENERATION_ID),
+        request=outfits_module.GenerationFailureRequest(error="late failure"),
+        user_id=USER_ID,
+        db=db,
+    )
+
+    assert result["data"]["status"] == "completed"
+    assert db.rows["outfit_generations"][0]["status"] == "completed"
+    assert db.rows["outfit_generations"][0]["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_fail_generation_rejects_foreign_generation():
+    db = _OutfitsFakeDB(
+        {
+            "outfit_generations": [
+                {
+                    "id": GENERATION_ID,
+                    "user_id": "foreign-user",
+                    "outfit_id": OUTFIT_ID,
+                    "status": "processing",
+                }
+            ]
+        }
+    )
+
+    with pytest.raises(NotFoundError):
+        await outfits_module.fail_generation(
+            outfit_id=UUID(OUTFIT_ID),
+            generation_id=UUID(GENERATION_ID),
+            request=outfits_module.GenerationFailureRequest(error="foreign"),
+            user_id=USER_ID,
+            db=db,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Outfit images
 # ---------------------------------------------------------------------------

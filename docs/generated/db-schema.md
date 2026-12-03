@@ -1,6 +1,6 @@
 # Database schema (generated)
 
-Generated: 2026-11-25
+Generated: 2026-12-03
 
 Source: `backend/db/supabase/migrations/`.
 Regenerate: `python scripts/generate_db_schema_doc.py`.
@@ -85,6 +85,7 @@ This is an orientation index for agents, not a substitute for reading migrations
 - `064_efficiency_indexes.sql`
 - `065_language_explicit.sql`
 - `066_photoshoot_status_completed.sql`
+- `067_harden_photoshoot_reset_privileges.sql`
 
 ## Tables (CREATE TABLE)
 

@@ -377,8 +377,7 @@ async def test_add_discovered_photos_grows_total_photos_when_below(fake_db):
 
 @pytest.mark.asyncio
 async def test_add_discovered_photos_dedupes_by_source_photo_id(fake_db):
-    """A4-06: a source photo presented twice (pagination overlap or discovery
-    retry) is deleted before insert so the job never holds duplicates."""
+    """A4-06: replaying a source photo preserves its lifecycle and children."""
     fake_db.rows["social_import_jobs"] = [
         _job_row(discovered_photos=1, total_photos=1)
     ]
@@ -389,9 +388,10 @@ async def test_add_discovered_photos_dedupes_by_source_photo_id(fake_db):
             "user_id": USER_ID,
             "source_photo_id": "sp-1",
             "source_photo_url": "https://cdn.example/old.jpg",
-            "status": SocialImportPhotoStatus.QUEUED.value,
+            "status": SocialImportPhotoStatus.APPROVED.value,
         }
     ]
+    fake_db.rows["social_import_items"] = [_item_row()]
 
     inserted = await SocialImportJobStore.add_discovered_photos(
         fake_db,
@@ -410,16 +410,17 @@ async def test_add_discovered_photos_dedupes_by_source_photo_id(fake_db):
         ],
     )
 
-    # The stale sp-1 row was deleted before the batch insert (and the delete
-    # was scoped to this job/user/source ids).
+    # Existing rows are read for dedupe and never deleted.
     assert ("social_import_photos", "eq", "job_id", JOB_ID) in fake_db.filters
     assert ("social_import_photos", "eq", "user_id", USER_ID) in fake_db.filters
     assert ("social_import_photos", "in", "source_photo_id", ["sp-1", "sp-2"]) in fake_db.filters
-    assert len(fake_db.deletes) == 1
-    # Only the two fresh rows survive.
+    assert fake_db.deletes == []
+    # The approved row and its generated item survive. Only sp-2 is new.
     rows = fake_db.rows["social_import_photos"]
     assert [r["source_photo_id"] for r in rows] == ["sp-1", "sp-2"]
-    assert len(inserted) == 2
+    assert rows[0]["status"] == SocialImportPhotoStatus.APPROVED.value
+    assert fake_db.rows["social_import_items"] == [_item_row()]
+    assert len(inserted) == 1
     fake_db.assert_update("social_import_jobs", discovered_photos=2, total_photos=2)
 
 

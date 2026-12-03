@@ -16,7 +16,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.concurrency import KeyedLock
-from app.core.exceptions import CollectionNotFoundError, OutfitNotFoundError, ValidationError
+from app.core.exceptions import CollectionNotFoundError, NotFoundError, OutfitNotFoundError, ValidationError
 from app.core.logging_config import get_context_logger
 from app.models.outfit import GenerationStatus
 from app.services.storage_service import StorageService
@@ -936,6 +936,44 @@ async def mark_generation_completed(
             "completed_at": completed_at,
         }
     ).eq("id", generation_id).eq("user_id", user_id).eq("outfit_id", outfit_id).execute)
+
+
+async def mark_generation_failed(
+    db: Any,
+    *,
+    generation_id: str,
+    user_id: str,
+    outfit_id: str,
+    error: str,
+    failed_at: str,
+) -> str:
+    """Mark an owned generation failed without overwriting a completed run.
+
+    Returns the persisted terminal status so a retry after a successful upload
+    remains a no-op.
+    """
+    row = await fetch_generation_row(db, generation_id=generation_id, user_id=user_id)
+    if not row or str(row.get("outfit_id")) != outfit_id:
+        raise NotFoundError("Generation not found", resource_type="generation", resource_id=generation_id)
+    if row.get("status") == GenerationStatus.COMPLETED.value:
+        return GenerationStatus.COMPLETED.value
+
+    await asyncio.to_thread(
+        db.table("outfit_generations")
+        .update(
+            {
+                "status": GenerationStatus.FAILED.value,
+                "error": error,
+                "completed_at": failed_at,
+            }
+        )
+        .eq("id", generation_id)
+        .eq("user_id", user_id)
+        .eq("outfit_id", outfit_id)
+        .neq("status", GenerationStatus.COMPLETED.value)
+        .execute
+    )
+    return GenerationStatus.FAILED.value
 
 
 # ============================================================================

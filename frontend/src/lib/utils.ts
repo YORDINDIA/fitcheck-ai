@@ -51,19 +51,6 @@ export function downloadBlob(blob: Blob, filename: string): void {
 }
 
 /**
- * Escape HTML special characters before building an innerHTML string from
- * user-authored text (e.g. markdown-to-HTML formatters using dangerouslySetInnerHTML).
- */
-export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-/**
  * Block execution-capable URL schemes (javascript:, data:, vbscript:, etc.) in markdown
  * link targets. Scheme-less URLs (relative paths, protocol-relative, bare domains like
  * "example.com") are left untouched since browsers only ever navigate to them, never

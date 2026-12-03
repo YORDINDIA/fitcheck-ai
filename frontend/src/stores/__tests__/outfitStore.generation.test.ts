@@ -16,6 +16,7 @@ vi.mock('@/api/outfits', () => ({
   getAvailableItems: vi.fn(),
   uploadOutfitImage: vi.fn(),
   generateOutfitVisualization: vi.fn(),
+  failOutfitGeneration: vi.fn(),
   getOutfits: vi.fn(),
 }))
 
@@ -176,6 +177,7 @@ describe('outfitStore.startGeneration (pane generate)', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     seedOutfit()
     useOutfitStore.setState({ generatingOutfits: new Map() })
+    vi.mocked(outfitsApi.failOutfitGeneration).mockResolvedValue(undefined)
   })
 
   afterEach(() => {
@@ -226,6 +228,7 @@ describe('outfitStore.startGeneration (pane generate)', () => {
     await run
 
     expect(generationStatusOf(useOutfitStore.getState().generatingOutfits, OUTFIT_ID)).toBe('failed')
+    expect(outfitsApi.failOutfitGeneration).toHaveBeenCalledWith('outfit-1', 'gen-1', 'No outfit items available for generation')
   })
 
   it('removes the entry and shows the new look when the save succeeds', async () => {
