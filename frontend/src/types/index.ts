@@ -596,28 +596,6 @@ export interface MultiItemDetectionResult {
 }
 
 /**
- * State for the multi-item extraction flow
- */
-export interface MultiItemExtractionState {
-  /** Current step in the flow */
-  step: BatchExtractionStep;
-  /** Original uploaded file */
-  originalFile: File | null;
-  /** Original image preview URL */
-  originalPreviewUrl: string | null;
-  /** All detected items */
-  detectedItems: DetectedItem[];
-  /** Detection progress (0-100) */
-  detectionProgress: number;
-  /** Image generation progress (0-100) */
-  generationProgress: number;
-  /** Saving progress (0-100) */
-  savingProgress: number;
-  /** Error message if any step fails */
-  error: string | null;
-}
-
-/**
  * Options for product image generation
  */
 export interface ProductImageGenerationOptions {
@@ -1269,19 +1247,3 @@ export interface BlogPostCategoriesResponse {
   categories: string[];
 }
 
-// Legacy types for backward compatibility
-export interface BlogPostFilters {
-  search?: string;
-  category?: string;
-  page?: number;
-  page_size?: number;
-}
-
-export interface PaginatedBlogPostsResponse {
-  posts: BlogPostSummary[];
-  total: number;
-  page: number;
-  total_pages: number;
-  has_next: boolean;
-  has_prev: boolean;
-}

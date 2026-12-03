@@ -37,6 +37,7 @@ from app.core.config import settings
 from app.db.connection import get_db
 from app.models.common import DataResponse
 from app.models.outfit import (
+    GenerationFailureRequest,
     GenerationRequest,
     GenerationStatus,
     OutfitCreate,
@@ -1084,6 +1085,28 @@ async def start_generation(
     except Exception as e:
         logger.error("Start generation error", outfit_id=str(outfit_id), user_id=user_id, error=str(e))
         raise DatabaseError("Failed to start generation", operation="insert")
+
+
+@router.post("/{outfit_id}/generation/{generation_id}/failed", response_model=Dict[str, Any])
+async def fail_generation(
+    outfit_id: UUID,
+    generation_id: UUID,
+    request: GenerationFailureRequest,
+    user_id: str = Depends(get_active_user_id),
+    db: Client = Depends(get_db),
+):
+    status_value = await outfit_service.mark_generation_failed(
+        db,
+        generation_id=str(generation_id),
+        user_id=user_id,
+        outfit_id=str(outfit_id),
+        error=request.error,
+        failed_at=utcnow_iso(),
+    )
+    return {
+        "data": {"generation_id": str(generation_id), "status": status_value},
+        "message": "Generation failure recorded",
+    }
 
 
 @router.get("/generation/{generation_id}", response_model=Dict[str, Any])

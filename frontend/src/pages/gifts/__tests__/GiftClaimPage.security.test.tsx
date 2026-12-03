@@ -4,12 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GiftClaimPage from '../GiftClaimPage'
 
-const { getPublicGift } = vi.hoisted(() => ({
+const { claimGift, getPublicGift } = vi.hoisted(() => ({
+  claimGift: vi.fn(),
   getPublicGift: vi.fn(),
 }))
 
 vi.mock('@/api/gifts', () => ({
-  claimGift: vi.fn(),
+  claimGift,
   getPublicGift,
   giftErrorMessage: () => 'This gift could not be loaded.',
 }))
@@ -34,6 +35,8 @@ vi.mock('@/stores/authStore', () => ({
 
 describe('GiftClaimPage credential safety', () => {
   beforeEach(() => {
+    claimGift.mockReset()
+    getPublicGift.mockReset()
     getPublicGift.mockResolvedValue({
       public_id: 'gift-123',
       from_name: 'Sam',
@@ -135,5 +138,36 @@ describe('GiftClaimPage credential safety', () => {
 
     expect(await screen.findByText('Second sender made this for you.')).toBeInTheDocument()
     expect(screen.queryByText('First sender made this for you.')).not.toBeInTheDocument()
+  })
+
+  it('submits a claim once when clicked twice before React rerenders', async () => {
+    let resolveClaim!: (value: Record<string, unknown>) => void
+    claimGift.mockReturnValueOnce(new Promise((resolve) => { resolveClaim = resolve }))
+
+    render(
+      <MemoryRouter initialEntries={['/gift/gift-123']}>
+        <Routes>
+          <Route path="/gift/:publicId" element={<GiftClaimPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const code = await screen.findByRole('textbox', { name: 'Enter a code from a legacy gift' })
+    fireEvent.change(code, { target: { value: 'GIFT-CODE' } })
+    const button = screen.getByRole('button', { name: 'Accept 1 month of Pro' })
+    await act(async () => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+
+    expect(claimGift).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      resolveClaim({
+        voucher: { public_id: 'gift-123', from_name: 'Sam', to_name: 'Alex', duration_months: 1, status: 'claimed', retail_value_cents: 1200, created_at: '2026-08-29T00:00:00Z', artwork_version: 1, og_image_url: '/gift.png' },
+        entitlement_status: 'active',
+        queued_count: 0,
+        queued_months: 0,
+      })
+    })
   })
 })

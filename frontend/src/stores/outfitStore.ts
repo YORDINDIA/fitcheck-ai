@@ -1102,6 +1102,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     outfitId: string,
     options: { pose?: string; variations?: number; lighting?: string; body_profile_id?: string } = {}
   ) => {
+    let generationId: string | undefined;
     set({
       error: null,
       generatingOutfits: withGenerationEntry(get().generatingOutfits, outfitId, { status: 'pending' }),
@@ -1109,6 +1110,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
 
     try {
       const response = await outfitsApi.generateOutfitVisualization(outfitId, options);
+      generationId = response.generation_id;
 
       set({
         generationId: response.generation_id,
@@ -1241,6 +1243,11 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       }
     } catch (error) {
       const apiError = getApiError(error);
+      if (generationId) {
+        void outfitsApi.failOutfitGeneration(outfitId, generationId, apiError.message).catch((failureError) => {
+          logger.error('Failed to persist outfit generation failure', failureError);
+        });
+      }
       // Mirror the failure into the map so the grid card (and the pane notice
       // built from `generatingOutfits`) shows the retry state consistently.
       const failedMap = new Map(get().generatingOutfits);

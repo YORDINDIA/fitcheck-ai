@@ -26,6 +26,49 @@ configure({ asyncUtilTimeout: 5000 })
 // Deterministic date formatters: run tests in UTC.
 process.env.TZ = 'UTC'
 
+// Node 25/26 exposes an experimental `localStorage` getter on `globalThis`
+// that returns undefined unless `--localstorage-file` is passed. Keep the
+// normal test command deterministic with an in-memory Storage implementation.
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>()
+  return {
+    get length() {
+      return store.size
+    },
+    clear() {
+      store.clear()
+    },
+    getItem(key: string) {
+      return store.has(key) ? (store.get(key) ?? null) : null
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null
+    },
+    removeItem(key: string) {
+      store.delete(key)
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value))
+    },
+  }
+}
+
+for (const key of ['localStorage', 'sessionStorage'] as const) {
+  let existing: unknown
+  try {
+    existing = globalThis[key]
+  } catch {
+    existing = undefined
+  }
+  if (!existing || typeof (existing as Storage).getItem !== 'function') {
+    Object.defineProperty(globalThis, key, {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    })
+  }
+}
+
 // React Router's data router constructs a Request for every navigation.
 // jsdom installs DOM-realm AbortController/AbortSignal, but Node's native
 // Request (undici) rejects that realm's signals — including ones from
