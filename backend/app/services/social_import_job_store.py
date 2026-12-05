@@ -181,6 +181,7 @@ class SocialImportJobStore:
         # source photo twice. Deleting the old row cascades into its imported
         # items, so keep the first row and insert only new source ids.
         source_ids = [row["source_photo_id"] for row in rows if row.get("source_photo_id")]
+        existing_source_ids: set[str] = set()
         if source_ids:
             existing_result = await asyncio.to_thread(
                 db.table("social_import_photos")
@@ -195,12 +196,23 @@ class SocialImportJobStore:
                 for row in (existing_result.data or [])
                 if row.get("source_photo_id")
             }
-            rows = [
-                row
-                for row in rows
-                if not row.get("source_photo_id")
-                or row["source_photo_id"] not in existing_source_ids
-            ]
+
+        seen_source_ids: set[str] = set()
+        deduped_rows: List[Dict[str, Any]] = []
+        for row in rows:
+            source_id = row.get("source_photo_id")
+            if source_id:
+                if source_id in existing_source_ids or source_id in seen_source_ids:
+                    continue
+                seen_source_ids.add(source_id)
+            deduped_rows.append(row)
+
+        # Assign ordinals after filtering. The caller advances by the number
+        # inserted, so assigning them before filtering can reuse an ordinal on
+        # the next discovery page when this page overlaps a prior one.
+        for idx, row in enumerate(deduped_rows):
+            row["ordinal"] = start_ordinal + idx
+        rows = deduped_rows
 
         if rows:
             result = await asyncio.to_thread(db.table("social_import_photos").insert(rows).execute)
