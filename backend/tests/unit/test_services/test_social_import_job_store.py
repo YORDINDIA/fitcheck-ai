@@ -419,6 +419,7 @@ async def test_add_discovered_photos_dedupes_by_source_photo_id(fake_db):
     rows = fake_db.rows["social_import_photos"]
     assert [r["source_photo_id"] for r in rows] == ["sp-1", "sp-2"]
     assert rows[0]["status"] == SocialImportPhotoStatus.APPROVED.value
+    assert rows[1]["ordinal"] == 2
     assert fake_db.rows["social_import_items"] == [_item_row()]
     assert len(inserted) == 1
     fake_db.assert_update("social_import_jobs", discovered_photos=2, total_photos=2)
