@@ -1837,6 +1837,7 @@ Fail Generation
 
 - **200** Arbitrary JSON object — routes wrap payloads in the `{data, message}` envelope (see [Response Format](#response-format)).
 - **Errors:** 422 Unprocessable Entity
+
 ### POST /api/v1/outfits/{outfit_id}/images
 
 Upload an outfit image and create an outfit_images record.
@@ -6497,6 +6498,7 @@ Failure detail reported after a client-side generation run.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `error` | string | no |  |
+
 ### `GenerationRequest`
 
 Request model for AI outfit image generation.
