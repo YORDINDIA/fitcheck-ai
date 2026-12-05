@@ -9,7 +9,7 @@ import {
   fetchBlogSlugs,
   readExistingBlogPosts,
 } from './generate-sitemap.mjs'
-import { blogMarkdown, fetchBlogPosts } from './generate-llms.mjs'
+import { blogMarkdown, extractBlogMirrors, fetchBlogPosts } from './generate-llms.mjs'
 import { SEO_ROUTES } from './seo-content.mjs'
 
 test('preserves blog URLs from the previous sitemap', () => {
@@ -56,6 +56,27 @@ test('normalizes blog metadata for LLM mirrors', async () => {
   assert.equal(posts.posts.length, 1)
   assert.match(blogMarkdown(posts.posts[0]), /Canonical: https:\/\/fitcheckaiapp\.com\/blog\/wardrobe-guide/)
   assert.match(blogMarkdown(posts.posts[0]), /Keywords: closet, outfits/)
+})
+
+test('recovers per-blog mirrors from the previous LLM corpus', () => {
+  const corpus = [
+    '# Blog posts',
+    '',
+    '# Wardrobe Guide',
+    '',
+    '> A practical guide.',
+    '',
+    'Canonical: https://fitcheckaiapp.com/blog/wardrobe-guide',
+    '',
+    'Category: Wardrobe',
+  ].join('\n')
+
+  assert.deepEqual(extractBlogMirrors(corpus), [
+    {
+      slug: 'wardrobe-guide',
+      markdown: '# Wardrobe Guide\n\n> A practical guide.\n\nCanonical: https://fitcheckaiapp.com/blog/wardrobe-guide\n\nCategory: Wardrobe\n',
+    },
+  ])
 })
 
 test('emits verified lastmod values for blog routes', () => {

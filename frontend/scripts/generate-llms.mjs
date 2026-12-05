@@ -55,6 +55,20 @@ export function blogMarkdown(post) {
   return lines.join('\n')
 }
 
+export function extractBlogMirrors(corpus) {
+  const marker = '# Blog posts\n'
+  const markerIndex = corpus.indexOf(marker)
+  if (markerIndex === -1) return []
+
+  const section = corpus.slice(markerIndex + marker.length).trim()
+  if (!section) return []
+
+  return section.split(/\n\n(?=# )/).flatMap((markdown) => {
+    const match = markdown.match(/^Canonical:\s+\S+\/blog\/([a-z0-9][a-z0-9-]*)\s*$/im)
+    return match ? [{ slug: match[1], markdown: `${markdown.trim()}\n` }] : []
+  })
+}
+
 export async function fetchBlogPosts(fetchImpl = globalThis.fetch) {
   const base =
     process.env.SITEMAP_API_URL ||
@@ -130,17 +144,23 @@ async function main() {
   writeFileSync(join(dist, 'llms.txt'), base, 'utf8')
 
   const result = await fetchBlogPosts()
-  const blogPosts = result.posts
+  let blogPosts = result.posts
   const fallbackPath = join(publicDir, 'llms-full.txt')
 
   // Keep the last successful corpus when the blog API is unavailable. Vite
   // clears dist before this script runs, so the fallback lives in public/.
   let full = buildFullLlms(base, blogPosts)
+  let blogMirrors = blogPosts.map((post) => ({
+    slug: post.slug,
+    markdown: blogMarkdown(post),
+  }))
   if (result.ok) {
     writeFileSync(fallbackPath, full, 'utf8')
   } else if (existsSync(fallbackPath)) {
     full = readFileSync(fallbackPath, 'utf8')
-    console.warn('[llms] Blog API unavailable; preserving the previous full corpus')
+    blogMirrors = extractBlogMirrors(full)
+    blogPosts = blogMirrors
+    console.warn('[llms] Blog API unavailable; preserving the previous full corpus and blog mirrors')
   }
   writeFileSync(join(dist, 'llms-full.txt'), full, 'utf8')
 
@@ -153,15 +173,15 @@ async function main() {
     writeFileSync(file, routeMarkdown(route), 'utf8')
     mdCount += 1
   }
-  for (const post of blogPosts) {
+  for (const post of blogMirrors) {
     const file = join(dist, 'blog', `${post.slug}.md`)
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, blogMarkdown(post), 'utf8')
+    writeFileSync(file, post.markdown, 'utf8')
     mdCount += 1
   }
 
   console.log(
-    `[llms] Wrote llms.txt, llms-full.txt and ${mdCount} .md mirrors (${SEO_ROUTES.length} routes, ${blogPosts.length} blog)`
+    `[llms] Wrote llms.txt, llms-full.txt and ${mdCount} .md mirrors (${SEO_ROUTES.length} routes, ${blogMirrors.length} blog)`
   )
 }
 
