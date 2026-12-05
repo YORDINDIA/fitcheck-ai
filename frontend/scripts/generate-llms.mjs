@@ -56,7 +56,7 @@ export function blogMarkdown(post) {
 }
 
 export function extractBlogMirrors(corpus) {
-  const marker = '\n# Blog posts\n'
+  const marker = '# Blog posts\n'
   const markerIndex = corpus.indexOf(marker)
   if (markerIndex === -1) return []
 
