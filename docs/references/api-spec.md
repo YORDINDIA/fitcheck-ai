@@ -10,7 +10,7 @@
 
 ## Overview
 
-This reference covers **250** operations across **222** paths, grouped by router. Request bodies and response models are rendered from the OpenAPI `components.schemas`; where a route is declared with an arbitrary-JSON response model (no schema), the response is documented as the `{data, message}` envelope and the shape of `data` should be confirmed against the route source.
+This reference covers **251** operations across **223** paths, grouped by router. Request bodies and response models are rendered from the OpenAPI `components.schemas`; where a route is declared with an arbitrary-JSON response model (no schema), the response is documented as the `{data, message}` envelope and the shape of `data` should be confirmed against the route source.
 
 Job-based endpoints (photoshoot, batch extraction, social import) accept work asynchronously: they return a `job_id` in `data` immediately (202) and expose `/status` polling plus `/events` SSE streams (see TD-020 below).
 
@@ -1814,6 +1814,29 @@ generation_id to mark completion.
 - **202** Arbitrary JSON object — routes wrap payloads in the `{data, message}` envelope (see [Response Format](#response-format)).
 - **Errors:** 422 Unprocessable Entity
 
+### POST /api/v1/outfits/{outfit_id}/generation/{generation_id}/failed
+
+Fail Generation
+
+**Auth:** required — `Authorization: Bearer <jwt>`
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|-----------|----|------|----------|-------------|
+| `generation_id` | path | string (uuid) | yes |  |
+| `outfit_id` | path | string (uuid) | yes |  |
+
+**Request body** (`application/json`, required):
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `error` | string | no |  |
+
+**Responses:**
+
+- **200** Arbitrary JSON object — routes wrap payloads in the `{data, message}` envelope (see [Response Format](#response-format)).
+- **Errors:** 422 Unprocessable Entity
 ### POST /api/v1/outfits/{outfit_id}/images
 
 Upload an outfit image and create an outfit_images record.
@@ -6467,6 +6490,13 @@ Request to generate a product image.
 | `sub_category` | string (nullable) | no |  |
 | `view_angle` | string | no |  |
 
+### `GenerationFailureRequest`
+
+Failure detail reported after a client-side generation run.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `error` | string | no |  |
 ### `GenerationRequest`
 
 Request model for AI outfit image generation.
