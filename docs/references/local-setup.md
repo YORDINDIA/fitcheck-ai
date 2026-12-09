@@ -55,7 +55,7 @@ Subshells `(cd ... && ...)` keep your terminal at the root between steps.
 Expected: lint passes, Vitest passes, and the production bundle is generated in
 `frontend/dist/`. Build scripts optionally fetch public blog metadata; failure
 to reach the blog API is non-fatal. Local/preview builds do not submit IndexNow
-notifications (`CONTEXT=production` on Netlify enables submission).
+notifications (both `CONTEXT=production` and `NETLIFY=true` enable submission).
 
 ## Environment Files
 

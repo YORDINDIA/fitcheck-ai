@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, Check, Play } from 'lucide-react'
 
 import { CrayonBox, CrayonLink, PaperCard } from '@/components/crayon/CrayonPrimitives'
-import { BreadcrumbJsonLd, buildFaqSchema } from '@/components/seo/JsonLd'
+import { BreadcrumbJsonLd, buildFaqSchema, buildWebPageSchema } from '@/components/seo/JsonLd'
 import SEO from '@/components/seo/SEO'
 import { SEO_CONFIG } from '@/components/seo/seo-config'
 import { trialRegisterHref } from '@/lib/trial-offer'
@@ -62,6 +62,13 @@ export function SeoPageLayout({ content }: { content: SeoPageContent }) {
   }))
 
   const faqSchema = content.faqs.length ? buildFaqSchema(content.faqs) : undefined
+  const pageSchema = buildWebPageSchema({
+    name: content.title,
+    url: canonical,
+    description: content.description,
+    dateModified: content.lastUpdated,
+    speakableSelectors: ['#seo-page-lede', '#seo-page-body'],
+  })
   const primary = content.ctaPrimary || { label: 'Start free', href: trialRegisterHref() }
   const secondary = content.ctaSecondary || {
     label: 'Get the app',
@@ -76,7 +83,7 @@ export function SeoPageLayout({ content }: { content: SeoPageContent }) {
         description={content.description}
         canonicalUrl={canonical}
         keywords={content.keywords}
-        jsonLd={faqSchema}
+        jsonLd={faqSchema ? [pageSchema, faqSchema] : pageSchema}
       />
       <BreadcrumbJsonLd items={breadcrumbItems} />
 
@@ -96,7 +103,7 @@ export function SeoPageLayout({ content }: { content: SeoPageContent }) {
           </nav>
 
           <h1>{content.h1}</h1>
-          <p className="cp-lead">{content.lede}</p>
+          <p id="seo-page-lede" className="cp-lead">{content.lede}</p>
           {content.lastUpdated && (
             <p className="meta">Last updated {formatLastUpdated(content.lastUpdated)}</p>
           )}
@@ -140,7 +147,7 @@ export function SeoPageLayout({ content }: { content: SeoPageContent }) {
         </section>
 
         <CrayonBox as="aside" className="cp-doc" radius={30}>
-          <article className="inner cp-prose">
+          <article id="seo-page-body" className="inner cp-prose">
             {content.sections.map((section) => (
               <div key={section.heading}>
                 <h2>{section.heading}</h2>

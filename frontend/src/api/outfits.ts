@@ -144,6 +144,23 @@ export async function generateOutfitVisualization(
   }
 }
 
+/** Record a client-side generation failure without showing a second toast. */
+export async function failOutfitGeneration(
+  outfitId: string,
+  generationId: string,
+  error: string,
+): Promise<void> {
+  try {
+    await apiClient.post(
+      `/api/v1/outfits/${outfitId}/generation/${generationId}/failed`,
+      { error },
+      skipToast,
+    )
+  } catch (failureError) {
+    throw getApiError(failureError)
+  }
+}
+
 /**
  * Get all items that can be added to outfits.
  * Pass `ids` (an outfit's item_ids) to fetch only that subset instead of the

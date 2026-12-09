@@ -1,6 +1,6 @@
 # Backend
 
-Last updated: 2026-11-28
+Last updated: 2026-12-03
 
 Deep guide for the FastAPI app under `backend/`. Architecture layers: root `ARCHITECTURE.md`. Package-local agent entry: `backend/AGENTS.md` (thin pointer here).
 
@@ -9,7 +9,7 @@ Deep guide for the FastAPI app under `backend/`. Architecture layers: root `ARCH
 ```bash
 cd backend
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 uvicorn app.main:app --reload --port 8000
 pytest
 pytest -v --cov=app

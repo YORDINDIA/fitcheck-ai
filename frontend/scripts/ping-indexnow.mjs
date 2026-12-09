@@ -4,8 +4,7 @@
  * public/.well-known/indexnow/<key>.txt (committed) and the key at
  * public/indexnow-key.txt. Override with INDEXNOW_KEY.
  *
- * Only Netlify production builds submit URLs; local/preview builds only
- * prepare the verification file.
+ * Only Netlify production builds may submit the production URL list.
  */
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -31,6 +30,10 @@ function extractUrls(sitemapPath) {
 }
 
 async function main() {
+  if (process.env.CONTEXT !== 'production' || process.env.NETLIFY !== 'true') {
+    console.log('[indexnow] Not a Netlify production build — skipping')
+    return
+  }
   const key = readKey()
   if (!key) {
     console.log('[indexnow] No key (public/indexnow-key.txt or INDEXNOW_KEY) — skipping')
@@ -41,11 +44,6 @@ async function main() {
   const wellKnown = join(dist, '.well-known', 'indexnow', `${key}.txt`)
   mkdirSync(dirname(wellKnown), { recursive: true })
   if (!existsSync(wellKnown)) writeFileSync(wellKnown, key, 'utf8')
-
-  if (process.env.CONTEXT !== 'production') {
-    console.log('[indexnow] Not a production deploy — skipping submission')
-    return
-  }
 
   const urls = extractUrls(join(dist, 'sitemap.xml'))
   if (!urls.length) {

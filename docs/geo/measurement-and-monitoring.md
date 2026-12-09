@@ -1,6 +1,6 @@
 # SEO / GEO / AEO measurement & monitoring
 
-Last updated: 2026-08-08
+Last updated: 2026-12-03
 
 This is the operational playbook for measuring and maintaining the growth work
 in `docs/exec-plans/active/2026-08-01-seo-geo-aeo.md`. External accounts are
@@ -22,6 +22,9 @@ required — no credentials live in this repo.
 3. Monthly checks: index coverage (no soft-404 spikes), Core Web Vitals
    (Search Console + PageSpeed Insights on `/`, `/features`, a blog post),
    and the LLM file endpoints (`/llms.txt`, `/llms-full.txt`, `<page>.md`).
+   The build keeps the last successful `/llms-full.txt` corpus when the blog
+   API is unavailable. Blog markdown mirrors refresh on the next successful
+   fetch.
 
 ## 2. GEO visibility ritual (monthly, ~30 min)
 
@@ -39,13 +42,23 @@ Log results in a simple sheet (cited? link? position in list? tone?). Tools
 that automate parts of this: Semrush AI Visibility, Profound, Seolyzer,
 Komo. Free fallback: manual prompts above.
 
+## 2a. Organic signup attribution
+
+The web app stores first-touch `landing_path`, `referrer_host`, and any UTM
+source, medium, or campaign in browser storage. Registration and OAuth signup
+events send those fields to PostHog, then clear them after a new account is
+created. Group `signup_success` by `referrer_host` and `utm_source` for the
+qualified organic signup baseline. The fields contain no email, name, or
+wardrobe data.
+
 ## 3. Content freshness (the 30-day recency lever)
 
 - Refresh or re-publish something every ~30 days (blog post, guide, city
   page, or the llms.txt summary) — ChatGPT citations skew 3.2× toward
   recently updated content.
 - Guides display "Last updated" dates; bump `lastUpdated` in
-  `intent-pages.ts` / `city-wear-pages.ts` when content changes.
+  `intent-pages.ts` / `city-wear-pages.ts` only when the page content or its
+  sources change.
 
 ## 4. Follow-ups (external, needs humans)
 

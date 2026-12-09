@@ -6,7 +6,7 @@ Deep system-of-record: **`docs/BACKEND.md`**. Layers: **`ARCHITECTURE.md`**. Rep
 
 ```bash
 cd backend
-source .venv/bin/activate   # or: python -m venv .venv && pip install -r requirements.txt
+source .venv/bin/activate   # or: python -m venv .venv && pip install -r requirements-dev.txt
 uvicorn app.main:app --reload --port 8000
 pytest
 ruff check .

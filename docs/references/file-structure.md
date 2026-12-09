@@ -25,6 +25,7 @@ fitcheck-ai/
 │   ├── scripts/            # Ops scripts (storage inventory, temp cleanup, thumbnails)
 │   ├── Dockerfile
 │   ├── requirements.txt
+│   ├── requirements-dev.txt
 │   └── .env.example
 ├── frontend/               # React Application
 │   ├── src/

@@ -176,32 +176,49 @@ class SocialImportJobStore:
                 }
             )
 
-        # A4-06: dedupe discovered photos. Pagination overlaps and discovery
-        # retries can present the same source photo twice; without a guard the
-        # job ends up with duplicate rows (and later duplicate saved items).
-        # The durable fix is a partial unique index on (job_id,
-        # source_photo_id); no migration is added here, so delete existing
-        # rows for the incoming source ids before inserting. Photos without a
-        # source_photo_id cannot be deduped and are inserted as-is.
+        # A4-06: dedupe discovered photos without replacing existing rows.
+        # Pagination overlaps and discovery retries can present the same
+        # source photo twice. Deleting the old row cascades into its imported
+        # items, so keep the first row and insert only new source ids.
         source_ids = [row["source_photo_id"] for row in rows if row.get("source_photo_id")]
+        existing_source_ids: set[str] = set()
         if source_ids:
-            try:
-                await asyncio.to_thread(
-                    db.table("social_import_photos")
-                    .delete()
-                    .eq("job_id", job_id)
-                    .eq("user_id", user_id)
-                    .in_("source_photo_id", source_ids)
-                    .execute
-                )
-            except Exception as dedupe_err:  # noqa: BLE001 - dedupe must not fail the discovery
-                logger.warning(
-                    "Failed to dedupe discovered photos; inserting anyway",
-                    extra={"job_id": job_id, "error": str(dedupe_err)[:300]},
-                )
+            existing_result = await asyncio.to_thread(
+                db.table("social_import_photos")
+                .select("source_photo_id")
+                .eq("job_id", job_id)
+                .eq("user_id", user_id)
+                .in_("source_photo_id", source_ids)
+                .execute
+            )
+            existing_source_ids = {
+                row.get("source_photo_id")
+                for row in (existing_result.data or [])
+                if row.get("source_photo_id")
+            }
 
-        result = await asyncio.to_thread(db.table("social_import_photos").insert(rows).execute)
-        inserted = result.data or []
+        seen_source_ids: set[str] = set()
+        deduped_rows: List[Dict[str, Any]] = []
+        for row in rows:
+            source_id = row.get("source_photo_id")
+            if source_id:
+                if source_id in existing_source_ids or source_id in seen_source_ids:
+                    continue
+                seen_source_ids.add(source_id)
+            deduped_rows.append(row)
+
+        # Assign ordinals after filtering. The caller advances by the number
+        # inserted, so assigning them before filtering can reuse an ordinal on
+        # the next discovery page when this page overlaps a prior one.
+        for idx, row in enumerate(deduped_rows):
+            row["ordinal"] = start_ordinal + idx
+        rows = deduped_rows
+
+        if rows:
+            result = await asyncio.to_thread(db.table("social_import_photos").insert(rows).execute)
+            inserted = result.data or []
+        else:
+            inserted = []
 
         # A4-05: derive discovered_photos/total_photos from a single COUNT(*)
         # over social_import_photos instead of a read-modify-write of the job

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { validateReferralCode } from '@/api/subscription'
 import { PENDING_PROMO_KEY, stashPromoCode } from '@/lib/promo'
 import { trackEvent } from '@/lib/analytics'
+import { clearOrganicAttribution, getOrganicAttribution } from '@/lib/organic-attribution'
 import SEO from '@/components/seo/SEO'
 import { useTranslation } from '@/i18n'
 import { getPostAuthDestination, persistAuthReturnTo, withAuthContext } from './authRedirect'
@@ -89,7 +90,10 @@ export default function RegisterPage() {
   // Funnel instrumentation: which registrations arrive with the trial offer
   // attached vs plain organic signups.
   useEffect(() => {
-    trackEvent('register_view', { has_promo: Boolean(promoCode) })
+    trackEvent('register_view', {
+      has_promo: Boolean(promoCode),
+      ...getOrganicAttribution(),
+    })
   }, [promoCode])
 
   // Validate referral code
@@ -177,7 +181,11 @@ export default function RegisterPage() {
       // redirected here); carry it into the destination so the plan page is
       // still reached when the URL no longer has the param. Mirrors LoginPage.
       const promoFromStorage = localStorage.getItem(PENDING_PROMO_KEY)
-      trackEvent('signup_success', { has_promo: Boolean(promoCode || promoFromStorage) })
+      trackEvent('signup_success', {
+        has_promo: Boolean(promoCode || promoFromStorage),
+        ...getOrganicAttribution(),
+      })
+      clearOrganicAttribution()
       navigate(getPostAuthDestination(returnTo, selectedPlan, promoCode || promoFromStorage))
     } catch {
       // Registration error is handled by the store and displayed in UI
