@@ -92,7 +92,7 @@ test('emits verified lastmod values for blog routes', () => {
 
 test('keeps the edge SEO manifest aligned with build routes', () => {
   const edgeSource = readFileSync(
-    join(import.meta.dirname, '../netlify/edge-functions/public-routes.ts'),
+    join(import.meta.dirname, '../netlify/lib/public-routes.ts'),
     'utf8',
   )
   const edgePaths = new Set(
@@ -151,5 +151,17 @@ test('non-production IndexNow builds stop before key handling and submission', a
       'globalThis.fetch = () => { throw new Error("network forbidden"); }; await import("./scripts/ping-indexnow.mjs")',
     ], { cwd: new URL('../', import.meta.url), env: { ...process.env, NETLIFY, CONTEXT }, encoding: 'utf8' })
     assert.match(output, /Not a Netlify production build/)
+  }
+})
+
+test('every Netlify edge entry point declares a handler, not a helper module', async () => {
+  const { readdirSync } = await import('node:fs')
+  const dir = new URL('../netlify/edge-functions/', import.meta.url)
+  const entries = readdirSync(dir).filter(name => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(name))
+  assert.ok(entries.length > 0)
+  for (const name of entries) {
+    const src = readFileSync(new URL(name, dir), 'utf8')
+    // The repository's handlers use this explicit form; data-only modules belong in netlify/lib.
+    assert.match(src, /^export default (?:async )?function\b/m, name + ' must export a handler')
   }
 })
