@@ -1,6 +1,6 @@
 # Clean-checkout setup audit
 
-Last updated: 2026-11-23
+Last updated: 2026-12-09
 
 ## Method and scope
 
