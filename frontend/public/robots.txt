@@ -1,6 +1,7 @@
 # FitCheck AI - robots.txt
 # https://fitcheckaiapp.com
 
+# Search and AI crawlers share these rules; named groups would replace them.
 User-agent: *
 Allow: /
 Allow: /shared/outfits/
@@ -16,7 +17,11 @@ Allow: /alternatives/
 Allow: /wear/
 Allow: /tools/
 
-# Block authenticated app routes from indexing
+# Discourage crawling authenticated app routes (not an access control).
+Disallow: /welcome$
+Disallow: /welcome/
+Disallow: /gifts$
+Disallow: /gifts/
 Disallow: /dashboard
 Disallow: /dashboard/
 Disallow: /wardrobe
@@ -46,58 +51,6 @@ Disallow: /api/
 # Block search parameters and filters
 Disallow: /*?*
 Disallow: /*&*
-
-# AI / search crawlers — explicit allow for GEO visibility
-User-agent: Googlebot
-Allow: /
-
-User-agent: Bingbot
-Allow: /
-
-User-agent: GPTBot
-Allow: /
-
-User-agent: ChatGPT-User
-Allow: /
-
-User-agent: OAI-SearchBot
-Allow: /
-
-User-agent: Google-Extended
-Allow: /
-
-User-agent: PerplexityBot
-Allow: /
-
-User-agent: Perplexity-User
-Allow: /
-
-User-agent: ClaudeBot
-Allow: /
-
-User-agent: anthropic-ai
-Allow: /
-
-User-agent: Applebot
-Allow: /
-
-User-agent: Applebot-Extended
-Allow: /
-
-User-agent: cohere-ai
-Allow: /
-
-User-agent: Meta-ExternalAgent
-Allow: /
-
-User-agent: Amazonbot
-Allow: /
-
-User-agent: YouBot
-Allow: /
-
-User-agent: Grokbot
-Allow: /
 
 # Sitemap & AI discovery
 Sitemap: https://fitcheckaiapp.com/sitemap.xml

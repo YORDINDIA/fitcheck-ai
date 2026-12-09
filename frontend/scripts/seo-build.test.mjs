@@ -116,3 +116,18 @@ test('keeps the edge SEO manifest aligned with build routes', () => {
     ),
   )
 })
+
+test('one shared robots policy lets crawlers discover public pages without inviting private app crawling', () => {
+  const robots = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8')
+  const values = (key) => [...robots.matchAll(new RegExp('^' + key + ': +([^#\\r\\n]+)', 'gmi'))].map((m) => m[1].trim())
+  // A more specific User-agent group would replace (not inherit) the wildcard rules.
+  assert.deepEqual(values('User-agent'), ['*'])
+  assert.deepEqual(values('Sitemap'), ['https://fitcheckaiapp.com/sitemap.xml'])
+  assert.ok(values('Allow').includes('/shared/outfits/'))
+  assert.ok(values('Allow').includes('/'))
+  for (const path of ['/dashboard', '/wardrobe', '/outfits', '/calendar', '/recommendations',
+    '/try-on', '/gamification', '/profile', '/settings', '/photoshoot', '/auth/', '/admin/',
+    '/api/', '/welcome$', '/gifts$']) {
+    assert.ok(values('Disallow').includes(path), path)
+  }
+})
