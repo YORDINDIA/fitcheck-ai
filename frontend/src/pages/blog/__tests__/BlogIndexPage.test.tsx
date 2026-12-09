@@ -2,9 +2,10 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
-const { useInfiniteBlogPosts, useBlogCategories } = vi.hoisted(() => ({
+const { useInfiniteBlogPosts, useBlogCategories, SEO } = vi.hoisted(() => ({
   useInfiniteBlogPosts: vi.fn(),
   useBlogCategories: vi.fn(),
+  SEO: vi.fn(() => null),
 }))
 
 vi.mock('@/hooks/useBlog', () => ({ useBlogCategories }))
@@ -12,7 +13,7 @@ vi.mock('@/hooks/useInfiniteBlogPosts', () => ({ useInfiniteBlogPosts }))
 vi.mock('@/components/landing/AnimatedSection', () => ({
   AnimatedSection: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }))
-vi.mock('@/components/seo/SEO', () => ({ default: () => null }))
+vi.mock('@/components/seo/SEO', () => ({ default: SEO }))
 
 import BlogIndexPage from '@/pages/blog/BlogIndexPage'
 
@@ -53,6 +54,27 @@ describe('BlogIndexPage filters', () => {
       )
     })
     expect(screen.getByText('AI & Style Articles')).toBeInTheDocument()
+  })
+
+  it('noindexes search result URLs and keeps the blog canonical', () => {
+    useBlogCategories.mockReturnValue({ data: ['AI & Style'], isLoading: false })
+    useInfiniteBlogPosts.mockReturnValue(mockEmptyInfinite())
+
+    render(
+      <MemoryRouter initialEntries={['/blog?search=wardrobe']}>
+        <Routes>
+          <Route path="/blog" element={<BlogIndexPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(SEO).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        noIndex: true,
+        canonicalUrl: 'https://fitcheckaiapp.com/blog',
+      }),
+      {},
+    )
   })
 })
 

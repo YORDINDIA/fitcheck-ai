@@ -178,6 +178,12 @@ class GenerationRequest(BaseModel):
     body_profile_id: Optional[UUID] = None
 
 
+class GenerationFailureRequest(BaseModel):
+    """Failure detail reported after a client-side generation run."""
+
+    error: str = Field(default="Generation failed", max_length=1000)
+
+
 class GenerationResponse(BaseModel):
     """Response model for outfit generation requests."""
     generation_id: str

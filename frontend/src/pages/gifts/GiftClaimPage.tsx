@@ -67,6 +67,7 @@ export default function GiftClaimPage() {
   const [isClaiming, setIsClaiming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const requestIdRef = useRef(0)
+  const claimInFlightRef = useRef(false)
 
   useEffect(() => {
     const requestId = ++requestIdRef.current
@@ -76,6 +77,7 @@ export default function GiftClaimPage() {
     setPrintedCode('')
     setError(null)
     setIsClaiming(false)
+    claimInFlightRef.current = false
     setIsLoading(true)
     setCredential(publicId ? captureCredential(publicId) : '')
 
@@ -122,7 +124,8 @@ export default function GiftClaimPage() {
   const returnTo = publicId ? `/gift/${publicId}` : '/'
 
   async function submitClaim(): Promise<void> {
-    if (!publicId || !canClaim) return
+    if (!publicId || !canClaim || claimInFlightRef.current) return
+    claimInFlightRef.current = true
     const requestId = requestIdRef.current
     setIsClaiming(true)
     setError(null)
@@ -144,7 +147,10 @@ export default function GiftClaimPage() {
         })
       }
     } finally {
-      if (requestId === requestIdRef.current) setIsClaiming(false)
+      if (requestId === requestIdRef.current) {
+        claimInFlightRef.current = false
+        setIsClaiming(false)
+      }
     }
   }
 

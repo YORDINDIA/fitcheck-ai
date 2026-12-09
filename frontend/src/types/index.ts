@@ -596,28 +596,6 @@ export interface MultiItemDetectionResult {
 }
 
 /**
- * State for the multi-item extraction flow
- */
-export interface MultiItemExtractionState {
-  /** Current step in the flow */
-  step: "upload" | "detecting" | "generating" | "review" | "saving";
-  /** Original uploaded file */
-  originalFile: File | null;
-  /** Original image preview URL */
-  originalPreviewUrl: string | null;
-  /** All detected items */
-  detectedItems: DetectedItem[];
-  /** Detection progress (0-100) */
-  detectionProgress: number;
-  /** Image generation progress (0-100) */
-  generationProgress: number;
-  /** Saving progress (0-100) */
-  savingProgress: number;
-  /** Error message if any step fails */
-  error: string | null;
-}
-
-/**
  * Options for product image generation
  */
 export interface ProductImageGenerationOptions {
@@ -893,12 +871,19 @@ export interface JobCompleteData {
 }
 
 /**
+ * Every step of the batch extraction flow. Single source of truth: the store,
+ * the hook, the transition table (stores/batchExtractionMachine.ts), and the UI
+ * all use this union.
+ */
+export type BatchExtractionStep =
+  "select" | "uploading" | "extracting" | "generating" | "review" | "saving";
+
+/**
  * State for the batch extraction flow
  */
 export interface BatchExtractionState {
   /** Current step in the flow */
-  step:
-    "select" | "uploading" | "extracting" | "generating" | "review" | "saving";
+  step: BatchExtractionStep;
   /** All selected images */
   images: BatchImageInput[];
   /** Current job ID */
@@ -1193,6 +1178,7 @@ export interface PlanDetails {
     monthly_extractions: number;
     monthly_generations: number;
     monthly_embeddings: number;
+    daily_photoshoot_images?: number;
   };
   features: string[];
 }
@@ -1261,19 +1247,3 @@ export interface BlogPostCategoriesResponse {
   categories: string[];
 }
 
-// Legacy types for backward compatibility
-export interface BlogPostFilters {
-  search?: string;
-  category?: string;
-  page?: number;
-  page_size?: number;
-}
-
-export interface PaginatedBlogPostsResponse {
-  posts: BlogPostSummary[];
-  total: number;
-  page: number;
-  total_pages: number;
-  has_next: boolean;
-  has_prev: boolean;
-}

@@ -34,6 +34,14 @@ MIGRATIONS_DIR = ROOT / "backend" / "db" / "supabase" / "migrations"
 KNOWN_DUPLICATE_PREFIXES = {"002"}
 
 POLICY_RE = re.compile(r'CREATE\s+POLICY\s+"([^"]+)"(.*?);', re.DOTALL | re.IGNORECASE)
+SECURITY_DEFINER_FUNCTION_RE = re.compile(
+    r"CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z0-9_]+)\s*\((?P<args>.*?)\)(?P<header>.*?SECURITY\s+DEFINER)",
+    re.DOTALL | re.IGNORECASE,
+)
+EXECUTE_REVOKE_RE = re.compile(
+    r"REVOKE\s+(?:ALL|EXECUTE)\s+ON\s+FUNCTION\s+(?:public\.)?([a-z0-9_]+)\s*\([^;]*?\)\s+FROM\s+([^;]+);",
+    re.DOTALL | re.IGNORECASE,
+)
 
 # Roles that must never receive unrestricted access from a FOR ALL policy or a
 # "Service role" policy. The backend calls RPCs/reads with the service-role
@@ -91,6 +99,8 @@ def check_migrations() -> int:
 
     errors: list[str] = []
     seen_prefixes: dict[str, str] = {}
+    security_definer_functions: set[str] = set()
+    browser_role_revokes: set[str] = set()
 
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
         match = re.match(r"^(\d{3})_", path.name)
@@ -104,6 +114,22 @@ def check_migrations() -> int:
             seen_prefixes[prefix] = path.name
 
         text = path.read_text(encoding="utf-8")
+        function_blocks = re.split(
+            r"(?=CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        for block in function_blocks:
+            function = SECURITY_DEFINER_FUNCTION_RE.search(block)
+            if function is None:
+                continue
+            if re.search(r"\bRETURNS\s+TRIGGER\b", function.group("header"), re.IGNORECASE):
+                continue
+            security_definer_functions.add(function.group(1).lower())
+        for revoke in EXECUTE_REVOKE_RE.finditer(text):
+            roles = {role.strip().strip('"').lower() for role in revoke.group(2).split(",")}
+            if {"public", "anon", "authenticated"}.issubset(roles):
+                browser_role_revokes.add(revoke.group(1).lower())
         for policy_match in POLICY_RE.finditer(text):
             name = policy_match.group(1).strip()
             body = policy_match.group(2)
@@ -143,6 +169,12 @@ def check_migrations() -> int:
                         f"access but is not scoped to exactly TO service_role "
                         f"(or an auth.role() guard){detail}"
                     )
+
+    for function_name in sorted(security_definer_functions - browser_role_revokes):
+        errors.append(
+            f"security definer function {function_name} lacks an explicit "
+            "REVOKE EXECUTE from PUBLIC, anon, and authenticated"
+        )
 
     if errors:
         print("Migration checks FAILED:")

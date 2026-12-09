@@ -34,12 +34,12 @@ The aggregate harness requires untracked generated store creative (see verificat
 
 ## Removal evidence
 
-- Frontend `src/components/ui/{checkbox,pagination,table}.tsx` and `src/types/blog.ts`: no incoming imports/re-exports in application, tests, or build entrypoints, including literal dynamic imports. No glob-based module loading exists. Blog consumers use `src/types/index.ts` instead.
+- Frontend `src/components/ui/checkbox.tsx` and `src/types/blog.ts`: no incoming imports/re-exports in application, tests, or build entrypoints, including literal dynamic imports. No glob-based module loading exists. Blog consumers use `src/types/index.ts` instead.
 - Admin `src/shared/ui/{FeatureErrorBoundary,separator}.tsx`: no importing modules or runtime registration. The app uses the shared `ErrorBoundary` directly.
 - Frontend `@hookform/resolvers`, `react-hook-form`, and `@types/d3`: no source, tooling, or configuration consumers. `@radix-ui/react-checkbox` served only the deleted wrapper.
 - Admin `date-fns-tz` and `openapi-fetch`: no source/tooling consumers; formatting uses `date-fns` and the API client uses native fetch. `@radix-ui/react-separator` served only the deleted wrapper. Corrected the stale API-client descriptions.
-- Backend `passlib[bcrypt]` and `beautifulsoup4`: no imports in application, tests, or scripts. Password authentication delegates to Supabase; social import parsing uses HTTPX and standard-library/regex helpers.
-- Backend `revoke_all_for_user`: no call sites or registration decorators. The actual OAuth revocation route calls `revoke_refresh_token`, which remains unchanged.
+- Main already removed the frontend pagination and table wrappers and the backend `passlib[bcrypt]` and `beautifulsoup4` dependencies.
+- The backend `revoke_all_for_user` incident-response helper stays in place; token revocation is unchanged.
 - npm lockfiles only prune removed direct dependencies and their orphaned dependency entries; no upgrades intended.
 
 ## Preserved candidates
@@ -58,6 +58,4 @@ Public assets, operational scripts, framework callbacks, indirect configuration 
 
 PR: <https://github.com/YORDINDIA/fitcheck-ai/pull/29>
 
-## APK CI compatibility follow-up
-
-The APK gate exposed an unrelated upstream version-range bug: `posthog_flutter` 5.11.1 declares native `posthog-android:[3.25.0,4.0.0]`, including the incompatible 4.0.0 release. Kotlin compilation fails on removed feature-flag and replay APIs. Pin native `posthog-android` to 3.77.1 for all Android subproject configurations, including the plugin compile classpath and app runtime. Its published sources retain the required APIs, and its POM selects core SDK 6.49.1. Dart dependencies and analytics behavior are unchanged. The existing APK build is the verification gate.
+The Android PostHog 3.72.10 pin on main remains unchanged.

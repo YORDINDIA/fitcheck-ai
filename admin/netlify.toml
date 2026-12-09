@@ -30,6 +30,9 @@
 # The admin app is fully authenticated: `frame-ancestors 'none'` + `X-Frame-
 # Options: DENY` keep it out of iframes, and the robots meta tag in index.html
 # is belt-and-braces on top of this noindex header.
+#
+# connect-src lists the Sentry ingest host so the optional browser SDK (enabled
+# when VITE_SENTRY_DSN is set) can send events.
 [[headers]]
   for = "/*"
   [headers.values]
@@ -37,7 +40,7 @@
     Referrer-Policy = "strict-origin-when-cross-origin"
     X-Frame-Options = "DENY"
     X-Robots-Tag = "noindex, nofollow"
-    Content-Security-Policy = "default-src 'self'; connect-src 'self' https://api.fitcheckaiapp.com https://*.supabase.co; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'sha256-g0Bz7I5Lu5Z9g8siLEq/oLZ52dwJprOCVOdp5x5wSGU='; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    Content-Security-Policy = "default-src 'self'; connect-src 'self' https://api.fitcheckaiapp.com https://*.supabase.co https://*.ingest.sentry.io; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'sha256-g0Bz7I5Lu5Z9g8siLEq/oLZ52dwJprOCVOdp5x5wSGU='; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 # Hashed assets — content-stable by construction (Vite content hashes).
 [[headers]]

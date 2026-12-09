@@ -15,7 +15,10 @@ from app.models.social_import import (
     SocialImportJobStatus,
     SocialImportPhotoStatus,
 )
-from app.services.social_import_job_store import SocialImportJobStore
+from app.services.social_import_job_store import (
+    TERMINAL_JOB_STATUSES,
+    SocialImportJobStore,
+)
 
 USER_ID = "user-1"
 JOB_ID = "job-1"
@@ -228,9 +231,71 @@ async def test_set_job_status_with_completed_flag(fake_db):
     assert updated["completed_at"]
 
 
+@pytest.mark.asyncio
+async def test_set_job_status_exclude_statuses_blocks_terminal_overwrite(fake_db):
+    """A status write with exclude_statuses must not match a terminal row."""
+    fake_db.rows["social_import_jobs"] = [_job_row(status=SocialImportJobStatus.COMPLETED.value)]
+    excluded = [
+        SocialImportJobStatus.COMPLETED,
+        SocialImportJobStatus.CANCELLED,
+        SocialImportJobStatus.FAILED,
+    ]
+
+    updated = await SocialImportJobStore.set_job_status(
+        fake_db,
+        job_id=JOB_ID,
+        user_id=USER_ID,
+        status=SocialImportJobStatus.CANCELLED,
+        completed=True,
+        exclude_statuses=excluded,
+    )
+
+    assert updated is None
+    assert fake_db.rows["social_import_jobs"][0]["status"] == SocialImportJobStatus.COMPLETED.value
+    assert (
+        "social_import_jobs",
+        "not_in",
+        "status",
+        [s.value for s in excluded],
+    ) in fake_db.filters
+
+
+@pytest.mark.asyncio
+async def test_set_job_status_exclude_statuses_allows_active_job(fake_db):
+    fake_db.rows["social_import_jobs"] = [_job_row(status=SocialImportJobStatus.PROCESSING.value)]
+
+    updated = await SocialImportJobStore.set_job_status(
+        fake_db,
+        job_id=JOB_ID,
+        user_id=USER_ID,
+        status=SocialImportJobStatus.CANCELLED,
+        completed=True,
+        exclude_statuses=[SocialImportJobStatus.COMPLETED],
+    )
+
+    assert updated["status"] == SocialImportJobStatus.CANCELLED.value
+
+
 # =============================================================================
 # Photos
 # =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_set_job_status_exclude_statuses_blocks_cancelled_overwrite(fake_db):
+    """A late pipeline write must not overwrite a CANCELLED row."""
+    fake_db.rows["social_import_jobs"] = [_job_row(status=SocialImportJobStatus.CANCELLED.value)]
+
+    updated = await SocialImportJobStore.set_job_status(
+        fake_db,
+        job_id=JOB_ID,
+        user_id=USER_ID,
+        status=SocialImportJobStatus.PROCESSING,
+        exclude_statuses=TERMINAL_JOB_STATUSES,
+    )
+
+    assert updated is None
+    assert fake_db.rows["social_import_jobs"][0]["status"] == SocialImportJobStatus.CANCELLED.value
 
 
 @pytest.mark.asyncio
@@ -312,8 +377,7 @@ async def test_add_discovered_photos_grows_total_photos_when_below(fake_db):
 
 @pytest.mark.asyncio
 async def test_add_discovered_photos_dedupes_by_source_photo_id(fake_db):
-    """A4-06: a source photo presented twice (pagination overlap or discovery
-    retry) is deleted before insert so the job never holds duplicates."""
+    """A4-06: replaying a source photo preserves its lifecycle and children."""
     fake_db.rows["social_import_jobs"] = [
         _job_row(discovered_photos=1, total_photos=1)
     ]
@@ -324,9 +388,10 @@ async def test_add_discovered_photos_dedupes_by_source_photo_id(fake_db):
             "user_id": USER_ID,
             "source_photo_id": "sp-1",
             "source_photo_url": "https://cdn.example/old.jpg",
-            "status": SocialImportPhotoStatus.QUEUED.value,
+            "status": SocialImportPhotoStatus.APPROVED.value,
         }
     ]
+    fake_db.rows["social_import_items"] = [_item_row()]
 
     inserted = await SocialImportJobStore.add_discovered_photos(
         fake_db,
@@ -345,16 +410,18 @@ async def test_add_discovered_photos_dedupes_by_source_photo_id(fake_db):
         ],
     )
 
-    # The stale sp-1 row was deleted before the batch insert (and the delete
-    # was scoped to this job/user/source ids).
+    # Existing rows are read for dedupe and never deleted.
     assert ("social_import_photos", "eq", "job_id", JOB_ID) in fake_db.filters
     assert ("social_import_photos", "eq", "user_id", USER_ID) in fake_db.filters
     assert ("social_import_photos", "in", "source_photo_id", ["sp-1", "sp-2"]) in fake_db.filters
-    assert len(fake_db.deletes) == 1
-    # Only the two fresh rows survive.
+    assert fake_db.deletes == []
+    # The approved row and its generated item survive. Only sp-2 is new.
     rows = fake_db.rows["social_import_photos"]
     assert [r["source_photo_id"] for r in rows] == ["sp-1", "sp-2"]
-    assert len(inserted) == 2
+    assert rows[0]["status"] == SocialImportPhotoStatus.APPROVED.value
+    assert rows[1]["ordinal"] == 2
+    assert fake_db.rows["social_import_items"] == [_item_row()]
+    assert len(inserted) == 1
     fake_db.assert_update("social_import_jobs", discovered_photos=2, total_photos=2)
 
 

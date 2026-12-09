@@ -35,6 +35,10 @@ export function OrganizationJsonLd() {
   return <JsonLdScript schema={ORGANIZATION_SCHEMA} />
 }
 
+export function buildOrganizationSchema() {
+  return ORGANIZATION_SCHEMA
+}
+
 const SOFTWARE_APPLICATION_SCHEMA = {
   '@context': 'https://schema.org',
   '@type': 'SoftwareApplication',
@@ -62,6 +66,10 @@ export function SoftwareApplicationJsonLd() {
   return <JsonLdScript schema={SOFTWARE_APPLICATION_SCHEMA} />
 }
 
+export function buildSoftwareApplicationSchema() {
+  return SOFTWARE_APPLICATION_SCHEMA
+}
+
 const WEBSITE_SCHEMA = {
   '@context': 'https://schema.org',
   '@type': 'WebSite',
@@ -80,6 +88,10 @@ const WEBSITE_SCHEMA = {
 
 export function WebSiteJsonLd() {
   return <JsonLdScript schema={WEBSITE_SCHEMA} />
+}
+
+export function buildWebSiteSchema() {
+  return WEBSITE_SCHEMA
 }
 
 interface OutfitJsonLdProps {
@@ -103,7 +115,7 @@ export function OutfitJsonLd({
     headline: name,
     description: description || `Outfit: ${name}`,
     image: imageUrl || SEO_CONFIG.defaultOgImage,
-    datePublished: datePublished || new Date().toISOString(),
+    ...(datePublished ? { datePublished } : {}),
     author: {
       '@type': 'Organization',
       name: 'FitCheck AI',
@@ -240,6 +252,63 @@ export function buildSpeakableSchema(cssSelectors: string[]) {
   }
 }
 
+export function buildWebPageSchema({
+  name,
+  url,
+  description,
+  dateModified,
+  speakableSelectors,
+}: {
+  name: string
+  url: string
+  description: string
+  dateModified?: string
+  speakableSelectors?: string[]
+}) {
+  const normalizedDate = normalizeSchemaDate(dateModified)
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    name,
+    url,
+    description,
+    ...(normalizedDate ? { dateModified: normalizedDate } : {}),
+    ...(speakableSelectors?.length
+      ? { speakable: { '@type': 'SpeakableSpecification', cssSelector: speakableSelectors } }
+      : {}),
+  }
+}
+
+export function buildCollectionPageSchema({
+  name,
+  url,
+  description,
+  items,
+}: {
+  name: string
+  url: string
+  description: string
+  items: Array<{ name: string; url: string; image?: string }>
+}) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    name,
+    url,
+    description,
+    mainEntity: {
+      '@type': 'ItemList',
+      itemListElement: items.map((item, index) => ({
+        '@type': 'ListItem',
+        position: index + 1,
+        url: item.url,
+        name: item.name,
+        ...(item.image ? { image: item.image } : {}),
+      })),
+    },
+  }
+}
+
 export interface VideoObjectSchemaInput {
   name: string
   description: string
@@ -288,8 +357,8 @@ export function buildArticleSchema({
 }: {
   headline: string
   description?: string
-  authorName: string
-  datePublished: string
+  authorName?: string
+  datePublished?: string
   dateModified?: string
   image?: string
   keywords?: string[]
@@ -297,12 +366,18 @@ export function buildArticleSchema({
   url: string
   speakableSelectors?: string[]
 }) {
+  const normalizedPublished = normalizeSchemaDate(datePublished)
+  const normalizedModified = normalizeSchemaDate(dateModified || datePublished)
+  const namedAuthor = authorName?.trim()
+
   return {
     '@context': 'https://schema.org',
     '@type': 'Article',
     headline,
     description: description || headline,
-    author: { '@type': 'Person', name: authorName },
+    author: namedAuthor
+      ? { '@type': 'Person', name: namedAuthor }
+      : { '@type': 'Organization', name: 'FitCheck AI' },
     publisher: {
       '@type': 'Organization',
       name: 'FitCheck AI',
@@ -311,14 +386,20 @@ export function buildArticleSchema({
         url: SEO_CONFIG.logoImage,
       },
     },
-    datePublished,
-    dateModified: dateModified || datePublished,
     mainEntityOfPage: url,
     image: image || `${SEO_CONFIG.siteUrl}/og-default.jpg`,
+    ...(normalizedPublished ? { datePublished: normalizedPublished } : {}),
+    ...(normalizedModified ? { dateModified: normalizedModified } : {}),
     ...(keywords?.length ? { keywords: keywords.join(', ') } : {}),
     ...(section ? { articleSection: section } : {}),
     ...(speakableSelectors?.length
       ? { speakable: { '@type': 'SpeakableSpecification', cssSelector: speakableSelectors } }
       : {}),
   }
+}
+
+function normalizeSchemaDate(value?: string): string | undefined {
+  if (!value) return undefined
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString()
 }

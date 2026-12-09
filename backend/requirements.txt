@@ -25,7 +25,3 @@ pyswisseph==2.10.3.2
 # Error tracking (Sentry) — initialized in app/core/sentry_config.py. A blank
 # SENTRY_DSN leaves it fully disabled (no transport, no traffic).
 sentry-sdk[fastapi]==2.68.1
-pytest==9.1.1
-pytest-asyncio==1.4.0
-pytest-cov==6.2.1
-ruff==0.15.21
