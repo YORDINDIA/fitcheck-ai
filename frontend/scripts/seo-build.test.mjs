@@ -92,7 +92,7 @@ test('emits verified lastmod values for blog routes', () => {
 
 test('keeps the edge SEO manifest aligned with build routes', () => {
   const edgeSource = readFileSync(
-    join(import.meta.dirname, '../netlify/edge-functions/public-routes.ts'),
+    join(import.meta.dirname, '../netlify/lib/public-routes.ts'),
     'utf8',
   )
   const edgePaths = new Set(
@@ -115,4 +115,53 @@ test('keeps the edge SEO manifest aligned with build routes', () => {
       (path) => runtimePaths.has(path) || (path.startsWith('/wear/') && runtimePaths.has('/wear/:citySlug')),
     ),
   )
+})
+
+test('one shared robots policy lets crawlers discover public pages without inviting private app crawling', () => {
+  const robots = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8')
+  const values = (key) => [...robots.matchAll(new RegExp('^' + key + ': +([^#\\r\\n]+)', 'gmi'))].map((m) => m[1].trim())
+  // A more specific User-agent group would replace (not inherit) the wildcard rules.
+  assert.deepEqual(values('User-agent'), ['*'])
+  assert.deepEqual(values('Sitemap'), ['https://fitcheckaiapp.com/sitemap.xml'])
+  assert.ok(values('Allow').includes('/shared/outfits/'))
+  assert.ok(values('Allow').includes('/'))
+  for (const path of ['/dashboard', '/wardrobe', '/outfits', '/calendar', '/recommendations',
+    '/try-on', '/gamification', '/profile', '/settings', '/photoshoot', '/auth/', '/admin/',
+    '/api/', '/welcome$', '/gifts$']) {
+    assert.ok(values('Disallow').includes(path), path)
+  }
+})
+
+test('edge modules use resolvable, explicit file names for relative imports', async () => {
+  const { readdirSync, statSync } = await import('node:fs')
+  const dir = new URL('../netlify/edge-functions/', import.meta.url)
+  for (const name of readdirSync(dir).filter(n => n.endsWith('.ts'))) {
+    const file = new URL(name, dir)
+    for (const [, specifier] of readFileSync(file, 'utf8').matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      assert.ok(statSync(new URL(specifier, file), { throwIfNoEntry: false })?.isFile(), name + ': ' + specifier)
+    }
+  }
+})
+
+test('non-production IndexNow builds stop before key handling and submission', async () => {
+  const { execFileSync } = await import('node:child_process')
+  for (const [NETLIFY, CONTEXT] of [['true', 'deploy-preview'], ['true', 'branch-deploy'], ['', 'production']]) {
+    const output = execFileSync(process.execPath, [
+      '--input-type=module', '-e',
+      'globalThis.fetch = () => { throw new Error("network forbidden"); }; await import("./scripts/ping-indexnow.mjs")',
+    ], { cwd: new URL('../', import.meta.url), env: { ...process.env, NETLIFY, CONTEXT }, encoding: 'utf8' })
+    assert.match(output, /Not a Netlify production build/)
+  }
+})
+
+test('every Netlify edge entry point declares a handler, not a helper module', async () => {
+  const { readdirSync } = await import('node:fs')
+  const dir = new URL('../netlify/edge-functions/', import.meta.url)
+  const entries = readdirSync(dir).filter(name => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(name))
+  assert.ok(entries.length > 0)
+  for (const name of entries) {
+    const src = readFileSync(new URL(name, dir), 'utf8')
+    // The repository's handlers use this explicit form; data-only modules belong in netlify/lib.
+    assert.match(src, /^export default (?:async )?function\b/m, name + ' must export a handler')
+  }
 })

@@ -3,7 +3,7 @@
  * Shared outfits remain handled by og-tags.ts.
  */
 import type { Context } from '@netlify/edge-functions'
-import { isCrawler } from './crawler-user-agents'
+import { isCrawler } from '../lib/crawler-user-agents.ts'
 
 const BACKEND_API_URL = 'https://api.fitcheckaiapp.com'
 const SITE_URL = 'https://fitcheckaiapp.com'
