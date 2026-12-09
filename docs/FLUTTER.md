@@ -14,10 +14,9 @@ reachable LAN address rather than `localhost`.
 ## Android native dependency compatibility
 
 `posthog_flutter` 5.11.1 declares the inclusive Android SDK range
-`[3.25.0,4.0.0]`. Android SDK 4.0.0 removes feature-flag and replay APIs that
-this plugin still calls, causing Kotlin compilation failures on a fresh build.
-`android/build.gradle.kts` pins `com.posthog:posthog-android` to 3.77.1 across
-subprojects so both plugin compilation and the app use the compatible SDK.
+`[3.25.0,4.0.0]`. Newer SDK versions do not compile against this plugin.
+`android/build.gradle.kts` pins `com.posthog:posthog-android` to 3.72.10, the
+last version verified on main, for plugin compilation and app runtime.
 Revisit the pin when upgrading the Flutter plugin, and verify a release APK;
 Dart analysis/unit tests do not compile this native dependency.
 
