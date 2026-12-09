@@ -10,8 +10,8 @@
  * those functions return a Response for the paths they own, ending the chain.
  */
 import type { Context } from '@netlify/edge-functions'
-import { isCrawler } from './crawler-user-agents'
-import { PUBLIC_SEO_PATHS } from './public-routes'
+import { isCrawler } from './crawler-user-agents.ts'
+import { PUBLIC_SEO_PATHS } from './public-routes.ts'
 
 // Exact public paths (see scripts/seo-content.mjs — keep in sync)
 // Prefixes that are valid public or app surfaces (app routes are robots-disallowed)

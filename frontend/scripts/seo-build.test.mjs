@@ -131,3 +131,25 @@ test('one shared robots policy lets crawlers discover public pages without invit
     assert.ok(values('Disallow').includes(path), path)
   }
 })
+
+test('edge modules use resolvable, explicit file names for relative imports', async () => {
+  const { readdirSync, statSync } = await import('node:fs')
+  const dir = new URL('../netlify/edge-functions/', import.meta.url)
+  for (const name of readdirSync(dir).filter(n => n.endsWith('.ts'))) {
+    const file = new URL(name, dir)
+    for (const [, specifier] of readFileSync(file, 'utf8').matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      assert.ok(statSync(new URL(specifier, file), { throwIfNoEntry: false })?.isFile(), name + ': ' + specifier)
+    }
+  }
+})
+
+test('non-production IndexNow builds stop before key handling and submission', async () => {
+  const { execFileSync } = await import('node:child_process')
+  for (const [NETLIFY, CONTEXT] of [['true', 'deploy-preview'], ['true', 'branch-deploy'], ['', 'production']]) {
+    const output = execFileSync(process.execPath, [
+      '--input-type=module', '-e',
+      'globalThis.fetch = () => { throw new Error("network forbidden"); }; await import("./scripts/ping-indexnow.mjs")',
+    ], { cwd: new URL('../', import.meta.url), env: { ...process.env, NETLIFY, CONTEXT }, encoding: 'utf8' })
+    assert.match(output, /Not a Netlify production build/)
+  }
+})
