@@ -1,4 +1,5 @@
 import type { Context } from '@netlify/edge-functions'
+import { isCrawler } from '../lib/crawler-user-agents.ts'
 
 const BACKEND_API_URL = 'https://api.fitcheckaiapp.com'
 const SITE_URL = 'https://fitcheckaiapp.com'
@@ -38,40 +39,6 @@ interface PublicGift {
   to_name: string
   status: string
   og_image_url: string
-}
-
-// User agent patterns for social media crawlers
-const CRAWLER_USER_AGENTS = [
-  'facebookexternalhit',
-  'Facebot',
-  'Twitterbot',
-  'LinkedInBot',
-  'Pinterest',
-  'Slackbot',
-  'WhatsApp',
-  'TelegramBot',
-  'Discordbot',
-  'Googlebot',
-  'bingbot',
-  'Applebot',
-  'ChatGPT-User',
-  'GPTBot',
-  'Claude-Web',
-  'ClaudeBot',
-  'Anthropic-AI',
-  'anthropic-ai',
-  'CCBot',
-  'Google-Extended',
-  'PerplexityBot',
-  'Bytespider',
-  'cohere-ai',
-]
-
-function isCrawler(userAgent: string | null): boolean {
-  if (!userAgent) return false
-  return CRAWLER_USER_AGENTS.some((crawler) =>
-    userAgent.toLowerCase().includes(crawler.toLowerCase())
-  )
 }
 
 function escapeHtml(text: string): string {
@@ -200,7 +167,15 @@ export default async function handler(
         `${BACKEND_API_URL}/api/v1/gifts/public/${giftMatch[1]}`,
         { headers: { Accept: 'application/json' } },
       )
-      if (!apiResponse.ok) return context.next()
+      if (!apiResponse.ok) {
+        return new Response('Gift metadata unavailable', {
+          status: apiResponse.status === 404 ? 404 : 503,
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'x-robots-tag': 'noindex, nofollow',
+          },
+        })
+      }
       const json = await apiResponse.json()
       const gift: PublicGift = json.data
       const response = await context.next()
@@ -231,8 +206,14 @@ export default async function handler(
     )
 
     if (!apiResponse.ok) {
-      // If outfit not found, still serve the page but with default OG tags
-      return context.next()
+      // Crawler-only 503s preserve retry behavior during a backend incident.
+      return new Response('Shared outfit unavailable', {
+        status: apiResponse.status === 404 ? 404 : 503,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'x-robots-tag': 'noindex, nofollow',
+        },
+      })
     }
 
     const json = await apiResponse.json()

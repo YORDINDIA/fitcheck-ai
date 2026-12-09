@@ -151,3 +151,18 @@ class TestRealMigrationsPass:
     def test_real_migrations_pass(self, checker):
         rc = checker.check_migrations()
         assert rc == 0, "check_migrations must pass on the real migrations dir"
+
+    def test_security_definer_without_browser_revoke_is_rejected(self, checker, tmp_path, monkeypatch):
+        migrations = tmp_path / "migrations"
+        migrations.mkdir()
+        (migrations / "900_security_definer.sql").write_text(
+            """
+            CREATE FUNCTION public.dangerous(UUID) RETURNS INTEGER AS $$
+            BEGIN RETURN 0; END;
+            $$ LANGUAGE plpgsql SECURITY DEFINER;
+            """,
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(checker, "MIGRATIONS_DIR", migrations)
+        rc = checker.check_migrations()
+        assert rc == 1

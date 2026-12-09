@@ -4,7 +4,7 @@
  * public/.well-known/indexnow/<key>.txt (committed) and the key at
  * public/indexnow-key.txt. Override with INDEXNOW_KEY.
  *
- * No-op when the key or sitemap is missing — local builds stay harmless.
+ * Only Netlify production builds may submit the production URL list.
  */
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -30,6 +30,10 @@ function extractUrls(sitemapPath) {
 }
 
 async function main() {
+  if (process.env.CONTEXT !== 'production' || process.env.NETLIFY !== 'true') {
+    console.log('[indexnow] Not a Netlify production build — skipping')
+    return
+  }
   const key = readKey()
   if (!key) {
     console.log('[indexnow] No key (public/indexnow-key.txt or INDEXNOW_KEY) — skipping')

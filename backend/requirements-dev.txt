@@ -1,0 +1,6 @@
+# Dev and CI tooling. The Docker image installs requirements.txt only.
+-r requirements.txt
+pytest==9.1.1
+pytest-asyncio==1.4.0
+pytest-cov==6.2.1
+ruff==0.15.21

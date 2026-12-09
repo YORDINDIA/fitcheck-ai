@@ -10,6 +10,7 @@ import { PENDING_PROMO_KEY } from '@/lib/promo';
 import { Loader2 } from 'lucide-react';
 import { consumeAuthReturnTo, getPostAuthDestination, withAuthContext } from './authRedirect';
 import { trackEvent } from '@/lib/analytics';
+import { clearOrganicAttribution, getOrganicAttribution } from '@/lib/organic-attribution';
 
 export default function AuthCallbackPage() {
   const navigate = useNavigate();
@@ -38,7 +39,11 @@ export default function AuthCallbackPage() {
         // are not double-counted in the TRYPRO funnel. `trackEvent` buffers
         // until PostHog is ready, so an early-firing event is not lost.
         if (result?.is_new_user) {
-          trackEvent('signup_success', { has_promo: Boolean(pendingPromo) })
+          trackEvent('signup_success', {
+            has_promo: Boolean(pendingPromo),
+            ...getOrganicAttribution(),
+          })
+          clearOrganicAttribution()
         }
         // Only consume the plan intent once the OAuth round-trip actually
         // succeeded, so a failed callback can still carry the plan into the

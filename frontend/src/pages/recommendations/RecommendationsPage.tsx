@@ -345,20 +345,26 @@ export default function RecommendationsPage() {
   const [weatherData, setWeatherData] = useState<Awaited<ReturnType<typeof getWeatherRecommendations>> | null>(null)
   const [isLoadingWeather, setIsLoadingWeather] = useState(false)
   const [weatherError, setWeatherError] = useState<string | null>(null)
+  const weatherRequestIdRef = useRef(0)
   const weatherElapsed = useElapsedSeconds(isLoadingWeather)
 
   const runWeather = async () => {
+    const requestId = ++weatherRequestIdRef.current
     setIsLoadingWeather(true)
     setWeatherError(null)
     try {
       const data = await getWeatherRecommendations(weatherLocation.trim() || undefined)
+      if (requestId !== weatherRequestIdRef.current) return
       setWeatherData(data)
     } catch (err) {
+      if (requestId !== weatherRequestIdRef.current) return
       // api/client interceptor already toasts the failure; this note keeps
       // the real message visible past the toast's auto-dismiss.
       setWeatherError(getErrorMessage(err))
     } finally {
-      setIsLoadingWeather(false)
+      if (requestId === weatherRequestIdRef.current) {
+        setIsLoadingWeather(false)
+      }
     }
   }
 
@@ -441,9 +447,11 @@ export default function RecommendationsPage() {
   const [shopping, setShopping] = useState<Awaited<ReturnType<typeof getShoppingRecommendations>>>([])
   const [isLoadingShopping, setIsLoadingShopping] = useState(false)
   const [shoppingError, setShoppingError] = useState<string | null>(null)
+  const shoppingRequestIdRef = useRef(0)
   const shoppingElapsed = useElapsedSeconds(isLoadingShopping)
 
   const runShopping = async () => {
+    const requestId = ++shoppingRequestIdRef.current
     setIsLoadingShopping(true)
     setShoppingError(null)
     ensureSessionRecording()
@@ -460,6 +468,7 @@ export default function RecommendationsPage() {
         style: shoppingStyle.trim() || undefined,
         budget: Number.isFinite(budget) ? budget : undefined,
       })
+      if (requestId !== shoppingRequestIdRef.current) return
       setShopping(data)
       trackEvent('shopping_recommendations_loaded', {
         recommendation_count: data.length,
@@ -467,6 +476,7 @@ export default function RecommendationsPage() {
         source: 'web_app',
       })
     } catch (err) {
+      if (requestId !== shoppingRequestIdRef.current) return
       const message = getErrorMessage(err)
       setShoppingError(message)
       trackEvent('shopping_recommendations_failed', {
@@ -474,7 +484,9 @@ export default function RecommendationsPage() {
         source: 'web_app',
       })
     } finally {
-      setIsLoadingShopping(false)
+      if (requestId === shoppingRequestIdRef.current) {
+        setIsLoadingShopping(false)
+      }
     }
   }
 

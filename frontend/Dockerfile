@@ -2,7 +2,7 @@
 # Multi-stage build: Node builder + Nginx server
 
 # Stage 1: Builder - Build React application
-FROM node:18-alpine as builder
+FROM node:20-alpine as builder
 
 # Set working directory
 WORKDIR /app
