@@ -41,6 +41,8 @@ class JobPersistenceStore:
         terminal_statuses: FrozenSet[Any],
         build_payload: Callable[..., Dict[str, Any]],
         cancelled_member: Any = None,
+        status_aliases: Optional[Dict[str, Any]] = None,
+        retry_update: Optional[Callable[[Exception, Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
         logger: Any,
     ):
         self._table = table
@@ -48,6 +50,8 @@ class JobPersistenceStore:
         self._build_payload = build_payload
         self._cancelled_member = cancelled_member
         self._logger = logger
+        self._status_aliases = status_aliases or {}
+        self._retry_update = retry_update
 
     # ------------------------------------------------------------------
     # Parsing
@@ -119,7 +123,8 @@ class JobPersistenceStore:
             # Row never created (e.g. the initial upsert failed); stop trying.
             job.persistence_dirty = False
             return False
-        if db_status in self._terminal_statuses and db_status != job.status:
+        terminal = self._normalize_adopted_status(job, db_status)
+        if terminal in self._terminal_statuses and terminal != job.status:
             self._adopt_external_terminal(job, db_status)
             return True
 
@@ -158,7 +163,8 @@ class JobPersistenceStore:
         if db_status is None:
             job.persistence_dirty = False
             return False
-        if db_status in self._terminal_statuses and db_status != job.status:
+        terminal = self._normalize_adopted_status(job, db_status)
+        if terminal in self._terminal_statuses and terminal != job.status:
             self._adopt_external_terminal(job, db_status)
             return False
 
@@ -180,7 +186,7 @@ class JobPersistenceStore:
             except Exception as exc:
                 self._logger.warning(
                     "Failed to flush persisted job",
-                    extra={"job_id": job.job_id, "error": str(exc)},
+                    extra={"job_id": job.job_id, "error_type": type(exc).__name__},
                 )
 
     # ------------------------------------------------------------------
@@ -192,14 +198,24 @@ class JobPersistenceStore:
 
         Exceptions propagate so required writes surface real DB failures.
         """
-        result = await asyncio.to_thread(
-            job.persistence_db.table(self._table)
-            .update(payload)
-            .eq("id", job.job_id)
-            .eq("user_id", job.user_id)
-            .eq("status", _status_value(expected_status))
-            .execute
-        )
+        def execute(row: Dict[str, Any]) -> Any:
+            return (
+                job.persistence_db.table(self._table)
+                .update(row)
+                .eq("id", job.job_id)
+                .eq("user_id", job.user_id)
+                .eq("status", _status_value(expected_status))
+                .execute()
+            )
+
+        try:
+            result = await asyncio.to_thread(execute, payload)
+        except Exception as exc:
+            retry = self._retry_update(exc, payload) if self._retry_update else None
+            if retry is None:
+                raise
+            # Same tenant/job/expected-status predicate; never bypass CAS.
+            result = await asyncio.to_thread(execute, retry)
         return _payload_ok(result)
 
     async def _read_status(self, job: Any) -> Optional[Any]:
@@ -216,7 +232,7 @@ class JobPersistenceStore:
         except Exception as exc:
             self._logger.warning(
                 "Failed to re-read persisted job status",
-                extra={"job_id": job.job_id, "error": str(exc)},
+                extra={"job_id": job.job_id, "error_type": type(exc).__name__},
             )
             return None
         row = getattr(result, "data", None) if result else None
@@ -244,6 +260,8 @@ class JobPersistenceStore:
         """
         if not isinstance(db_status, str):
             return db_status
+        if db_status in self._status_aliases:
+            return self._status_aliases[db_status]
         if hasattr(job.status, "value"):
             try:
                 return type(job.status)(db_status)
