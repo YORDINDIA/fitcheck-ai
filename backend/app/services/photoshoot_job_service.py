@@ -6,14 +6,11 @@ Jobs are stored in process memory and auto-expire quickly to limit OOM risk.
 """
 
 import asyncio
-import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from app.utils.datetime_util import utcnow, utcnow_iso
 from typing import Any, Dict, List, Optional, Set
 from uuid import uuid4
-
-from postgrest.exceptions import APIError
 
 from app.core.exceptions import AIServiceError, DatabaseError, RateLimitError
 from app.core.logging_config import get_context_logger
@@ -129,35 +126,11 @@ def _hydrate_image_failures(row: Dict[str, Any]) -> Dict[int, str]:
     return failures
 
 
-_LEGACY_COMPLETE = "complete"
-_STATUS_CHECK = re.compile(r'violates check constraint "photoshoot_jobs_status_check"\s*$')
-
-
-def _legacy_status_retry(
-    exc: Exception, payload: Dict[str, Any],
-) -> Optional[Dict[str, Any]]:
-    """Rollout compatibility only for the pre-066 photoshoot status CHECK."""
-    if (
-        not isinstance(exc, APIError)
-        or exc.code != "23514"
-        or not _STATUS_CHECK.search(exc.message or "")
-        or payload.get("status") != PhotoshootJobStatus.COMPLETE.value
-    ):
-        return None
-    logger.warning(
-        "Photoshoot terminal status uses legacy schema; apply migration 066",
-        extra={"sqlstate": "23514", "migration": "066_photoshoot_status_completed"},
-    )
-    return {**payload, "status": _LEGACY_COMPLETE}
-
-
 _store = JobPersistenceStore(
     table="photoshoot_jobs",
     terminal_statuses=_TERMINAL_STATUSES,
     build_payload=_build_persisted_payload,
     cancelled_member=PhotoshootJobStatus.CANCELLED,
-    status_aliases={_LEGACY_COMPLETE: PhotoshootJobStatus.COMPLETE},
-    retry_update=_legacy_status_retry,
     logger=logger,
 )
 
@@ -259,12 +232,7 @@ class PhotoshootJobService:
     @classmethod
     def _hydrate(cls, row: Dict[str, Any], db: Any) -> Optional[PhotoshootJob]:
         try:
-            raw_status = row.get("status", PhotoshootJobStatus.PENDING.value)
-            status = (
-                PhotoshootJobStatus.COMPLETE
-                if raw_status == _LEGACY_COMPLETE
-                else PhotoshootJobStatus(raw_status)
-            )
+            status = PhotoshootJobStatus(row.get("status", PhotoshootJobStatus.PENDING.value))
             generated_images = []
             for image in row.get("generated_images") or []:
                 if isinstance(image, dict):
