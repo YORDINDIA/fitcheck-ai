@@ -180,7 +180,8 @@ class JobPersistenceStore:
             except Exception as exc:
                 self._logger.warning(
                     "Failed to flush persisted job",
-                    extra={"job_id": job.job_id, "error": str(exc)},
+                    job_id=job.job_id,
+                    error_type=type(exc).__name__,
                 )
 
     # ------------------------------------------------------------------
@@ -216,7 +217,8 @@ class JobPersistenceStore:
         except Exception as exc:
             self._logger.warning(
                 "Failed to re-read persisted job status",
-                extra={"job_id": job.job_id, "error": str(exc)},
+                job_id=job.job_id,
+                error_type=type(exc).__name__,
             )
             return None
         row = getattr(result, "data", None) if result else None

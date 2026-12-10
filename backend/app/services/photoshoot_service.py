@@ -1374,7 +1374,15 @@ class PhotoshootStreamingService:
             await PhotoshootJobService.release_generated_payloads(job.job_id)
         except Exception as e:
             from app.services.photoshoot_job_service import PhotoshootJobService
-            logger.exception(f"Photoshoot pipeline failed: {e}")
+            # PostgREST errors can include the complete failed row, including
+            # prompts and private asset URLs. Never copy raw errors to logs,
+            # persisted user-facing messages, or the terminal SSE event.
+            logger.error(
+                "Photoshoot pipeline failed",
+                exc_info=False,
+                error_type=type(e).__name__,
+            )
+            public_error = "Could not finish the photoshoot. Please try again."
             # The whole run failed after reserving; hand back whatever the
             # mid-pipeline partial release did not cover so the user can retry
             # (net of any release already made — a second full release would
@@ -1383,10 +1391,10 @@ class PhotoshootStreamingService:
                 remaining = job.num_images - released
                 if remaining > 0 and reserved_on == utc_today():
                     await PhotoshootService.release_daily_usage(self.user_id, remaining, self.db)
-            await PhotoshootJobService.set_error(job.job_id, str(e))
+            await PhotoshootJobService.set_error(job.job_id, public_error)
             await PhotoshootJobService.broadcast_event(job.job_id, "job_failed", {
                 "job_id": job.job_id,
-                "error": str(e),
+                "error": public_error,
                 "timestamp": utcnow_iso(),
             })
             await PhotoshootJobService.release_reference_photos(job.job_id)
