@@ -25,6 +25,7 @@ from app.core.exceptions import (
     ServiceError,
     ValidationError,
 )
+from app.core.logging_config import JsonFormatter
 from app.models.photoshoot import (
     GeneratedImage,
     ImageGenerationFailure,
@@ -1442,7 +1443,7 @@ async def test_streaming_pipeline_demo_cancelled_releases_nothing():
 
 
 @pytest.mark.asyncio
-async def test_streaming_pipeline_demo_generic_error_broadcasts_failed():
+async def test_streaming_pipeline_demo_generic_error_broadcasts_failed(caplog):
     job = await PhotoshootJobService.create_job(
         user_id="demo_1",
         photos=["data:image/jpeg;base64,aGVsbG8="],
@@ -1476,6 +1477,16 @@ async def test_streaming_pipeline_demo_generic_error_broadcasts_failed():
         assert len(failed) == 1
         assert failed[0]["error"] == job.error_message
         assert "synthetic private provider payload" not in repr(failed)
+        failures = [
+            JsonFormatter().format(record)
+            for record in caplog.records
+            if record.getMessage() == "Photoshoot pipeline failed"
+        ]
+        assert len(failures) == 1
+        logged = json.loads(failures[0])
+        assert logged["error_type"] == "RuntimeError"
+        assert "exception" not in logged
+        assert "synthetic private provider payload" not in failures[0]
     finally:
         await _cleanup_job(job.job_id)
 

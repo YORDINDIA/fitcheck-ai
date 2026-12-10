@@ -1379,7 +1379,8 @@ class PhotoshootStreamingService:
             # persisted user-facing messages, or the terminal SSE event.
             logger.error(
                 "Photoshoot pipeline failed",
-                extra={"error_type": type(e).__name__},
+                exc_info=False,
+                error_type=type(e).__name__,
             )
             public_error = "Could not finish the photoshoot. Please try again."
             # The whole run failed after reserving; hand back whatever the
