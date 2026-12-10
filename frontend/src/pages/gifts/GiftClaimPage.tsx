@@ -141,7 +141,11 @@ export default function GiftClaimPage() {
       if (requestId !== requestIdRef.current) return
       const message = giftErrorMessage(claimError, 'This gift could not be claimed. Check the secure link or legacy code and try again.')
       setError(message)
-      if (message.includes('already been claimed') || message.includes('expired')) {
+      if (
+        message === 'This gift has already been claimed' ||
+        message === 'This promotional gift has expired' ||
+        message === 'This gift is no longer valid'
+      ) {
         void getPublicGift(publicId).then((loaded) => {
           if (requestId === requestIdRef.current) setVoucher(loaded)
         })
