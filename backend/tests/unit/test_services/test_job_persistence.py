@@ -522,7 +522,7 @@ async def test_flush_all_swallows_flush_exceptions():
 
     store._logger.warning.assert_called_once()
     warning_kwargs = store._logger.warning.call_args
-    assert warning_kwargs.kwargs["extra"]["job_id"] == "job-1"
+    assert warning_kwargs.kwargs == {"job_id": "job-1", "error_type": "RuntimeError"}
 
 
 # =============================================================================
