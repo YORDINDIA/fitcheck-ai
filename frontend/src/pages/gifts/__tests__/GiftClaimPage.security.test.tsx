@@ -12,7 +12,8 @@ const { claimGift, getPublicGift } = vi.hoisted(() => ({
 vi.mock('@/api/gifts', () => ({
   claimGift,
   getPublicGift,
-  giftErrorMessage: () => 'This gift could not be loaded.',
+  giftErrorMessage: (error: unknown, fallback: string) =>
+    typeof error === 'string' ? error : fallback,
 }))
 
 vi.mock('@/components/gifts/GiftCardPreview', () => ({
@@ -169,5 +170,36 @@ describe('GiftClaimPage credential safety', () => {
         queued_months: 0,
       })
     })
+  })
+
+  it('refreshes the voucher when the claim reports a terminal status', async () => {
+    const issued = {
+      public_id: 'gift-123',
+      from_name: 'Sam',
+      to_name: 'Alex',
+      duration_months: 1,
+      retail_value_cents: 1200,
+      status: 'issued',
+      created_at: '2026-08-29T00:00:00Z',
+      artwork_version: 1,
+      og_image_url: '/gift.png',
+    }
+    getPublicGift.mockResolvedValueOnce(issued).mockResolvedValueOnce({ ...issued, status: 'claimed' })
+    claimGift.mockRejectedValueOnce('This gift has already been claimed')
+
+    render(
+      <MemoryRouter initialEntries={['/gift/gift-123']}>
+        <Routes>
+          <Route path="/gift/:publicId" element={<GiftClaimPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const code = await screen.findByRole('textbox', { name: 'Enter a code from a legacy gift' })
+    fireEvent.change(code, { target: { value: 'GIFT-CODE' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Accept 1 month of Pro' }))
+
+    await waitFor(() => expect(getPublicGift).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('This gift has been claimed')).toBeInTheDocument()
   })
 })
