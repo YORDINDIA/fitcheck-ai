@@ -16,10 +16,14 @@
   },
   "cleanup": {
     "title": "Clean temp files",
-    "description": "Delete up to 5,000 of the oldest temp objects ({{count}} objects, {{bytes}}) from the private preview bucket. The backend caps each run at 5,000 objects; run again if more remain.",
-    "confirm": "Clean {{count}} files",
+    "description": "Delete up to {{count}} temp files ({{bytes}} at most) from the private preview bucket, oldest first. Files from the last 24 hours and files still in use are kept.",
+    "confirm": "Clean up to {{count}} files",
     "success": "Deleted {{count}} objects and freed {{bytes}}.",
-    "successTruncated": "Deleted {{count}} objects and freed {{bytes}}. More temp objects remain — run cleanup again.",
+    "successTruncated": "Deleted {{count}} objects and freed {{bytes}}. More unused files can be deleted — run cleanup again.",
+    "nothingToDelete": "Nothing to delete. The temp files that were checked are recent or still in use.",
+    "partialScan": "Only part of the bucket was checked.",
+    "someFailed": "Deleted {{count}} objects and freed {{bytes}}. {{failed}} files could not be deleted — run cleanup again.",
+    "allFailed": "No files could be deleted. Try again; if it keeps failing, check the storage permissions.",
     "errorGeneric": "Storage cleanup failed. Try again."
   },
   "truncated": {
