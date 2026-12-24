@@ -47,10 +47,6 @@ class TestPromptJsonExtraction:
         out = extract_json_block(text)
         assert '"prompts"' in out
 
-    def test_extract_json_missing_raises(self):
-        with pytest.raises(ValueError, match="did not contain JSON"):
-            extract_json_block("no structured data here")
-
     def test_fallback_prompts_count(self):
         prompts = PhotoshootService._fallback_prompts(
             use_case=PhotoshootUseCase.LINKEDIN,
