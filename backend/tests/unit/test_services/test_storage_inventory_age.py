@@ -134,47 +134,9 @@ def test_naive_datetimes_are_treated_as_utc(script):
     assert protected == []
 
 
-def test_default_min_age_hours_exceeds_presign_ttl(script):
-    # Contract: the grace window must exceed the 1h presign TTL so an in-flight
-    # preview (up to 1h old) is never deletable by default.
-    assert script.DEFAULT_MIN_AGE_HOURS > 1
-
-
-# --------------------------------------------------------------------------- #
-# parent_of_thumb (thumbnail siblings are never orphans)
-# --------------------------------------------------------------------------- #
-def test_parent_stem_of_thumb_derives_the_extensionless_parent(script):
-    # Thumbs are always .webp regardless of the parent's format, so only the
-    # STEM is recoverable — matching on a full key would miss `abc.jpg`.
-    assert script.parent_stem_of_thumb("u/items/abc_thumb.webp") == "u/items/abc"
-    assert script.parent_stem_of_thumb("u/outfits/abc_thumb.webp") == "u/outfits/abc"
-
-
-def test_parent_stem_of_thumb_returns_none_for_non_thumbs(script):
-    assert script.parent_stem_of_thumb("u/items/abc.jpg") is None
-    # Syntactically a tmp key CAN map (the function is purely lexical); the
-    # orphan filter then drops it because tmp parents are never DB-referenced,
-    # so a tmp thumb would still be treated as an orphan and deleted.
-    assert script.parent_stem_of_thumb("u/tmp/x/y_thumb.webp") == "u/tmp/x/y"
-    assert script.parent_stem_of_thumb("") is None
-    # A name with "_thumb" but no extension is not a thumb key.
-    assert script.parent_stem_of_thumb("u/items/abc_thumb") is None
-
-
-def test_key_stem_strips_the_extension(script):
-    assert script.key_stem("u/items/abc.jpg") == "u/items/abc"
-    assert script.key_stem("u/items/abc.webp") == "u/items/abc"
-    # No extension at all: unchanged.
-    assert script.key_stem("u/items/abc") == "u/items/abc"
-
-
-def test_thumb_matches_its_parent_across_a_format_change(script):
-    """The property the orphan filter depends on: a .webp thumb resolves to a
-    .jpg / .png / .webp parent alike."""
-    for parent in ("u/items/abc.jpg", "u/items/abc.png", "u/items/abc.webp"):
-        assert script.parent_stem_of_thumb("u/items/abc_thumb.webp") == script.key_stem(
-            parent
-        )
+def test_default_min_age_is_a_day(script):
+    # Contract: an upload whose row is not written yet is never deletable.
+    assert script.DEFAULT_MIN_AGE_HOURS >= 24
 
 
 # --------------------------------------------------------------------------- #

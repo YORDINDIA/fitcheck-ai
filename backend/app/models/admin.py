@@ -578,7 +578,9 @@ class AdminStorageCleanupResponse(BaseModel):
     deleted: int
     bytes_freed: int
     remaining: int
-    truncated: bool = False
+    truncated: bool = False  # another call can delete more
+    failed: Optional[int] = None  # chosen for deletion, but the storage provider refused
+    scan_truncated: Optional[bool] = None  # the bucket has files this call did not look at
 
     model_config = ConfigDict(extra="allow")
 

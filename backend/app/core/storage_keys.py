@@ -6,8 +6,8 @@ namespace roots decide ownership, so the serving rules are pure:
 - ``users/{user_id}/...`` — PRIVATE user content. The owner is ALWAYS segment
   1 (``user_id``); nothing else decides. Categories under a user:
   ``items|outfits|avatars|sources|feedback`` (durable, DB-referenced),
-  ``tmp|generated`` (preview/staging: no durable row may use them, but review
-  and job rows name ``tmp`` keys until the user has decided) and ``export``.
+  ``tmp|generated`` (preview/staging; job and import rows may point at them, saved
+  items never do) and ``export``.
 - ``public/{group}/...`` — PUBLIC assets owned by nobody (banners, landing
   images, blog, static). Served without auth; ``group`` must be one of
   ``PUBLIC_GROUPS``.
@@ -33,8 +33,8 @@ edge; the two must stay in step (worker.test.mjs pins it).
 
 import re
 import uuid
-from typing import NamedTuple, Optional
-from urllib.parse import urlparse
+from typing import List, NamedTuple, Optional
+from urllib.parse import unquote, urlparse
 
 from app.core.config import settings
 
@@ -47,7 +47,7 @@ PUBLIC_GROUPS = frozenset({"banners", "landing", "blog", "static"})
 # Canonical categories that can back a DB-referenced image row (and their
 # ``_thumb.webp`` siblings). The same set backs storage_inventory / the worker
 # allowlist / the backfill scripts. ``tmp``/``generated`` are never here: they
-# are preview/staging namespaces that no item, outfit or user row may use.
+# are preview/staging namespaces that must never back a saved image row.
 CANONICAL_CATEGORIES = frozenset({"items", "outfits", "avatars", "sources", "feedback"})
 
 # Preview folders. Staging lives under the user (``users/{user}/tmp/...``,
@@ -155,8 +155,8 @@ def mint_preview_key(folder: str, user_id: str, sub: str, ext: str) -> str:
     ``folder`` must be one of ``PREVIEW_FOLDERS`` (``tmp`` / ``generated``);
     ``sub`` is the source or image type (``social-import``, ``batch``,
     ``photoshoot``, ``upload``, ``outfit``, ``product``, ``try-on``, ...).
-    Previews are staging only: no item, outfit or user row may use them. Rows of
-    a pending review (social_import_items, extraction_jobs, photoshoot_jobs) do.
+    Previews are staging only: a saved image must be promoted first. The row
+    of an unfinished job or import may point at one (see storage_cleanup.py).
     """
     if folder not in PREVIEW_FOLDERS:
         raise ValueError(f"not a preview folder: {folder!r}")
@@ -436,7 +436,25 @@ def is_preview_key(key: Optional[str]) -> bool:
     ``users/{user}/{category}/...`` where the category is never ``tmp`` /
     ``generated``. Used by the item-create normalize path and the
     preview-promotion repair script to decide whether a key needs promotion
-    before it can back an item, outfit or user row.
+    before it can back a saved image row.
     """
     ref = parse_key(key)
     return ref is not None and ref.layout == "preview"
+
+
+_DECODE_ROUNDS = 3
+
+
+def percent_decoded(text: str) -> List[str]:
+    """The text at each level of percent-decoding.
+
+    Users write some of these texts, so the work must stay linear: "%2525..."
+    is first folded to "%", which removes any number of plain layers at once.
+    A text with more mixed layers than ``_DECODE_ROUNDS`` raises ValueError.
+    """
+    forms = [re.sub(r"%(?:25)+", "%", text)]
+    while (decoded := unquote(forms[-1])) != forms[-1]:
+        if len(forms) > _DECODE_ROUNDS:
+            raise ValueError(f"percent-encoded more than {_DECODE_ROUNDS} times")
+        forms.append(decoded)
+    return forms

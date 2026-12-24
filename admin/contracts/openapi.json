@@ -1350,9 +1350,31 @@
             "title": "Deleted",
             "type": "integer"
           },
+          "failed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed"
+          },
           "remaining": {
             "title": "Remaining",
             "type": "integer"
+          },
+          "scan_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Truncated"
           },
           "truncated": {
             "default": false,
@@ -9297,7 +9319,7 @@
     },
     "/api/v1/admin/ops/storage/temp": {
       "delete": {
-        "description": "Delete temp objects up to a per-call safety cap (5,000). Audit logged.\n\nDeletes the oldest-first subset of the found temp keys, capped by\n``TEMP_DELETE_MAX_OBJECTS``; ``truncated`` is true when more temp objects\nremain (call again to continue).",
+        "description": "Delete temp objects up to a per-call safety cap (5,000). Audit logged.\n\nDeletes the oldest-first subset of the found temp keys, capped by\n``TEMP_DELETE_MAX_OBJECTS``. Referenced and recent objects are kept and\nnot counted: ``truncated`` is true when another call can delete more (call\nagain to continue). ``scan_truncated`` is true when the bucket holds more\nobjects than one call looks at. ``failed`` counts objects the storage\nprovider refused to delete.",
         "operationId": "admin_ops_storage_cleanup_api_v1_admin_ops_storage_temp_delete",
         "responses": {
           "200": {

@@ -75,7 +75,7 @@ def test_derive_rejects_external_junk(script):
 
 
 def test_derive_rejects_preview_keys(script):
-    # tmp/generated previews are never DB-referenced; a URL reducing to one of
+    # tmp/generated previews never back a saved image; a URL reducing to one of
     # those layouts is not a canonical image row and must not be written.
     assert (
         script.derive_storage_path(f"tmp/{USER_ID}/social-import/{NAME}.png") is None

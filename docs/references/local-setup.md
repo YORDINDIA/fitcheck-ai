@@ -176,8 +176,8 @@ This starts:
    names are read; provider-specific names (`R2_*`, `AWS_*`) are not aliased.
 
    Key layout: user content lives under `users/{user_id}/...` (private, owner
-   = segment 1), previews under `users/{user_id}/tmp|generated/...` (staging
-   only, never DB-referenced), and public no-auth assets under
+   = segment 1), previews under `users/{user_id}/tmp|generated/...` (staging;
+   job and import rows may point at them, saved items never do), and public no-auth assets under
    `public/{group}/...` (`banners|landing|blog|static`). The single grammar
    owner is `backend/app/core/storage_keys.py` (minters, `parse_key`,
    `key_from_path`); `infra/images-worker/worker.js` mirrors the allowlist.

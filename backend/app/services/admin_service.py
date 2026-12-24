@@ -65,6 +65,7 @@ from app.core.permissions import ADMIN_ROLES, USER_ROLE, get_user_role
 from app.core.predicates import build_predicate
 from app.core import user_profile_cache
 from app.services.ai_settings_service import effective_daily_limits
+from app.services.storage_cleanup import read_storage_references, removable_keys
 from app.utils.db import execute_with_reconnect, is_unique_violation, maybe_single_data, safe_search_term
 from app.utils.datetime_util import parse_utc_datetime, utc_today, utcnow
 from app.utils.stripe_payload import stripe_dict, stripe_id
@@ -2846,7 +2847,13 @@ async def storage_temp_inventory(db: Any) -> Dict[str, Any]:
 
 
 async def storage_temp_cleanup(db: Any) -> Dict[str, Any]:
-    """Delete temp objects up to TEMP_DELETE_MAX_OBJECTS; returns stats."""
+    """Delete old, unreferenced temp objects, up to TEMP_DELETE_MAX_OBJECTS.
+
+    ``remaining`` counts only what another call would delete. Files that are kept
+    on purpose are not in it, so an operator who repeats the call comes to an end.
+    For the same reason ``truncated`` ("call again") is true only when files were
+    deleted: a call that deleted nothing would find the same files again.
+    """
     from app.services.storage_service import StorageService
 
     if not _object_storage_configured():
@@ -2854,21 +2861,23 @@ async def storage_temp_cleanup(db: Any) -> Dict[str, Any]:
             message="Object storage is not configured for this deployment",
         )
     inventory = await StorageService.list_temp_objects(max_pages=TEMP_SCAN_MAX_PAGES)
-    keys = [item["key"] for item in inventory["items"]][:TEMP_DELETE_MAX_OBJECTS]
-    if not keys:
-        return {
-            "deleted": 0,
-            "bytes_freed": 0,
-            "remaining": inventory["count"],
-            "truncated": False,
-        }
-    deleted = await StorageService.delete_temp_objects(keys)
-    size_by_key = {item["key"]: int(item.get("size") or 0) for item in inventory["items"]}
-    bytes_freed = sum(size_by_key.get(key, 0) for key in keys)
-    remaining = max(0, inventory["count"] - len(keys))
+    items = {item["key"]: item for item in inventory["items"]}
+    removable: List[str] = []
+    if items:
+        references = await asyncio.to_thread(read_storage_references, db)
+        removable = removable_keys(
+            {key: item.get("last_modified") for key, item in items.items()},
+            references,
+            now=utcnow(),
+        )
+    keys = removable[:TEMP_DELETE_MAX_OBJECTS]
+    deleted = await StorageService.delete_temp_objects(keys) if keys else []
+    remaining = len(removable) - len(keys)
     return {
-        "deleted": deleted,
-        "bytes_freed": bytes_freed,
+        "deleted": len(deleted),
+        "failed": len(keys) - len(deleted),
+        "bytes_freed": sum(int(items[key].get("size") or 0) for key in deleted),
         "remaining": remaining,
-        "truncated": remaining > 0 or inventory["truncated"],
+        "truncated": bool(deleted) and (remaining > 0 or inventory["truncated"]),
+        "scan_truncated": inventory["truncated"],
     }

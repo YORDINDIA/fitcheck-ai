@@ -61,9 +61,9 @@ class FakeS3Backend:
     async def delete(self, key: str) -> None:
         self.delete_calls.append(key)
 
-    async def delete_many(self, keys: List[str]) -> int:
+    async def delete_many(self, keys: List[str]) -> List[str]:
         self.delete_calls.extend(keys)
-        return len(keys)
+        return list(keys)
 
     async def exists(self, key: str) -> bool:
         self.exists_calls.append(key)

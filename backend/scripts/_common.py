@@ -15,7 +15,7 @@ the sys.path shim each script already installs for ``app`` imports.
 import os
 import sys
 from datetime import datetime, timezone
-from typing import Dict
+from typing import Dict, Optional
 
 
 def _env(name: str, default: str = "") -> str:
@@ -51,6 +51,13 @@ def _fmt_bytes(value: int) -> str:
             return f"{size:.1f} {unit}"
         size /= 1024
     return f"{size:.1f} GB"
+
+
+def age_hours(modified: Optional[datetime], now: datetime) -> Optional[float]:
+    """Age of an object in hours (2 decimals), or None when it is unknown."""
+    if modified is None:
+        return None
+    return round((now - modified).total_seconds() / 3600.0, 2)
 
 
 async def list_keys_with_mtime(backend) -> Dict[str, datetime]:

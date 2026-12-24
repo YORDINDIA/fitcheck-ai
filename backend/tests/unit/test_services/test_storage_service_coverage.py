@@ -11,6 +11,7 @@ fake (FakeS3Backend or a small raising stand-in) injected via
 
 import io
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -21,6 +22,7 @@ from app.core.exceptions import (
     StorageServiceError,
     UnsupportedMediaTypeError,
 )
+from app.services.object_storage import S3StorageBackend
 from app.services.storage_service import (
     MAX_FILE_SIZE,
     StorageService,
@@ -354,6 +356,22 @@ async def test_delete_multiple_images_raises_on_backend_failure():
             await StorageService.delete_multiple_images(
                 db=MagicMock(), storage_paths=["u1/items/a.png"]
             )
+
+
+@pytest.mark.asyncio
+async def test_delete_multiple_images_raises_when_only_a_later_request_fails():
+    """Account deletion must stop then: the files would be left without an owner."""
+    client = SimpleNamespace(delete_objects=AsyncMock(side_effect=[{}, RuntimeError("SlowDown")]))
+    backend = S3StorageBackend()
+
+    with (
+        patch.object(backend, "_get_client", AsyncMock(return_value=client)),
+        patch.object(storage_module, "get_storage_backend", return_value=backend),
+        pytest.raises(StorageServiceError, match="SlowDown"),
+    ):
+        await StorageService.delete_multiple_images(
+            db=MagicMock(), storage_paths=[f"u1/tmp/{i}.png" for i in range(1500)]
+        )
 
 
 @pytest.mark.asyncio
@@ -733,8 +751,9 @@ async def test_cleanup_temp_images_returns_zero_on_failure():
 
 
 @pytest.mark.asyncio
-async def test_delete_temp_objects_empty_returns_zero():
-    assert await StorageService.delete_temp_objects([]) == 0
+async def test_delete_temp_objects_of_nothing_returns_nothing():
+    with patch.object(storage_module, "get_storage_backend", return_value=FakeS3Backend()):
+        assert await StorageService.delete_temp_objects([]) == []
 
 
 @pytest.mark.asyncio
@@ -742,7 +761,7 @@ async def test_delete_temp_objects_deletes_through_backend():
     backend = FakeS3Backend()
     with patch.object(storage_module, "get_storage_backend", return_value=backend):
         deleted = await StorageService.delete_temp_objects(["tmp/u1/x.png", "tmp/u1/y.png"])
-    assert deleted == 2
+    assert deleted == ["tmp/u1/x.png", "tmp/u1/y.png"]
     assert backend.delete_calls == ["tmp/u1/x.png", "tmp/u1/y.png"]
 # --------------------------------------------------------------------------- #
 # staged uploads (A2-02) / move_image idempotency (A2-14) / promote thumbs

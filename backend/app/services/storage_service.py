@@ -50,6 +50,7 @@ from app.core.storage_keys import (
     thumb_key_for,
 )
 from app.services.object_storage import (
+    DELETE_BATCH_SIZE,
     get_storage_backend,
     close_storage_backend,
 )
@@ -743,7 +744,12 @@ class StorageService:
 
         try:
             backend = get_storage_backend()
-            return await backend.delete_many(expanded)
+            # One request at a time: delete_many hides a failed request once
+            # another one worked, and account deletion must stop on any.
+            deleted = 0
+            for start in range(0, len(expanded), DELETE_BATCH_SIZE):
+                deleted += len(await backend.delete_many(expanded[start : start + DELETE_BATCH_SIZE]))
+            return deleted
 
         except Exception as e:
             logger.error(
@@ -1704,13 +1710,10 @@ class StorageService:
         }
 
     @staticmethod
-    async def delete_temp_objects(keys: List[str]) -> int:
-        """Delete temp objects by key; returns the number deleted (best-effort).
+    async def delete_temp_objects(keys: List[str]) -> List[str]:
+        """Delete temp objects by key; returns the keys deleted (best-effort).
 
         The caller applies the per-call safety cap (see
         ``admin_service.TEMP_DELETE_MAX_OBJECTS``); this method just deletes.
         """
-        if not keys:
-            return 0
-        backend = get_storage_backend()
-        return await backend.delete_many(keys)
+        return await get_storage_backend().delete_many(keys)

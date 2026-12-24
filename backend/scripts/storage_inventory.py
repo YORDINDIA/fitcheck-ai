@@ -3,11 +3,11 @@
 Object-storage orphan inventory + storage usage report (R2 / Railway / any S3).
 
 Lists every object in the configured S3-compatible bucket (via
-``S3StorageBackend.list_keys``), collects the authoritative set of DB
-``storage_path`` keys from Supabase (Postgres), and reports:
+``S3StorageBackend.list_keys``), collects every storage key that a database row
+refers to, and reports:
 
   * ORPHANS  - bucket keys not referenced by any DB row.
-  * MISSING  - DB storage_paths with no matching object in the bucket.
+  * MISSING  - saved images (``OWNING_COLUMNS``) with no object in the bucket.
   * Per-user and per-category usage (prefix ``{user_id}/{category}/``),
     object counts, and (optionally) total bytes.
 
@@ -49,18 +49,19 @@ SAFETY GUARANTEES
 1) DRY-RUN FIRST. Without ``--delete`` the script does no writes at all - no
    object deletion, no DB writes, no audit lines.
 
-2) NEVER DELETE A REFERENCED OBJECT. The orphan set is computed as
-   ``bucket_keys - db_keys``; a key is only ever a deletion candidate if it
-   appears in the bucket AND is absent from every authoritative DB column
-   (``item_images.storage_path``, ``outfit_images.storage_path``,
-   ``items.source_image_storage_path``, ``users.avatar_url`` parsed to a key,
-   ``support_tickets.attachment_storage_paths``). If a DB row references a
-   storage_path, its object is never touched, even if it looks stale.
+2) NEVER DELETE A REFERENCED OBJECT. A key is only a deletion candidate if it
+   appears in the bucket AND no column in ``REFERENCE_COLUMNS``
+   (``app/services/storage_cleanup.py``, shared with the temp cleanup) refers to
+   it, as a key, inside a URL, an article or a JSON document. The file name
+   decides, so a row with a key from an older layout counts. That includes the
+   images of social imports that wait for review and the images of extraction
+   and photoshoot jobs.
 
 3) IDEMPOTENT. Re-running produces the same report; a key that is already
    deleted is simply absent from the bucket and won't be re-reported.
 
-4) AUDIT LOG. Every deleted key is appended to ``AUDIT_FILE`` (JSONL). The
+4) AUDIT LOG. Every deleted key is appended to ``AUDIT_FILE`` (JSONL), and every
+   key the provider refused to delete as ``delete_failed``; the run then exits with code 1. The
    audit file is the source of truth for what was deleted and when.
 
 5) FAIL CLOSED. If any DB table read or the bucket listing fails, the run exits
@@ -108,20 +109,17 @@ Optional:
     AUDIT_FILE=backend/logs/storage_inventory.jsonl
     MEASURE_BYTES=0                 # 1 = HEAD each object for byte totals
     ORPHAN_LIST=backend/logs/orphans.txt   # optional dump of orphan keys
-    MIN_AGE_HOURS=2                 # grace window before an orphan is deletable
+    MIN_AGE_HOURS=24                # grace window before an orphan is deletable
 
 =============================================================================
-AGE-BASED PROTECTION (--min-age-hours / MIN_AGE_HOURS, default 2)
+AGE-BASED PROTECTION (--min-age-hours / MIN_AGE_HOURS, default 24)
 =============================================================================
 
-Temp/generated images (``{user_id}/tmp/{source}/...``) are NEVER referenced by
-any DB row — they are served only via short-lived presigned GET URLs (default
-1h TTL). The orphan math therefore flags every temp image as an orphan,
-including one a user is actively previewing. The script captures each object's
-``LastModified`` in the listing pass and only treats orphans older than the
-grace window as ``deletable``; younger ones are ``protected`` and left
-untouched this run. ``--delete`` never touches a protected key. The window is
-uniform: it also protects an item/outfit object caught mid upload->DB-insert.
+An object is uploaded before the row that refers to it is written, and some
+previews are never written to a row at all. So only orphans older than the grace
+window are ``deletable``; younger ones, and those of unknown age, are
+``protected`` and left untouched this run. ``--delete`` never touches a
+protected key.
 """
 
 from __future__ import annotations
@@ -131,13 +129,14 @@ import asyncio
 import json
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
 # Make the backend package importable when run from the backend dir.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from scripts._common import age_hours  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.db.connection import SupabaseDB  # noqa: E402
 from app.services.object_storage import (  # noqa: E402
@@ -145,7 +144,12 @@ from app.services.object_storage import (  # noqa: E402
     close_storage_backend,
     get_storage_backend,
 )
-from app.services.storage_service import StorageService  # noqa: E402
+from app.services.storage_cleanup import (  # noqa: E402
+    DEFAULT_MIN_AGE_HOURS,
+    ReferencesUnavailable,
+    is_old_enough,
+    read_storage_references,
+)
 
 
 # --- env helpers (mirrors backfill_transparent_backgrounds.py) --------------- #
@@ -175,23 +179,21 @@ def _fmt_bytes(value: int) -> str:
     return f"{size:.1f} GB"
 
 
-# Default grace window (hours) before an orphan object is considered deletable.
-# Temp/generated images (``{user_id}/tmp/{source}/...`` from photoshoot / batch /
-# social-import / ``save_generated_image``) are NEVER referenced by any DB row:
-# they are served only via short-lived presigned GET URLs (default 7-day TTL). The
-# orphan math (``bucket_keys - db_keys``) therefore flags every temp image as
-# an orphan, including one a user is actively previewing. The grace window must
-# exceed the presign TTL so an in-flight preview is never deleted out from under
-# a client. 2h = just past the 1h presign TTL; override via --min-age-hours /
-# MIN_AGE_HOURS. The window is uniform: it also protects an item/outfit object
-# caught mid upload->DB-insert (transient orphan window).
-DEFAULT_MIN_AGE_HOURS = 2.0
+# The columns that own a saved image. A key they hold must have an object; the
+# other references (job documents, old URLs) may outlive theirs.
+OWNING_COLUMNS = {
+    "item_images.storage_path",
+    "outfit_images.storage_path",
+    "items.source_image_storage_path",
+    "users.avatar_url",
+    "support_tickets.attachment_storage_paths",
+}
 
 # Per-category overrides of the grace window, for orphan classes that are NOT
 # transient. `{user_id}/generated/{image_type}/...` holds try-on and outfit
 # renders the user explicitly asked to keep (`save_to_storage=true` ->
 # image_generation_agent.save_generated_image). No DB row references them, so the
-# orphan math flags every one — but deleting them after 2h destroys content the
+# orphan math flags every one — but deleting them after a day destroys content the
 # user asked to save. 30 days is a retention decision, not a transient-window
 # decision; override with GENERATED_MIN_AGE_HOURS.
 #
@@ -248,7 +250,7 @@ def classify_category(key: str) -> str:
     ``users/{user}/export/...`` archive classifies as ``export``.
     ``public/{group}/...`` (banners/landing/blog/static) -> ``public``: these
     are long-lived no-auth assets with no per-object DB row, so they must NOT
-    be binned as ``legacy-other`` (which is deletable on the 2h grace) — they
+    be binned as ``legacy-other`` (which is deletable after the grace window) — they
     are never auto-deleted (see CATEGORY_MIN_AGE_HOURS).
     Canonical legacy layout (``{user_id}/{category}/{uuid}.{ext}``) and the
     legacy per-user preview layout (``{user_id}/tmp|generated/{sub}/...``) ->
@@ -272,140 +274,6 @@ def classify_category(key: str) -> str:
         if filename.startswith(prefix):
             return category
     return "legacy-other"
-
-
-def parent_stem_of_thumb(key: str) -> Optional[str]:
-    """The extension-less parent key a ``_thumb`` sibling derives from, or None.
-
-    Thumbnails live at ``{stem}_thumb.webp`` (e.g. ``u/items/abc_thumb.webp`` is
-    the variant of ``u/items/abc.<anything>``). The STEM, not the full key,
-    because thumbnails are always WebP regardless of the original's format
-    (``StorageService.THUMB_EXTENSION``) — so ``abc_thumb.webp`` could belong to
-    ``abc.jpg``, ``abc.png`` or ``abc.webp`` and the parent's extension is simply
-    not recoverable from the thumb key. Callers therefore match against the set
-    of DB key STEMS (see ``key_stem``).
-
-    ``None`` for anything that is not a thumbnail key, so callers can filter
-    safely.
-    """
-    head, sep, name = key.rpartition("/")
-    if not sep or "_thumb." not in name:
-        return None
-    stem = name.split("_thumb.", 1)[0]
-    if not stem:
-        return None
-    return f"{head}/{stem}"
-
-
-def key_stem(key: str) -> str:
-    """A key with its extension removed (``u/items/abc.jpg`` -> ``u/items/abc``).
-
-    Pairs with ``parent_stem_of_thumb`` so a thumbnail can be matched to its
-    parent without knowing the parent's format.
-    """
-    head, sep, name = key.rpartition("/")
-    stem, dot, _ext = name.rpartition(".")
-    base = stem if dot else name
-    return f"{head}/{base}" if sep else base
-
-
-# --------------------------------------------------------------------------- #
-# DB authoritative key collection
-# --------------------------------------------------------------------------- #
-# PostgREST answers at most 1,000 rows per request by default. An unpaginated
-# read returns a partial table with no error, so the key set would miss most
-# rows.
-_DB_PAGE_SIZE = 1000
-
-
-def _select_all(db, table: str, columns: str) -> List[dict]:
-    """Return every row of ``table``, one keyset page at a time.
-
-    ``columns`` must include ``id``. Keyset paging (``id > last seen``) stays
-    correct when rows are added or deleted during the read.
-    """
-    rows: List[dict] = []
-    last_id = None
-    while True:
-        query = db.table(table).select(columns)
-        if last_id is not None:
-            query = query.gt("id", last_id)
-        page = query.order("id").limit(_DB_PAGE_SIZE).execute().data or []
-        if not page:
-            return rows
-        rows.extend(page)
-        last_id = page[-1]["id"]
-
-
-def _read_table(db, table: str, column: str, failures: List[str]) -> List[dict]:
-    """Read ``id`` and ``column`` from every row of ``table``.
-
-    A failed read is appended to ``failures`` and yields no rows. The caller
-    then stops the run, because a partial key set makes live objects look like
-    orphans.
-    """
-    try:
-        return _select_all(db, table, f"id, {column}")
-    except Exception as e:  # noqa: BLE001 - recorded, stops the run
-        failures.append(f"{table}.{column}: {e}")
-        return []
-
-
-def _probe_attachment_storage_paths(db, failures: List[str]) -> List[Tuple[str, str]]:
-    """Collect support_tickets.attachment_storage_paths as ``(key, row_id)``.
-
-    The column is TEXT[] (migration 034). A failed read is recorded in
-    ``failures``.
-    """
-    rows: List[Tuple[str, str]] = []
-    tickets = _read_table(db, "support_tickets", "attachment_storage_paths", failures)
-    for row in tickets:
-        paths = row.get("attachment_storage_paths") or []
-        if isinstance(paths, str):
-            paths = [paths]
-        for path in paths:
-            key = StorageService.key_from_path(path)
-            if key:
-                rows.append((key, str(row.get("id") or "")))
-    return rows
-
-
-def collect_db_keys(db, failures: List[str]) -> Dict[str, List[Tuple[str, str]]]:
-    """Collect the authoritative set of DB storage keys -> referencing rows.
-
-    Returns a dict mapping normalized bucket key -> list of ``(table, row_id)``
-    that reference it. Used both to compute orphans (keys not present here) and
-    to keep the report useful (which rows reference a key). Every read is paged;
-    a failed read is appended to ``failures``.
-    """
-    db_keys: Dict[str, List[Tuple[str, str]]] = {}
-
-    def _add(key: Optional[str], table: str, row_id: str) -> None:
-        key = StorageService.key_from_path(key)
-        if not key:
-            return
-        db_keys.setdefault(key, []).append((table, row_id))
-
-    for row in _read_table(db, "item_images", "storage_path", failures):
-        _add(row.get("storage_path"), "item_images", str(row.get("id") or ""))
-
-    for row in _read_table(db, "outfit_images", "storage_path", failures):
-        _add(row.get("storage_path"), "outfit_images", str(row.get("id") or ""))
-
-    for row in _read_table(db, "items", "source_image_storage_path", failures):
-        _add(
-            row.get("source_image_storage_path"),
-            "items",
-            str(row.get("id") or ""),
-        )
-
-    for row in _read_table(db, "users", "avatar_url", failures):
-        _add(row.get("avatar_url"), "users", str(row.get("id") or ""))
-
-    for key, row_id in _probe_attachment_storage_paths(db, failures):
-        db_keys.setdefault(key, []).append(("support_tickets", row_id))
-
-    return db_keys
 
 
 # --------------------------------------------------------------------------- #
@@ -479,11 +347,6 @@ async def _list_with_mtime(backend) -> Dict[str, datetime]:
     return mtimes
 
 
-def _to_aware_utc(value: datetime) -> datetime:
-    """Normalize a datetime to tz-aware UTC (defensive; boto3 is already aware)."""
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
 def split_by_age(
     keys: List[str],
     mtimes: Dict[str, datetime],
@@ -501,33 +364,13 @@ def split_by_age(
     """
     deletable: List[str] = []
     protected: List[str] = []
-    now_utc = _to_aware_utc(now)
     for key in keys:
-        mtime = mtimes.get(key)
-        if mtime is None:
-            protected.append(key)
-            continue
         window = CATEGORY_MIN_AGE_HOURS.get(classify_category(key), min_age_hours)
-        # An infinite window (``float("inf")``) means the category is never
-        # auto-deleted (``export`` archives, ``public`` assets): the timedelta
-        # math would overflow, and semantically the key is permanently
-        # protected regardless of age.
-        if window == float("inf"):
-            protected.append(key)
-            continue
-        if _to_aware_utc(mtime) <= now_utc - timedelta(hours=window):
+        if is_old_enough(mtimes.get(key), window, now):
             deletable.append(key)
         else:
             protected.append(key)
     return deletable, protected
-
-
-def age_hours(mtime: Optional[datetime], now: datetime) -> Optional[float]:
-    """Age of a key in hours (rounded to 2 dp), or None when mtime is unknown."""
-    if mtime is None:
-        return None
-    delta = _to_aware_utc(now) - _to_aware_utc(mtime)
-    return round(delta.total_seconds() / 3600.0, 2)
 
 
 async def _measure_bytes(backend, keys: List[str]) -> Dict[str, int]:
@@ -576,42 +419,27 @@ async def _run(
         bucket_set = set(bucket_keys)
         print(f"  {len(bucket_set)} object(s) in bucket")
 
-        print("Collecting DB storage_path keys (every page of every table)...")
-        db_failures: List[str] = []
-        db_keys = collect_db_keys(db, db_failures)
-        print(f"  {len(db_keys)} distinct DB storage_path key(s)")
-        if db_failures:
-            # A partial key set makes live objects look like orphans. Stop before
-            # any report or deletion.
+        print("Collecting referenced storage keys (every page of every table)...")
+        try:
+            references = read_storage_references(db)
+        except ReferencesUnavailable as e:
             print(
-                f"ERROR: {len(db_failures)} DB read(s) failed; the key set is "
+                f"ERROR: {len(e.failures)} DB read(s) failed; the key set is "
                 "incomplete. Stopping with no report and no deletion.",
                 file=sys.stderr,
             )
-            for failure in db_failures:
+            for failure in e.failures:
                 print(f"  - {failure}", file=sys.stderr)
             return 2
+        print(f"  {len(references.rows)} distinct referenced key(s)")
 
-        orphans = sorted(bucket_set - set(db_keys))
-        # A `_thumb` sibling is DERIVED from a DB-referenced key (read paths
-        # materialize its URL from the parent's storage_path); it is never an
-        # orphan and must never be deleted as one. Matched on the extension-less
-        # stem because thumbs are always .webp while the parent may be any format
-        # (see parent_stem_of_thumb). A set, not the db_keys list: this runs once
-        # per bucket object.
-        db_stems = {key_stem(key) for key in db_keys}
-        orphans = [
+        orphans = sorted(key for key in bucket_set if key not in references)
+        missing = sorted(
             key
-            for key in orphans
-            if (parent := parent_stem_of_thumb(key)) is None or parent not in db_stems
-        ]
-        missing = sorted(set(db_keys) - bucket_set)
+            for key, rows in references.rows.items()
+            if key not in bucket_set and any(column in OWNING_COLUMNS for column, _ in rows)
+        )
 
-        # Age-based protection: a temp/generated image (or an item/outfit
-        # object caught mid upload->DB-insert) shows up as an "orphan" while
-        # its short-lived presigned URL (1h TTL) is still live. Only orphans
-        # older than the grace window are deletable; younger ones are protected
-        # and left untouched this run.
         now = datetime.now(timezone.utc)
         deletable, protected = split_by_age(orphans, mtime_map, min_age_hours, now)
         deletable_set = set(deletable)
@@ -632,7 +460,7 @@ async def _run(
         print(f"STORAGE INVENTORY - {backend.endpoint_url}/{backend.bucket}")
         print("=" * 72)
         print(f"  bucket objects        : {len(bucket_set)}")
-        print(f"  DB storage_path keys  : {len(db_keys)}")
+        print(f"  referenced keys       : {len(references.rows)}")
         print(f"  ORPHANS (in bucket, not in DB) : {len(orphans)}")
         print(f"    deletable (age >= {min_age_hours}h): {len(deletable)}")
         print(f"    protected (younger)          : {len(protected)}")
@@ -660,7 +488,7 @@ async def _run(
             print()
             print(f"  MISSING KEY LIST ({len(missing)}):")
             for key in missing:
-                refs = db_keys.get(key, [])
+                refs = references.rows[key]
                 print(f"    {key}  (referenced by {refs})")
         else:
             print()
@@ -688,14 +516,14 @@ async def _run(
                     f"{min_age_hours}h (in-flight previews / recent uploads)."
                 )
             audit_path.parent.mkdir(parents=True, exist_ok=True)
-            deleted = await backend.delete_many(deletable)
+            deleted = set(await backend.delete_many(deletable))
             with audit_path.open("a", encoding="utf-8") as fh:
                 for key in deletable:
                     fh.write(
                         json.dumps(
                             {
                                 "ts": _utc_now_iso(),
-                                "action": "delete",
+                                "action": "delete" if key in deleted else "delete_failed",
                                 "key": key,
                                 "category": classify_category(key),
                                 "age_hours": age_hours(mtime_map.get(key), now),
@@ -720,7 +548,9 @@ async def _run(
                         )
                         + "\n"
                     )
-            print(f"  deleted={deleted}  audit={audit_path}")
+            print(f"  deleted={len(deleted)}  failed={len(deletable) - len(deleted)}  audit={audit_path}")
+            if len(deleted) < len(deletable):
+                return 1
         elif delete and protected and not deletable:
             print()
             print(
@@ -770,7 +600,7 @@ def main() -> int:
         default=float(_env("MIN_AGE_HOURS", str(DEFAULT_MIN_AGE_HOURS))),
         help="Grace window (hours) before an orphan is deletable; protects "
         "in-flight temp/generated previews whose presigned URL is still live "
-        "(default 2 = just past the 1h presign TTL).",
+        "(default 24).",
     )
     # --------------------------------------------------------------------- #
     # Bucket targeting overrides (post-cutover cleanup of the OLD bucket)

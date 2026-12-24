@@ -528,8 +528,11 @@ export interface paths {
          * @description Delete temp objects up to a per-call safety cap (5,000). Audit logged.
          *
          *     Deletes the oldest-first subset of the found temp keys, capped by
-         *     ``TEMP_DELETE_MAX_OBJECTS``; ``truncated`` is true when more temp objects
-         *     remain (call again to continue).
+         *     ``TEMP_DELETE_MAX_OBJECTS``. Referenced and recent objects are kept and
+         *     not counted: ``truncated`` is true when another call can delete more (call
+         *     again to continue). ``scan_truncated`` is true when the bucket holds more
+         *     objects than one call looks at. ``failed`` counts objects the storage
+         *     provider refused to delete.
          */
         delete: operations["admin_ops_storage_cleanup_api_v1_admin_ops_storage_temp_delete"];
         options?: never;
@@ -5298,8 +5301,12 @@ export interface components {
             bytes_freed: number;
             /** Deleted */
             deleted: number;
+            /** Failed */
+            failed?: number | null;
             /** Remaining */
             remaining: number;
+            /** Scan Truncated */
+            scan_truncated?: boolean | null;
             /**
              * Truncated
              * @default false
