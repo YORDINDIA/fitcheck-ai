@@ -63,7 +63,7 @@ def _is_like(value: Any, pattern: str, ignore_case: bool) -> bool:
     the next one literal. PostgREST turns * into %, and has no escape for that."""
     parts = re.findall(r"\\.|.", pattern.replace("*", "%"), re.DOTALL)
     regex = "".join({"%": ".*", "_": "."}.get(part, re.escape(part[-1])) for part in parts)
-    return re.fullmatch(regex, str(value or ""), re.DOTALL | (re.IGNORECASE if ignore_case else 0)) is not None
+    return re.fullmatch(regex, str(value), re.DOTALL | (re.IGNORECASE if ignore_case else 0)) is not None
 
 
 def _key_values(row: Dict[str, Any], keys: Tuple[str, ...]) -> Tuple[Any, ...]:
@@ -359,6 +359,8 @@ class FakeBuilder:
                     keep = False
                 elif op == "lt" and str(row_value or "") >= str(value):
                     keep = False
+                elif op in ("ilike", "like", "not_ilike", "not_like") and row_value is None:
+                    keep = False  # NULL [NOT] LIKE anything is NULL
                 elif op in ("ilike", "like") and not _is_like(row_value, value, op == "ilike"):
                     keep = False
                 elif op == "in" and str(row_value or "") not in [str(v) for v in value]:
