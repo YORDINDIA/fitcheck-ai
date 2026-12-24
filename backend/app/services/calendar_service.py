@@ -21,12 +21,18 @@ from typing import Any, Optional
 
 
 async def fetch_connection_by_provider(db: Any, user_id: Any, provider: str) -> Any:
-    """Read the user's connection row for one provider (0 or 1 rows)."""
+    """Read the user's connection row for one provider (0 or 1 rows).
+
+    Nothing in the database stops duplicate rows, and ``maybe_single()`` alone
+    fails on two, so always settle on the oldest.
+    """
     return await asyncio.to_thread(
         db.table("calendar_connections")
         .select("id")
         .eq("user_id", user_id)
         .eq("provider", provider)
+        .order("created_at")
+        .limit(1)
         .maybe_single()
         .execute
     )
@@ -112,10 +118,10 @@ async def insert_event(db: Any, insert: dict) -> Any:
 
 
 async def fetch_event_window(db: Any, event_id: str, user_id: Any) -> Any:
-    """Read the id and time-window fields of one owned event."""
+    """Read the id, time window and outfit of one owned event."""
     return await asyncio.to_thread(
         db.table("calendar_events")
-        .select("id,start_time,end_time,is_all_day")
+        .select("id,start_time,end_time,is_all_day,outfit_id")
         .eq("id", event_id)
         .eq("user_id", user_id)
         .maybe_single()
@@ -178,12 +184,12 @@ async def fetch_owned_event_for_outfit(db: Any, event_id: str, user_id: Any) -> 
 # ============================================================================
 
 
-async def fetch_owned_outfit(db: Any, request: Any, user_id: Any) -> Any:
+async def fetch_owned_outfit(db: Any, outfit_id: str, user_id: Any) -> Any:
     """Read the id of the requested outfit if it belongs to the user (0 or 1 rows)."""
     return await asyncio.to_thread(
         db.table("outfits")
         .select("id")
-        .eq("id", str(request.outfit_id))
+        .eq("id", outfit_id)
         .eq("user_id", user_id)
         .maybe_single()
         .execute

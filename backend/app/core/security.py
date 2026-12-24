@@ -163,8 +163,22 @@ def decode_supabase_token(token: str) -> Dict[str, Any]:
     return _decode_payload(token)
 
 
-def _mcp_signing_key() -> str:
+MCP_TOKEN_AUDIENCE = "fitcheck-mcp"
+MCP_TOKEN_TYPE = "mcp"
+
+
+def mcp_signing_key() -> str:
+    """HS256 key for MCP-issued tokens (dedicated secret or Supabase secret)."""
     return settings.MCP_JWT_SECRET or settings.SUPABASE_JWT_SECRET
+
+
+def mcp_issuer() -> str:
+    """``MCP_OAUTH_ISSUER`` without surrounding spaces or trailing slashes.
+
+    Minting, verification and the discovery metadata must all use this form:
+    PyJWT compares the ``iss`` claim literally.
+    """
+    return (settings.MCP_OAUTH_ISSUER or "").strip().rstrip("/ \t")
 
 
 def verify_mcp_token(token: str) -> TokenData:
@@ -174,25 +188,25 @@ def verify_mcp_token(token: str) -> TokenData:
     Supabase verification, and Supabase tokens never pass here (audience
     differs), so trying both in order is unambiguous.
     """
-    if not (settings.MCP_JWT_SECRET or settings.SUPABASE_JWT_SECRET):
+    if not mcp_signing_key():
         raise _unauthorized()
     try:
         # When the OAuth gateway is configured, also pin the issuer so tokens
         # minted by a different deployment sharing the signing secret fail.
-        issuer = (getattr(settings, "MCP_OAUTH_ISSUER", None) or "").strip()
+        issuer = mcp_issuer()
         decode_kwargs: dict = {
             "algorithms": ["HS256"],
-            "audience": "fitcheck-mcp",
+            "audience": MCP_TOKEN_AUDIENCE,
             "options": {"require": ["exp"]},
         }
         if issuer:
             decode_kwargs["issuer"] = issuer
-        payload = jwt.decode(token, _mcp_signing_key(), **decode_kwargs)
+        payload = jwt.decode(token, mcp_signing_key(), **decode_kwargs)
     except jwt.PyJWTError as error:
         logger.debug("MCP token verification failed: %s", error)
         raise _unauthorized() from error
 
-    if payload.get("typ") != "mcp":
+    if payload.get("typ") != MCP_TOKEN_TYPE:
         raise _unauthorized()
 
     user_id = payload.get("sub")

@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 from supabase import Client
 
+from app.core.concurrency import PER_USER_LOCK
 from app.core.exceptions import (
     CalendarEventNotFoundError,
     DatabaseError,
@@ -140,49 +141,50 @@ async def connect_calendar(
         )
 
     try:
-        # Upsert-like behavior: one connection per provider per user.
-        # Use maybe_single() so a first-time connect (0 rows) does not raise PGRST116.
-        existing = await calendar_service.fetch_connection_by_provider(db, user_id, provider)
+        # One connection per provider per user. No unique constraint enforces
+        # that, so the lock keeps two quick connects from both inserting.
+        async with PER_USER_LOCK(user_id):
+            existing = await calendar_service.fetch_connection_by_provider(db, user_id, provider)
 
-        now = utcnow_iso()
-        existing_row = existing.data if existing is not None else None
-        if existing_row:
-            update = {
-                "email": user_email,
-                "auth_code": request.auth_code,
-                "connected_at": now,
-                "updated_at": now,
-                "is_active": True,
-            }
-            result = await calendar_service.update_connection_row(db, existing_row, update)
-            row = (result.data or [None])[0]
-            logger.info(
-                "Calendar connection updated",
-                user_id=user_id,
-                provider=provider,
-                connection_id=existing_row["id"]
-            )
-        else:
-            connection_id = str(uuid.uuid4())
-            insert = {
-                "id": connection_id,
-                "user_id": user_id,
-                "provider": provider,
-                "email": user_email,
-                "auth_code": request.auth_code,
-                "connected_at": now,
-                "created_at": now,
-                "updated_at": now,
-                "is_active": True,
-            }
-            result = await calendar_service.insert_connection(db, insert)
-            row = (result.data or [None])[0]
-            logger.info(
-                "Calendar connection created",
-                user_id=user_id,
-                provider=provider,
-                connection_id=connection_id
-            )
+            now = utcnow_iso()
+            existing_row = existing.data if existing is not None else None
+            if existing_row:
+                update = {
+                    "email": user_email,
+                    "auth_code": request.auth_code,
+                    "connected_at": now,
+                    "updated_at": now,
+                    "is_active": True,
+                }
+                result = await calendar_service.update_connection_row(db, existing_row, update)
+                row = (result.data or [None])[0]
+                logger.info(
+                    "Calendar connection updated",
+                    user_id=user_id,
+                    provider=provider,
+                    connection_id=existing_row["id"]
+                )
+            else:
+                connection_id = str(uuid.uuid4())
+                insert = {
+                    "id": connection_id,
+                    "user_id": user_id,
+                    "provider": provider,
+                    "email": user_email,
+                    "auth_code": request.auth_code,
+                    "connected_at": now,
+                    "created_at": now,
+                    "updated_at": now,
+                    "is_active": True,
+                }
+                result = await calendar_service.insert_connection(db, insert)
+                row = (result.data or [None])[0]
+                logger.info(
+                    "Calendar connection created",
+                    user_id=user_id,
+                    provider=provider,
+                    connection_id=connection_id
+                )
 
         if not row:
             raise DatabaseError(
@@ -259,13 +261,7 @@ async def disconnect_calendar(
 ):
     """Disconnect a calendar provider (soft disable)."""
     try:
-        existing = await calendar_service.fetch_owned_connection(db, connection_id, user_id)
-        if not existing or not existing.data:
-            raise NotFoundError(
-                message="Calendar connection not found",
-                resource_type="calendar_connection",
-                resource_id=connection_id
-            )
+        await _require_owned_connection(db, connection_id, user_id)
 
         now = utcnow_iso()
         await calendar_service.deactivate_connection(db, connection_id, now)
@@ -432,6 +428,24 @@ async def get_calendar_events(
         )
 
 
+async def _require_owned_connection(db: Client, connection_id: str, user_id: str) -> None:
+    """404 for an unknown or foreign calendar connection."""
+    connection = await calendar_service.fetch_owned_connection(db, connection_id, user_id)
+    if not connection or not connection.data:
+        raise NotFoundError(
+            message="Calendar connection not found",
+            resource_type="calendar_connection",
+            resource_id=connection_id,
+        )
+
+
+async def _require_owned_outfit(db: Client, outfit_id: str, user_id: str) -> None:
+    """A4-05: 404 for an unknown or foreign outfit, before the FK write."""
+    outfit = await calendar_service.fetch_owned_outfit(db, outfit_id, user_id)
+    if not outfit or not outfit.data:
+        raise OutfitNotFoundError(outfit_id=outfit_id)
+
+
 @router.post("/events", response_model=Dict[str, Any], status_code=status.HTTP_201_CREATED)
 async def create_calendar_event(
     request: CreateEventRequest,
@@ -441,6 +455,10 @@ async def create_calendar_event(
     """Create an in-app calendar event (local planning)."""
     try:
         _validate_event_time_window(request.start_time, request.end_time, request.is_all_day)
+        if request.calendar_id is not None:
+            await _require_owned_connection(db, request.calendar_id, user_id)
+        if request.outfit_id is not None:
+            await _require_owned_outfit(db, request.outfit_id, user_id)
         event_id = str(uuid.uuid4())
         now = utcnow_iso()
         insert = {
@@ -472,7 +490,7 @@ async def create_calendar_event(
             title=request.title
         )
         return {"data": row, "message": "Created"}
-    except (DatabaseError, ValidationError):
+    except (DatabaseError, NotFoundError, ValidationError):
         raise
     except Exception as e:
         logger.error(
@@ -535,6 +553,10 @@ async def update_calendar_event(
                     effective_start, effective_end, effective_all_day
                 )
 
+        # Clients resend the whole event, so only a changed outfit is checked.
+        if request.outfit_id not in (None, existing.data.get("outfit_id")):
+            await _require_owned_outfit(db, request.outfit_id, user_id)
+
         # A4-11: an explicit null clears description, location or outfit_id.
         update_data = sent_fields(request, CreateEventRequest)
 
@@ -564,7 +586,7 @@ async def update_calendar_event(
         )
         return {"data": {"event": row}, "message": "Updated"}
 
-    except (CalendarEventNotFoundError, DatabaseError, ValidationError):
+    except (CalendarEventNotFoundError, DatabaseError, OutfitNotFoundError, ValidationError):
         raise
     except Exception as e:
         logger.error(
@@ -631,12 +653,7 @@ async def assign_outfit_to_event(
         if not existing or not existing.data:
             raise CalendarEventNotFoundError(event_id=event_id)
 
-        # A4-05: verify the outfit exists AND belongs to the user before the
-        # FK write — a bogus or foreign outfit_id used to surface as a
-        # Postgres FK violation → 500 instead of a clean 404.
-        outfit = await calendar_service.fetch_owned_outfit(db, request, user_id)
-        if not outfit or not outfit.data:
-            raise OutfitNotFoundError(outfit_id=str(request.outfit_id))
+        await _require_owned_outfit(db, request.outfit_id, user_id)
 
         now = utcnow_iso()
         result = await calendar_service.set_event_outfit(db, event_id, request, now)

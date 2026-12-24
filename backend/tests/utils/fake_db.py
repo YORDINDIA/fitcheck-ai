@@ -119,8 +119,8 @@ class PGRSTDuplicateError(PostgrestAPIError):
         )
 
 
-class PGRST116Error(RuntimeError):
-    """Mirror of postgrest-py's zero-row ``.single()`` failure.
+class PGRST116Error(PostgrestAPIError):
+    """Mirror of postgrest-py's ``.single()`` failure (zero rows, or several).
 
     The real client RAISES ``APIError`` (406/PGRST116) when ``.single()``
     matches zero rows; it never returns a falsy result. Returning
@@ -131,9 +131,28 @@ class PGRST116Error(RuntimeError):
     """
 
     def __init__(self):
-        super().__init__("JSON object requested, multiple (or no) rows returned")
-        self.code = "PGRST116"
-        self.http_status = 406
+        super().__init__(
+            {
+                "code": "PGRST116",
+                "message": "JSON object requested, multiple (or no) rows returned",
+                "hint": None,
+                "details": None,
+            }
+        )
+
+
+class MaybeSingleManyRowsError(PostgrestAPIError):
+    """Mirror of SyncMaybeSingleRequestBuilder.execute on more than one row."""
+
+    def __init__(self):
+        super().__init__(
+            {
+                "code": "406",
+                "message": "Cannot coerce the result to a single JSON object",
+                "hint": "Please check traceback of the code",
+                "details": "The result contains more than one row.",
+            }
+        )
 
 
 def _split_predicates(expr: str) -> List[str]:
@@ -488,6 +507,8 @@ class FakeBuilder:
                 # on zero rows instead of returning a falsy result — the
                 # divergence that used to mask dead not-found branches.
                 raise PGRST116Error()
+            if len(rows) > 1:
+                raise MaybeSingleManyRowsError() if self._bare_none else PGRST116Error()
             return FakeResult(data=rows[0], count=count)
         return FakeResult(data=rows, count=count)
 

@@ -21,7 +21,10 @@ Details: `docs/references/mcp.md`. Security posture:
   `aud=fitcheck-mcp` from `verify_mcp_token` in `app/core/security.py`).
 - **Denylist by construction**: admin, auth session management, webhooks,
   SSE, multipart/binary, demo/waitlist never become tools
-  (`app/mcp/denylist.py`, enforced in tests).
+  (`app/mcp/denylist.py`, enforced in tests). Path arguments that are empty,
+  dot segments or contain a slash (plain or percent-encoded) are refused, so a
+  tool cannot be steered to a denied route (`_path_segment` in
+  `app/mcp/executor.py`).
 - **OAuth gateway (opt-in via `MCP_OAUTH_ISSUER`)**: DCR restricted to
   `MCP_REDIRECT_URI_ALLOWLIST` origins and path boundaries (default blank = registration
   disabled); PKCE S256 mandatory; access tokens expire after one hour;

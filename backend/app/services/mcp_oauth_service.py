@@ -35,12 +35,16 @@ from supabase import Client
 
 from app.core.config import settings
 from app.core.exceptions import AuthenticationError, ValidationError
+from app.core.security import (
+    MCP_TOKEN_AUDIENCE,
+    MCP_TOKEN_TYPE,
+    mcp_issuer,
+    mcp_signing_key,
+)
 from app.utils.datetime_util import utcnow
 
 logger = logging.getLogger(__name__)
 
-MCP_TOKEN_AUDIENCE = "fitcheck-mcp"
-MCP_TOKEN_TYPE = "mcp"
 MCP_SCOPE = "mcp"
 
 ACCESS_TOKEN_TTL_SECONDS = 3600  # 1 hour
@@ -62,7 +66,7 @@ class OAuthDisabledError(Exception):
 
 def is_oauth_enabled() -> bool:
     """OAuth only runs when the issuer is configured (opt-in per deployment)."""
-    return bool((settings.MCP_OAUTH_ISSUER or "").strip())
+    return bool(mcp_issuer())
 
 
 def _require_enabled() -> None:
@@ -139,15 +143,6 @@ def validate_scope(scope: str) -> str:
     return MCP_SCOPE
 
 
-def signing_key() -> str:
-    """HS256 key for MCP-issued tokens (dedicated secret or Supabase secret)."""
-    return settings.MCP_JWT_SECRET or settings.SUPABASE_JWT_SECRET
-
-
-def issuer() -> str:
-    return (settings.MCP_OAUTH_ISSUER or "").rstrip("/")
-
-
 def _hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
@@ -172,7 +167,7 @@ def mint_access_token(user_id: str, client_id: str, scope: str = MCP_SCOPE) -> D
     now = utcnow()
     issued_at = int(now.timestamp())
     payload = {
-        "iss": issuer(),
+        "iss": mcp_issuer(),
         "sub": user_id,
         "aud": MCP_TOKEN_AUDIENCE,
         "typ": MCP_TOKEN_TYPE,
@@ -182,21 +177,8 @@ def mint_access_token(user_id: str, client_id: str, scope: str = MCP_SCOPE) -> D
         "exp": issued_at + ACCESS_TOKEN_TTL_SECONDS,
         "jti": secrets.token_hex(12),
     }
-    token = jwt.encode(payload, signing_key(), algorithm="HS256")
+    token = jwt.encode(payload, mcp_signing_key(), algorithm="HS256")
     return {"token": token, "expires_in": ACCESS_TOKEN_TTL_SECONDS}
-
-
-def verify_access_token(token: str) -> Dict[str, Any]:
-    """Strict verification of an MCP-issued access token."""
-    _require_enabled()
-    return jwt.decode(
-        token,
-        signing_key(),
-        algorithms=["HS256"],
-        audience=MCP_TOKEN_AUDIENCE,
-        issuer=issuer(),
-        options={"require": ["exp"]},
-    )
 
 
 # ---------------------------------------------------------------------------

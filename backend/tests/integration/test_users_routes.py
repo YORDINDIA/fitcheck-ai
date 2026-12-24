@@ -37,6 +37,7 @@ from app.models.user import (
     UserUpdate,
 )
 from app.services.storage_service import StorageService
+from tests.utils.fake_db import FakeDB as FilteringDB
 
 USER_ID = "11111111-1111-1111-1111-111111111111"
 PROFILE_ID = "22222222-2222-2222-2222-222222222222"
@@ -612,12 +613,13 @@ async def test_update_body_profile_raises_for_an_unknown_profile():
 
 @pytest.mark.asyncio
 async def test_delete_body_profile_clears_the_user_link_when_none_remain():
-    db = _FakeDB({"body_profiles": [_body_profile_row()], "users": [_user_row(body_profile_id=PROFILE_ID)]})
+    # FilteringDB: "none remain" depends on the filters _FakeDB ignores.
+    db = FilteringDB(rows={"body_profiles": [_body_profile_row()], "users": [_user_row(body_profile_id=PROFILE_ID)]})
 
     assert await users_module.delete_body_profile(PROFILE_ID, user_id=USER_ID, db=db) is None
 
-    assert "delete" in db.ops("body_profiles")
-    assert db.tables["users"][0]["body_profile_id"] is None
+    assert db.rows["body_profiles"] == []
+    assert db.rows["users"][0]["body_profile_id"] is None
 
 
 @pytest.mark.asyncio

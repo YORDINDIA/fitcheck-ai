@@ -17,7 +17,7 @@ import json
 from contextvars import ContextVar
 from typing import Any
 
-from app.core.config import settings
+from app.core.security import mcp_issuer
 
 # Authorization header of the HTTP request currently being handled. Stateless
 # transport = one task per POST, so a plain ContextVar is request-scoped in
@@ -48,7 +48,7 @@ def www_authenticate_header() -> str:
     lives on the challenge, per RFC 6750/9728).
     """
     challenge = "Bearer"
-    issuer = (settings.MCP_OAUTH_ISSUER or "").rstrip("/")
+    issuer = mcp_issuer()
     if issuer:
         challenge = (
             f'{challenge}, resource_metadata="{issuer}/.well-known/oauth-protected-resource"'

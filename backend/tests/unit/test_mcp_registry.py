@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
 from fastapi import FastAPI, Request
+from hypothesis import example, given, strategies as st
 from pydantic import BaseModel
 
 from app.mcp import denylist
@@ -196,36 +198,48 @@ def test_build_request_requires_path_params():
 
 @pytest.mark.unit
 def test_build_request_percent_encodes_path_params():
-    path, _, _ = build_request("GET", "/api/v1/items/{item_id}", {"item_id": "a/b?c#d e"})
-    assert path == "/api/v1/items/a%2Fb%3Fc%23d%20e"
+    path, _, _ = build_request("GET", "/api/v1/items/{item_id}", {"item_id": "a?b#c d"})
+    assert path == "/api/v1/items/a%3Fb%23c%20d"
+
+
+_RISKY_PIECES = ["a", "..", ".", "/", "\\", "%", "2e", "2E", "2f", "%2e", "%2F", "%25", "?", "#", " ", "é", "secret"]
 
 
 @pytest.mark.unit
-@pytest.mark.asyncio
-async def test_call_endpoint_keeps_path_params_inside_their_segment():
-    """A path argument containing "../" must not reach another route."""
+@given(value=st.lists(st.sampled_from(_RISKY_PIECES), max_size=6).map("".join) | st.text(max_size=12))
+@example("..")
+@example(".")
+@example("")
+@example("%2e%2E")
+@example("x/secret")
+@example("x/../../auth/login")
+def test_path_params_cannot_change_the_route(value):
+    """Whatever an agent sends, only the intended route can answer, and it
+    receives exactly that value; anything else is a clean ValueError."""
     stub = FastAPI()
 
-    @stub.get("/api/v1/items/{item_id}")
-    async def get_item(item_id: str):
-        return {"route": "item", "item_id": item_id}
+    @stub.get("/api/v1/items/{item_id}/wear")
+    async def wear(item_id: str):
+        return {"item_id": item_id}
 
-    @stub.get("/api/v1/auth/login")
-    async def login():
-        return {"route": "login"}
+    @stub.get("/{path:path}")
+    async def other(path: str):
+        return {"other_route": path}
 
     set_asgi_app(stub)
     try:
-        result = await call_endpoint(
-            "GET", "/api/v1/items/{item_id}", {"item_id": "x/../../auth/login"}, "Bearer t"
+        result = asyncio.run(
+            call_endpoint("GET", "/api/v1/items/{item_id}/wear", {"item_id": value}, "Bearer t")
         )
+    except ValueError as error:
+        assert "item_id" in str(error)
+        assert "/" in value or "%" in value or value in {"", ".", ".."}
+    else:
+        assert result == {"item_id": value}
     finally:
         from app.main import app as real_app
 
         set_asgi_app(real_app)
-
-    assert result.get("route") != "login"
-    assert result["error"]["status"] == 404
 
 
 @pytest.mark.unit
