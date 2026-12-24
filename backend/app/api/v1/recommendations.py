@@ -32,6 +32,7 @@ from app.services.ai_service import AIService
 from app.services.ai_settings_service import AISettingsService
 from app.services import recommendation_service
 from app.services.astrology_service import get_astrology_service
+from app.services.item_save_service import normalize_item_images
 from app.services.vector_service import get_vector_service
 from app.services.weather_service import get_weather_service
 from app.api.v1.images import materialize_image_urls
@@ -315,21 +316,6 @@ def _score_match(source: Dict[str, Any], candidate: Dict[str, Any]) -> Tuple[flo
     return min(1.0, score), reasons
 
 
-def _normalize_item_images_local(item: Dict[str, Any]) -> Dict[str, Any]:
-    """Map Supabase `item_images` join to public `images` field (same contract as items API).
-
-    Inlined here to avoid importing the heavy items router module at load time.
-    """
-    if not isinstance(item, dict):
-        return item
-    images = item.pop("item_images", None)
-    # Empty list from a join with no rows should fall back to any pre-set images
-    if not images:
-        images = item.get("images")
-    item["images"] = images or []
-    return item
-
-
 def _get_primary_image_url(item: Dict[str, Any]) -> Optional[str]:
     """Extract primary image URL from item's images (pre- or post-normalize)."""
     images = item.get("item_images") or item.get("images") or []
@@ -359,7 +345,7 @@ def _prepare_item_for_response(item: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize item_images → images and set convenience image_url for clients."""
     if not isinstance(item, dict):
         return item
-    normalized = _normalize_item_images_local(dict(item))
+    normalized = normalize_item_images(dict(item))
     image_url = _get_primary_image_url(normalized)
     if image_url:
         normalized["image_url"] = image_url

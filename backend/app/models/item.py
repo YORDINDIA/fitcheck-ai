@@ -3,9 +3,11 @@ Item Pydantic models for validation and serialization.
 """
 
 from pydantic import BaseModel, Field, field_validator
-from typing import Any, Optional, List
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 from datetime import datetime
+
+from app.models.common import sent_fields
 
 
 # Valid categories for items
@@ -214,6 +216,17 @@ class ItemUpdate(BaseModel):
         if v is None:
             return None
         return normalize_tag_list(v)
+
+
+# The lists of the mobile form, which sends null for an empty one. ``tags`` is
+# not among them: the form has no tags, and sends null with every edit.
+_NULL_RESETS = ("colors", "materials", "seasonal_tags", "occasion_tags")
+
+
+def sent_item_fields(update: BaseModel) -> Dict[str, Any]:
+    """The columns a partial item update writes. Only ``[]`` clears ``tags``;
+    null also clears the other lists, because the mobile form sends that."""
+    return sent_fields(update, ItemBase, _NULL_RESETS)
 
 
 class ItemResponse(ItemBase):

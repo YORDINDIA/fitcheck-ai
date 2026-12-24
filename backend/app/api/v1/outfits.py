@@ -35,11 +35,14 @@ from app.api.v1.deps import get_active_user_id
 from app.core.uploads import read_upload_capped
 from app.core.config import settings
 from app.db.connection import get_db
-from app.models.common import DataResponse
+from app.models.common import DataResponse, sent_fields
 from app.models.outfit import (
+    OutfitCollectionBase,
     GenerationFailureRequest,
     GenerationRequest,
     GenerationStatus,
+    OUTFIT_NULL_RESETS,
+    OutfitBase,
     OutfitCreate,
     OutfitListResponse,
     OutfitResponse,
@@ -404,8 +407,8 @@ async def update_outfit(
         if not existing or not existing.data:
             raise OutfitNotFoundError(outfit_id=outfit_id_str)
 
-        update_dict = update.model_dump(exclude_unset=True)
-        if "item_ids" in update_dict and update_dict["item_ids"] is not None:
+        update_dict = sent_fields(update, OutfitBase, OUTFIT_NULL_RESETS)
+        if "item_ids" in update_dict:
             item_ids = [str(i) for i in update_dict["item_ids"]]
             found_ids = set(
                 await outfit_service.fetch_owned_item_ids(db, user_id=user_id, item_ids=item_ids)
@@ -624,7 +627,7 @@ async def update_collection(
             db, collection_id=collection_id_str, user_id=user_id
         )
 
-        update_dict = update.model_dump(exclude_unset=True)
+        update_dict = sent_fields(update, OutfitCollectionBase)
         outfit_ids = update_dict.pop("outfit_ids", None)
         if update_dict:
             update_dict["updated_at"] = utcnow_iso()

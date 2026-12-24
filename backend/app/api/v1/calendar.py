@@ -30,6 +30,7 @@ from app.core.logging_config import get_context_logger
 from app.core.security import get_current_user_email
 from app.api.v1.deps import get_active_user_id
 from app.db.connection import get_db
+from app.models.common import sent_fields
 from app.services import calendar_service
 
 logger = get_context_logger(__name__)
@@ -534,26 +535,8 @@ async def update_calendar_event(
                     effective_start, effective_end, effective_all_day
                 )
 
-        # Build update dict from EXPLICITLY provided fields (exclude_unset
-        # semantics, A4-11): a field sent as explicit null CLEARS it, an
-        # absent field is left untouched. The old `is not None` checks made
-        # explicit null a silent no-op, so clients could never clear
-        # description/location/outfit_id once set. model_fields_set is the
-        # pydantic "was this key present in the payload" set.
-        provided = request.model_fields_set
-        update_data: Dict[str, Any] = {}
-        for field_name in (
-            "title",
-            "description",
-            "start_time",
-            "end_time",
-            "location",
-            "is_all_day",
-            "outfit_id",
-            "event_type",
-        ):
-            if field_name in provided:
-                update_data[field_name] = getattr(request, field_name)
+        # A4-11: an explicit null clears description, location or outfit_id.
+        update_data = sent_fields(request, CreateEventRequest)
 
         if not update_data:
             # No fields to update, return existing event

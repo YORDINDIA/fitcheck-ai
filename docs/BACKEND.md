@@ -115,6 +115,13 @@ reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
   `/users/dashboard`), usage check/increment + `reserve/release_ai_usage`,
   AI settings, `/users/me` + `/settings` + `/preferences`, referral service,
   and object-storage uploads via the S3 backend (2026-08-01 + 2026-08-03 incidents).
+- **Null in a partial update** (`sent_fields` in `app/models/common.py`): a null
+  clears a field that the read model lets be null. For any other field it means
+  "not sent", because installed mobile builds send null for what their form does
+  not show (`tags` of an item, `item_ids` of an outfit). The exceptions are named
+  at the call: the lists that these forms do show become `[]`, and a user setting
+  or preference goes back to its default. Send `[]` to clear item tags. Reads
+  replace a stored NULL the read model forbids with its default (`fill_nulls`).
 - `get_service_client()` for elevated route work; `get_client()` for some auth flows.
 - Migrations: `backend/db/supabase/migrations/` (baseline `001_full_schema.sql`).
 - Generated overview: `docs/generated/db-schema.md`.

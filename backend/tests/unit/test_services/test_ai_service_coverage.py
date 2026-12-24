@@ -151,6 +151,16 @@ async def test_generate_item_embedding_combines_attributes():
 
 
 @pytest.mark.asyncio
+async def test_generate_item_embedding_reads_null_lists_as_empty():
+    """A cleared list is NULL in the row; the item must stay in similarity search."""
+    embed = AsyncMock(return_value=[1.0])
+    with patch.object(EmbeddingService, "generate_embedding", embed):
+        await EmbeddingService.generate_item_embedding({"name": "Tee", "colors": None, "tags": None})
+
+    embed.assert_awaited_once_with("Tee")
+
+
+@pytest.mark.asyncio
 async def test_generate_item_embedding_empty_item_raises():
     with pytest.raises(AIServiceError, match="no text content"):
         await EmbeddingService.generate_item_embedding({"id": "empty-item"})

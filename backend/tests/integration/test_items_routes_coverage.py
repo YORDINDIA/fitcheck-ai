@@ -865,6 +865,39 @@ async def test_update_item_with_an_empty_patch_reads_instead_of_writing():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["name", "category", "condition", "is_favorite"])
+async def test_update_item_ignores_a_null_that_would_hide_or_reject_the_row(field, monkeypatch):
+    """``condition`` and ``is_favorite`` NULL match no filter; the others are NOT NULL."""
+    _patch_embedding(monkeypatch)
+    _patch_vector_service(monkeypatch)
+    db = FakeDB(rows={"items": [_item_row()]})
+    before = db.rows["items"][0][field]
+
+    result = await items_module.update_item(
+        item_id=ITEM_ID, update=ItemUpdate(**{field: None, "notes": "n"}), user_id=USER_ID, db=db
+    )
+    only_null = await items_module.update_item(
+        item_id=ITEM_ID, update=ItemUpdate(**{field: None}), user_id=USER_ID, db=db
+    )
+
+    assert (result["message"], only_null["message"]) == ("Updated", "OK")
+    assert (db.rows["items"][0][field], db.rows["items"][0]["notes"]) == (before, "n")
+    wearable = db.table("items").select("*").not_.in_("condition", ["laundry"]).eq("is_favorite", False)
+    assert len(wearable.execute().data) == 1
+
+
+@pytest.mark.asyncio
+async def test_update_item_can_still_clear_a_field():
+    db = FakeDB(rows={"items": [_item_row(size="M", price=5)]})
+
+    await items_module.update_item(
+        item_id=ITEM_ID, update=ItemUpdate(size=None, price=None), user_id=USER_ID, db=db
+    )
+
+    assert (db.rows["items"][0]["size"], db.rows["items"][0]["price"]) == (None, None)
+
+
+@pytest.mark.asyncio
 async def test_update_item_with_non_embedding_fields_skips_vector(monkeypatch):
     db = FakeDB(rows={"items": [_item_row()]})
     _patch_embedding(monkeypatch)
@@ -1929,7 +1962,7 @@ async def test_update_item_categories_normalizes_and_persists():
 
 @pytest.mark.asyncio
 async def test_update_item_categories_allows_explicit_nulls():
-    """Explicit nulls are passed through (user clears a category field)."""
+    """An explicit null clears a field that may be empty."""
     db = FakeDB(rows={"items": [_item_row()]})
     request = items_module.UpdateItemCategoriesRequest(category=None, occasion_tags=None)
 
@@ -1939,8 +1972,8 @@ async def test_update_item_categories_allows_explicit_nulls():
 
     assert result["message"] == "Updated"
     payload = db.updates[0][1]
-    assert payload["category"] is None
-    assert payload["occasion_tags"] is None
+    assert "category" not in payload, "items.category is NOT NULL"
+    assert payload["occasion_tags"] == [], "clients read the column as a list"
 
 
 @pytest.mark.asyncio

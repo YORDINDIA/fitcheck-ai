@@ -18,8 +18,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.core.concurrency import KeyedLock
 from app.core.exceptions import CollectionNotFoundError, NotFoundError, OutfitNotFoundError, ValidationError
 from app.core.logging_config import get_context_logger
-from app.models.outfit import GenerationStatus
+from app.models.common import fill_nulls
+from app.models.item import ItemBase
+from app.models.outfit import GenerationStatus, OutfitCollectionBase, OutfitResponse
+from app.services import item_save_service
 from app.services.storage_service import StorageService
+from app.utils import maybe_single_data
 from app.utils.datetime_util import utcnow_iso
 from app.utils.db import (
     execute_with_reconnect,
@@ -46,24 +50,21 @@ def normalize_item_images(item: Dict[str, Any]) -> Dict[str, Any]:
     reference the SAME list object, so the in-place URL materialization is
     visible under either name.
     """
-    if not isinstance(item, dict):
-        return item
-    images = item.pop("item_images", None)
-    if images is None:
-        images = item.get("images")
-    item["images"] = images or []
-    item["item_images"] = item["images"]
+    item = item_save_service.normalize_item_images(item)
+    if isinstance(item, dict):
+        item["item_images"] = item["images"]
     return item
 
 
 def normalize_outfit_images(outfit: Dict[str, Any]) -> Dict[str, Any]:
-    """Normalize Supabase nested relation naming to API contract."""
+    """Normalize Supabase nested relation naming to API contract.
+
+    One NULL in a column ``OutfitResponse`` forbids would fail the whole list.
+    """
     if not isinstance(outfit, dict):
         return outfit
-    images = outfit.pop("outfit_images", None)
-    if images is None:
-        images = outfit.get("images")
-    outfit["images"] = images or []
+    outfit = fill_nulls(OutfitResponse, outfit)
+    outfit["images"] = outfit.pop("outfit_images", None) or outfit.get("images") or []
     return outfit
 
 
@@ -399,7 +400,7 @@ async def fetch_item_summaries(db: Any, *, item_ids: List[str]) -> List[Dict[str
         .in_("id", item_ids)
         .execute
     )
-    return items_res.data or []
+    return [fill_nulls(ItemBase, item) for item in items_res.data or []]
 
 
 async def update_outfit_row(
@@ -720,7 +721,8 @@ async def fetch_collection_row(db: Any, *, collection_id: str, user_id: str) -> 
         .maybe_single()
         .execute
     )
-    return row_res.data if row_res else None
+    row = maybe_single_data(row_res)
+    return fill_nulls(OutfitCollectionBase, row) if row else None
 
 
 async def insert_collection_row(db: Any, *, insert: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -738,7 +740,7 @@ async def list_collection_rows(db: Any, *, user_id: str) -> List[Dict[str, Any]]
         .order("created_at", desc=True)
         .execute
     )
-    return res.data or []
+    return [fill_nulls(OutfitCollectionBase, row) for row in res.data or []]
 
 
 async def fetch_collection_member_rows(db: Any, *, collection_ids: List[str]) -> List[Dict[str, Any]]:

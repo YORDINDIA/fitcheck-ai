@@ -17,6 +17,7 @@ from app.core.config import settings
 from app.core.logging_config import get_context_logger
 from app.core.storage_keys import key_from_path
 from app.core.exceptions import AIServiceError, FitCheckException, RateLimitError, ValidationError
+from app.services import user_service
 from app.services.rate_limit import rate_limited_operation
 from app.models.subscription import OperationType
 from app.api.v1.deps import get_active_user_id
@@ -43,9 +44,7 @@ from app.agents.image_generation_agent import (
 from app.services.ai_service import (
     EmbeddingService,
     fetch_extraction_avatar_row,
-    fetch_outfit_body_profile,
-    fetch_outfit_user_avatar_and_body_profile,
-    fetch_outfit_user_body_profile_id,
+    fetch_outfit_avatar_row,
     fetch_try_on_avatar_row,
 )
 from app.services.item_reference_service import (
@@ -242,11 +241,9 @@ async def generate_outfit(
             # Fetch user avatar and body profile if include_user_face is enabled
             user_avatar_base64 = None
             body_profile = None
-            user_result = None
 
             if request.include_user_face:
-                # Fetch user avatar_url and body_profile_id
-                user_result = await fetch_outfit_user_avatar_and_body_profile(db, user_id)
+                user_result = await fetch_outfit_avatar_row(db, user_id)
 
                 if user_result and user_result.data and user_result.data.get("avatar_url"):
                     avatar_url = user_result.data["avatar_url"]
@@ -272,18 +269,8 @@ async def generate_outfit(
             # old nesting under include_user_face silently dropped
             # use_body_profile=True for callers sending include_user_face=False.
             if request.use_body_profile:
-                if user_result is None:
-                    user_result = await fetch_outfit_user_body_profile_id(db, user_id)
-                body_profile_id = (
-                    user_result.data.get("body_profile_id") if user_result and user_result.data else None
-                )
-                if body_profile_id:
-                    # A3-02: scope by the caller's user_id — the service-role
-                    # client bypasses RLS, so an id-only lookup could ship
-                    # another user's body measurements into the prompt.
-                    bp_result = await fetch_outfit_body_profile(db, user_id, body_profile_id)
-                    if bp_result and bp_result.data:
-                        body_profile = bp_result.data
+                # The profile the app shows as default, of this user only (A3-02).
+                body_profile = await user_service.fetch_default_body_profile(db, user_id=user_id)
 
             # Get generation agent
             agent = await get_image_generation_agent(user_id=user_id, db=db)

@@ -13,6 +13,7 @@ from app.models.admin import (
     AdminPromoCodeUpdate,
     PageResponse,
 )
+from app.models.common import sent_fields
 from app.services.admin_service import (
     create_promo_code,
     list_promo_codes,
@@ -83,7 +84,7 @@ async def update_admin_promo_code(
     user: Dict[str, Any] = Depends(require_permission("content.write")),
 ) -> Dict[str, Any]:
     """Activate/deactivate + edit-safe subset of a promo code. Audit: promo.updated."""
-    result = await update_promo_code(db, code_id, body.model_dump(exclude_unset=True))
+    result = await update_promo_code(db, code_id, sent_fields(body, AdminPromoCodeCreate))
     await record_audit(
         db,
         actor_id=user.get("id"),

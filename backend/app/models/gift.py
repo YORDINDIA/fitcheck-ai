@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.core.exceptions import ValidationError
+from app.models.common import sent_fields
 
 
 GiftDuration = Literal[1, 3, 12]
@@ -202,7 +203,7 @@ class GiftUpdate(BaseModel):
 
 def presentation_payload(voucher: dict[str, Any], request: GiftUpdate) -> dict[str, Any]:
     """Resolve nullable occasion changes against the unclaimed voucher."""
-    payload = request.model_dump(exclude_unset=True)
+    payload = sent_fields(request, GiftPersonalization)
     if "occasion" not in payload and "occasion_greeting" not in payload:
         return payload
 

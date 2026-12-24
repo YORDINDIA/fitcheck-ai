@@ -14,6 +14,7 @@ from app.api.v1.deps import get_db, require_permission
 from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from app.core.logging_config import get_context_logger
 from app.models.blog import (
+    BlogPostBase,
     BlogPost,
     BlogPostCreate,
     BlogPostListParams,
@@ -21,6 +22,7 @@ from app.models.blog import (
     BlogPostSummary,
     BlogPostUpdate,
 )
+from app.models.common import sent_fields
 from app.services import blog_service
 from app.services.audit_service import record_audit
 from app.utils import maybe_single_data
@@ -335,7 +337,7 @@ async def update_post(
 
         # Build update data - only fields the client actually sent, so a PATCH
         # that omits a field doesn't get conflated with explicitly clearing it.
-        update_data = post_data.model_dump(exclude_unset=True)
+        update_data = sent_fields(post_data, BlogPostBase, null_resets=("keywords",))
 
         if not update_data:
             raise ValidationError(

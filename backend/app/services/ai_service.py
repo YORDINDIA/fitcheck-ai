@@ -214,9 +214,9 @@ class EmbeddingService:
             item.get("name", ""),
             item.get("category", ""),
             item.get("sub_category", ""),
-            " ".join(item.get("colors", [])),
+            " ".join(item.get("colors") or []),
             item.get("brand", ""),
-            " ".join(item.get("tags", [])),
+            " ".join(item.get("tags") or []),
             item.get("material", ""),
         ]
 
@@ -524,38 +524,9 @@ async def fetch_extraction_avatar_row(db: Client, user_id: str):
     return await asyncio.to_thread(db.table("users").select("avatar_url").eq("id", user_id).maybe_single().execute)
 
 
-async def fetch_outfit_user_avatar_and_body_profile(db: Client, user_id: str):
-    """Read avatar_url and body_profile_id for generate_outfit when include_user_face is set."""
-    return await asyncio.to_thread(
-        db.table("users")
-        .select("avatar_url, body_profile_id")
-        .eq("id", user_id)
-        .maybe_single()
-        .execute
-    )
-
-
-async def fetch_outfit_user_body_profile_id(db: Client, user_id: str):
-    """Read avatar_url and body_profile_id for generate_outfit when use_body_profile is set and the first read did not run."""
-    return await asyncio.to_thread(
-        db.table("users")
-        .select("avatar_url, body_profile_id")
-        .eq("id", user_id)
-        .maybe_single()
-        .execute
-    )
-
-
-async def fetch_outfit_body_profile(db: Client, user_id: str, body_profile_id: str):
-    """Read body measurements for generate_outfit, scoped to the caller's user_id (A3-02)."""
-    return await asyncio.to_thread(
-        db.table("body_profiles")
-        .select("height_cm, weight_kg, body_shape, skin_tone")
-        .eq("id", body_profile_id)
-        .eq("user_id", user_id)
-        .maybe_single()
-        .execute
-    )
+async def fetch_outfit_avatar_row(db: Client, user_id: str):
+    """Read avatar_url for generate_outfit when include_user_face is set."""
+    return await asyncio.to_thread(db.table("users").select("avatar_url").eq("id", user_id).maybe_single().execute)
 
 
 async def fetch_try_on_avatar_row(db: Client, user_id: str):

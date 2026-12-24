@@ -197,6 +197,7 @@ class FakeBuilder:
         self._mode: Optional[str] = None  # None | "insert" | "update" | "delete"
         self._payload: Optional[Dict[str, Any]] = None
         self._on_conflict: Optional[str] = None
+        self._ignore_duplicates = False
         self._single = False
         self._bare_none = False
         self._limit: Optional[int] = None
@@ -238,7 +239,8 @@ class FakeBuilder:
         return self
 
     def ilike(self, col: str, value: Any):
-        self._add_filter("ilike", col, str(value))
+        # PostgREST reads * as %, and offers no way to escape it.
+        self._add_filter("ilike", col, str(value).replace("*", "%"))
         return self
 
     def like(self, col: str, value: Any):
@@ -297,16 +299,23 @@ class FakeBuilder:
         self._payload = row
         return self
 
-    def upsert(self, row: Dict[str, Any], on_conflict: Optional[str] = None):
+    def upsert(
+        self,
+        row: Dict[str, Any],
+        on_conflict: Optional[str] = None,
+        ignore_duplicates: bool = False,
+    ):
         """Idempotent write: replace an existing row on the conflicting key.
 
         Real PostgREST upserts on the unique constraint; the fake mirrors it:
         a row already holding the ``on_conflict`` key(s) is REPLACED in place
         (postgrest echoes the written row back either way), and a row with no
         match is appended. When ``on_conflict`` is omitted the table's
-        registry key (``UNIQUE_KEYS``) is used.
+        registry key (``UNIQUE_KEYS``) is used. ``ignore_duplicates`` keeps the
+        existing row (DO NOTHING) and returns nothing for it.
         """
         self._mode = "insert"
+        self._ignore_duplicates = ignore_duplicates
         self._payload = row
         if on_conflict is None:
             on_conflict = ",".join(UNIQUE_KEYS.get(self._table, ()))
@@ -421,9 +430,12 @@ class FakeBuilder:
                     replaced = False
                     for idx, existing in enumerate(rows):
                         if all(existing.get(k) == row.get(k) for k in conflict_keys):
-                            rows[idx] = row
+                            if not self._ignore_duplicates:
+                                rows[idx] = row
                             replaced = True
                             break
+                    if replaced and self._ignore_duplicates:
+                        continue
                     if not replaced:
                         rows.append(row)
                 else:

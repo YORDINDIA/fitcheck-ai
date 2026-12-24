@@ -18,7 +18,8 @@ from pydantic import ValidationError as PydanticValidationError
 
 from app.core.exceptions import BodyProfileNotFoundError, DatabaseError, ValidationError
 from app.core.logging_config import get_context_logger
-from app.models.user import BodyProfileCreate
+from app.models.common import fill_nulls, sent_fields
+from app.models.user import BodyProfileBase, BodyProfileCreate
 from app.utils import maybe_single_data
 from app.utils.datetime_util import utcnow_iso
 from app.utils.db import execute_with_reconnect, run_sync_with_reconnect
@@ -34,6 +35,11 @@ def _first_row(result_data: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 # ============================================================================
 # Generic record helpers (preferences, settings)
 # ============================================================================
+
+
+def _record(model_class: Any, row: Dict[str, Any]) -> Dict[str, Any]:
+    """The validated row. The columns are nullable, the model fields are not."""
+    return model_class.model_validate(fill_nulls(model_class, row)).model_dump(mode="json")
 
 
 def get_or_create_record(
@@ -59,7 +65,7 @@ def get_or_create_record(
         extra={"operation": f"get_or_create_{table}", "user_id": user_id},
     )
     if result.data:
-        return model_class.model_validate(result.data[0]).model_dump(mode="json"), False
+        return _record(model_class, result.data[0]), False
 
     insert_defaults = {**defaults, "user_id": user_id}
     run_sync_with_reconnect(
@@ -79,7 +85,7 @@ def get_or_create_record(
     row = _first_row(result.data or [])
     if not row:
         raise DatabaseError(f"Failed to create {table}")
-    return model_class.model_validate(row).model_dump(mode="json"), True
+    return _record(model_class, row), True
 
 
 def upsert_record(
@@ -97,7 +103,7 @@ def upsert_record(
     Upsert a record for user: update if exists, insert if not.
     Returns validated record data.
     """
-    update_dict = update_data.model_dump(exclude_unset=True)
+    update_dict = sent_fields(update_data, model_class, null_resets=model_class.model_fields)
     if updated_field:
         update_dict[updated_field] = utcnow_iso()
 
@@ -138,7 +144,7 @@ def upsert_record(
     row = _first_row(result.data or [])
     if not row:
         raise DatabaseError(f"Failed to update {table}")
-    return model_class.model_validate(row).model_dump(mode="json")
+    return _record(model_class, row)
 
 
 # ============================================================================
@@ -286,15 +292,33 @@ async def set_user_avatar(db: Any, *, user_id: str, avatar_url: str) -> None:
 
 
 async def list_body_profile_rows(db: Any, *, user_id: str) -> List[Dict[str, Any]]:
+    """The user's profiles, the default first, then the newest.
+
+    Exactly one is flagged as default, whatever the rows hold: older versions
+    could leave a user with no flag, or with a NULL one. Then the profile that
+    the users row links is the default, or else the newest.
+    """
     res = await asyncio.to_thread(
-        db.table("body_profiles")
-        .select("*")
-        .eq("user_id", user_id)
-        .order("is_default", desc=True)
-        .order("created_at", desc=True)
-        .execute
+        db.table("body_profiles").select("*").eq("user_id", user_id).order("created_at", desc=True).execute
     )
-    return res.data or []
+    rows = res.data or []
+    if not rows:
+        return []
+
+    default = next((row for row in rows if row.get("is_default")), None)
+    if default is None:
+        user = maybe_single_data(
+            await asyncio.to_thread(
+                db.table("users").select("body_profile_id").eq("id", user_id).maybe_single().execute
+            )
+        )
+        linked = (user or {}).get("body_profile_id")
+        default = next((row for row in rows if row["id"] == linked), rows[0])
+    return [{**default, "is_default": True}] + [{**row, "is_default": False} for row in rows if row is not default]
+
+
+async def fetch_default_body_profile(db: Any, *, user_id: str) -> Optional[Dict[str, Any]]:
+    return _first_row(await list_body_profile_rows(db, user_id=user_id))
 
 
 async def count_body_profiles(db: Any, *, user_id: str) -> int:
@@ -302,10 +326,23 @@ async def count_body_profiles(db: Any, *, user_id: str) -> int:
     return getattr(existing_count, "count", len(existing_count.data or []))
 
 
-async def create_body_profile_row(db: Any, *, user_id: str, payload: Dict[str, Any], now: str) -> Dict[str, Any]:
-    if payload.get("is_default"):
-        await asyncio.to_thread(db.table("body_profiles").update({"is_default": False}).eq("user_id", user_id).execute)
+# Every function below that writes a profile must run under PER_USER_LOCK: the
+# "exactly one default" rule spans several rows and no constraint enforces it.
 
+
+async def _settle_default(db: Any, *, user_id: str, profile_id: str) -> None:
+    """After flagging a profile as default: unflag the others and link it.
+
+    In that order, a crash in between leaves two defaults (reads pick one) and
+    never none.
+    """
+    await asyncio.to_thread(
+        db.table("body_profiles").update({"is_default": False}).eq("user_id", user_id).neq("id", profile_id).execute
+    )
+    await asyncio.to_thread(db.table("users").update({"body_profile_id": profile_id}).eq("id", user_id).execute)
+
+
+async def create_body_profile_row(db: Any, *, user_id: str, payload: Dict[str, Any], now: str) -> Dict[str, Any]:
     profile_id = str(uuid.uuid4())
     insert = {"id": profile_id, "user_id": user_id, **payload, "created_at": now, "updated_at": now}
     res = await asyncio.to_thread(db.table("body_profiles").insert(insert).execute)
@@ -314,95 +351,76 @@ async def create_body_profile_row(db: Any, *, user_id: str, payload: Dict[str, A
         raise DatabaseError("Failed to create body profile")
 
     if payload.get("is_default"):
-        await asyncio.to_thread(db.table("users").update({"body_profile_id": profile_id}).eq("id", user_id).execute)
+        await _settle_default(db, user_id=user_id, profile_id=profile_id)
 
     return row
 
 
-async def update_body_profile_row(db: Any, *, user_id: str, profile_id_str: str, update_data: Any) -> Dict[str, Any]:
-    existing = await asyncio.to_thread(db.table("body_profiles").select("*").eq("id", profile_id_str).eq("user_id", user_id).execute)
-    if not existing.data:
-        raise BodyProfileNotFoundError(profile_id=profile_id_str)
-
-    update = update_data.model_dump(exclude_unset=True)
+async def _apply_body_profile_update(
+    db: Any, *, user_id: str, profile: Dict[str, Any], update_data: Any
+) -> Dict[str, Any]:
+    """``profile`` is a row of ``list_body_profile_rows``."""
+    update = sent_fields(update_data, BodyProfileBase)
     update["updated_at"] = utcnow_iso()
+    # A default moves by choosing another one: clearing the flag would leave the
+    # user with none, so that is ignored. Every save of the default writes the
+    # flag, which brings back one that was lost.
+    chosen = update.pop("is_default", None) is True
+    is_default = chosen or profile["is_default"]
+    if is_default:
+        update["is_default"] = True
 
-    if update.get("is_default") is True:
-        await asyncio.to_thread(db.table("body_profiles").update({"is_default": False}).eq("user_id", user_id).execute)
-
-    res = await asyncio.to_thread(db.table("body_profiles").update(update).eq("id", profile_id_str).eq("user_id", user_id).execute)
+    profile_id = profile["id"]
+    res = await asyncio.to_thread(db.table("body_profiles").update(update).eq("id", profile_id).eq("user_id", user_id).execute)
     row = _first_row(res.data or [])
     if not row:
         raise DatabaseError("Failed to update body profile")
 
-    if update.get("is_default") is True:
-        await asyncio.to_thread(db.table("users").update({"body_profile_id": profile_id_str}).eq("id", user_id).execute)
+    if chosen:
+        await _settle_default(db, user_id=user_id, profile_id=profile_id)
 
-    return row
+    return {**row, "is_default": is_default}
+
+
+async def update_body_profile_row(db: Any, *, user_id: str, profile_id_str: str, update_data: Any) -> Dict[str, Any]:
+    profiles = await list_body_profile_rows(db, user_id=user_id)
+    profile = next((row for row in profiles if row["id"] == profile_id_str), None)
+    if profile is None:
+        raise BodyProfileNotFoundError(profile_id=profile_id_str)
+
+    return await _apply_body_profile_update(db, user_id=user_id, profile=profile, update_data=update_data)
 
 
 async def delete_body_profile_row(db: Any, *, user_id: str, profile_id_str: str) -> None:
-    existing = await asyncio.to_thread(db.table("body_profiles").select("id,is_default").eq("id", profile_id_str).eq("user_id", user_id).execute)
-    if not existing.data:
+    profiles = await list_body_profile_rows(db, user_id=user_id)
+    profile = next((row for row in profiles if row["id"] == profile_id_str), None)
+    if profile is None:
         raise BodyProfileNotFoundError(profile_id=profile_id_str)
 
-    was_default = existing.data[0].get("is_default") if existing.data else False
+    if profile["is_default"] and len(profiles) > 1:
+        # Hand the default to the newest remaining profile before deleting.
+        new_default_id = profiles[1]["id"]
+        await asyncio.to_thread(db.table("body_profiles").update({"is_default": True, "updated_at": utcnow_iso()}).eq("id", new_default_id).execute)
+        await _settle_default(db, user_id=user_id, profile_id=new_default_id)
 
     await asyncio.to_thread(db.table("body_profiles").delete().eq("id", profile_id_str).eq("user_id", user_id).execute)
 
-    # If deleting the default profile, promote the newest remaining profile (if any)
-    if was_default:
-        remaining = await asyncio.to_thread(
-            db.table("body_profiles")
-            .select("id")
-            .eq("user_id", user_id)
-            .order("created_at", desc=True)
-            .limit(1)
-            .execute
-        )
-        if remaining.data:
-            new_default_id = remaining.data[0]["id"]
-            await asyncio.to_thread(db.table("body_profiles").update({"is_default": True, "updated_at": utcnow_iso()}).eq("id", new_default_id).execute)
-            await asyncio.to_thread(db.table("users").update({"body_profile_id": new_default_id}).eq("id", user_id).execute)
-        else:
-            await asyncio.to_thread(db.table("users").update({"body_profile_id": None}).eq("id", user_id).execute)
-
-
-async def fetch_latest_body_profile(db: Any, *, user_id: str) -> Optional[Dict[str, Any]]:
-    result = await asyncio.to_thread(
-        db.table("body_profiles")
-        .select("*")
-        .eq("user_id", user_id)
-        .order("is_default", desc=True)
-        .order("created_at", desc=True)
-        .limit(1)
-        .maybe_single()
-        .execute
-    )
-    return maybe_single_data(result)
+    if len(profiles) == 1:
+        # After the delete: if that fails, the surviving profile stays in use.
+        await asyncio.to_thread(db.table("users").update({"body_profile_id": None}).eq("id", user_id).execute)
 
 
 async def upsert_body_profile_row(db: Any, *, user_id: str, update_data: Any) -> Tuple[Dict[str, Any], bool]:
-    """Create or update the user's latest body profile. Returns (row, created)."""
-    existing = await asyncio.to_thread(
-        db.table("body_profiles")
-        .select("id, is_default")
-        .eq("user_id", user_id)
-        .order("is_default", desc=True)
-        .order("created_at", desc=True)
-        .limit(1)
-        .maybe_single()
-        .execute
-    )
+    """Create or update the user's default body profile. Returns (row, created)."""
+    profile = await fetch_default_body_profile(db, user_id=user_id)
 
-    now = utcnow_iso()
-    if not existing or not existing.data:
+    if profile is None:
         # Creating requires full payload; validate via BodyProfileCreate.
         # A partial payload raises pydantic's ValidationError, which is
         # NOT the app's ValidationError — translate it so the client gets
         # a clean 422 instead of a 500 (B3-09).
         try:
-            create = BodyProfileCreate(**update_data.model_dump(exclude_unset=True))
+            create = BodyProfileCreate(**sent_fields(update_data, BodyProfileBase))
         except PydanticValidationError as exc:
             invalid_fields = [
                 list(e.get("loc", ()))
@@ -413,38 +431,12 @@ async def upsert_body_profile_row(db: Any, *, user_id: str, update_data: Any) ->
                 "(name, height_cm, weight_kg, body_shape, skin_tone)",
                 details={"missing_or_invalid_fields": invalid_fields},
             ) from exc
-        insert = {
-            "user_id": user_id,
-            **create.model_dump(),
-            "is_default": True,
-            "created_at": now,
-            "updated_at": now,
-        }
-        result = await asyncio.to_thread(db.table("body_profiles").insert(insert).execute)
-        row = _first_row(result.data or [])
-        if not row:
-            raise DatabaseError("Failed to create body profile")
-        profile_id = row["id"]
-        # Link default profile
-        await asyncio.to_thread(db.table("users").update({"body_profile_id": profile_id}).eq("id", user_id).execute)
+        row = await create_body_profile_row(
+            db, user_id=user_id, payload={**create.model_dump(), "is_default": True}, now=utcnow_iso()
+        )
         return row, True
 
-    profile_id = existing.data["id"]
-    update_dict = update_data.model_dump(exclude_unset=True)
-    update_dict["updated_at"] = now
-
-    if update_dict.get("is_default") is True:
-        await asyncio.to_thread(db.table("body_profiles").update({"is_default": False}).eq("user_id", user_id).execute)
-
-    result = await asyncio.to_thread(db.table("body_profiles").update(update_dict).eq("id", profile_id).execute)
-    row = _first_row(result.data or [])
-    if not row:
-        raise DatabaseError("Failed to update body profile")
-
-    # If user toggles is_default, keep users.body_profile_id updated
-    if update_dict.get("is_default") is True:
-        await asyncio.to_thread(db.table("users").update({"body_profile_id": profile_id}).eq("id", user_id).execute)
-
+    row = await _apply_body_profile_update(db, user_id=user_id, profile=profile, update_data=update_data)
     return row, False
 
 
