@@ -748,6 +748,9 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
         phase: 'complete',
         progress: 100,
         secondsLeft: 0,
+        failure: state.items.isEmpty
+            ? () => const ItemAddFailure(ItemAddFailureKind.noItems, '')
+            : null,
       );
     } else {
       _fail(

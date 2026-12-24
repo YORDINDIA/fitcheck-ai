@@ -857,6 +857,21 @@ void main() {
       expect(state().phase, 'complete');
       expect(state().processing, isFalse);
       expect(state().items.single.tempId, 't1');
+      expect(state().failure, isNull);
+    });
+
+    testWidgets('polling that finds no piece says so', (tester) async {
+      final repo = FakeItemRepository()
+        ..onStatus = (_) async => {'status': 'completed', 'items': <Object>[]};
+      final h = host(repo);
+      await h.notifier.processImage(File('/tmp/photo.jpg'));
+      repo.streams['job-1']!.addError(Exception('blocked'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+
+      final state = h.container.read(itemAddProvider(session));
+      expect(state.processing, isFalse);
+      expect(state.failure?.kind, ItemAddFailureKind.noItems);
     });
 
     test('connection messages are matched case-insensitively', () {
