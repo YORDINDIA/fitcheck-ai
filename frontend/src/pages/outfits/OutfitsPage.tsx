@@ -154,13 +154,11 @@ export default function OutfitsPage() {
     // re-hit the network for a list already loaded. Closet items are only
     // requested when the wardrobe store is empty (dashboard already loaded it).
     fetchOutfits()
-    if (wardrobeItems.length === 0) {
+    // Read the store, not this render: closing the closet page may have just
+    // dropped a filtered list.
+    if (useClosetStore.getState().items.length === 0) {
       void fetchItems().catch(() => null)
     }
-    // Run once on mount. `wardrobeItems.length` was a dependency before, which
-    // re-ran this whole effect (and re-fetched outfits) the moment the closet
-    // arrived from `fetchItems` — a duplicate network round-trip on every load.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchOutfits, fetchItems])
 
   // Deep link only. `getState()` rather than a reactive read so this cannot

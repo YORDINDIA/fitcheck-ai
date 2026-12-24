@@ -76,7 +76,8 @@ interface ClosetState {
   // Filters
   filters: {
     category: Category | 'all';
-    color: string | 'all';
+    /** Empty means every color. */
+    color: string;
     occasion: string;
     condition: Condition | 'all';
     search: string;
@@ -134,6 +135,8 @@ interface ClosetState {
    * only guards logout/reset, not same-session query races.
    */
   listFetchEpoch: number;
+  /** The filters `items` was fetched with; `filters` can already be ahead of it. */
+  loadedFilters: ClosetState['filters'];
   // Actions
   fetchItems: (refresh?: boolean) => Promise<void>;
   /** Append the next page (Load-more). No-op while a fetch is in flight or the list is exhausted. */
@@ -144,6 +147,11 @@ interface ClosetState {
   clearSelectedItems: () => void;
   setFilter: <K extends keyof ClosetState['filters']>(filter: K, value: ClosetState['filters'][K]) => void;
   resetFilters: () => void;
+  /**
+   * The closet page closed. Every other page reads `items` as the whole closet,
+   * so filters end here and a narrowed list is dropped for the next page to load.
+   */
+  leaveClosetPage: () => void;
   setViewMode: (mode: 'all' | 'favorites' | 'recent') => void;
   setSortBy: (sortBy: ClosetState['sortBy']) => void;
   setSortOrder: (order: 'asc' | 'desc') => void;
@@ -166,7 +174,7 @@ interface ClosetState {
 
 const initialFilters: ClosetState['filters'] = {
   category: 'all',
-  color: 'all',
+  color: '',
   occasion: '',
   condition: 'all',
   search: '',
@@ -188,12 +196,16 @@ function buildItemApiFilters(
     page_size: pageSize,
   };
   if (filters.category !== 'all') apiFilters.category = filters.category;
-  if (filters.color !== 'all') apiFilters.color = filters.color;
+  if (filters.color) apiFilters.color = filters.color;
   if (filters.occasion) apiFilters.occasion = filters.occasion;
   if (filters.condition !== 'all') apiFilters.condition = filters.condition;
   if (filters.search) apiFilters.search = filters.search;
   if (filters.isFavorite) apiFilters.is_favorite = true;
   return apiFilters;
+}
+
+function isWholeCloset(filters: ClosetState['filters']): boolean {
+  return Object.keys(buildItemApiFilters(filters, 1, 1)).every((k) => k === 'page' || k === 'page_size');
 }
 
 function applyFiltersAndSort(
@@ -210,11 +222,10 @@ function applyFiltersAndSort(
   }
 
   // Apply color filter
-  if (filters.color !== 'all') {
+  if (filters.color) {
+    const wanted = filters.color.toLowerCase();
     filtered = filtered.filter((item) =>
-      item.colors.some((color) =>
-        color.toLowerCase() === (filters.color as string).toLowerCase()
-      )
+      item.colors.some((color) => color.toLowerCase() === wanted)
     );
   }
 
@@ -311,6 +322,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
   hasMore: true,
   resetEpoch: 0,
   listFetchEpoch: 0,
+  loadedFilters: initialFilters,
 
   // Reset every piece of in-memory wardrobe state (F1-04): logout / forced
   // logout / user switch must never leave the previous account's items,
@@ -388,6 +400,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
         page: newPage,
         isLoading: false,
         hasLoaded: true,
+        loadedFilters: filters,
       });
 
       // Apply filters and sort after items are set
@@ -503,7 +516,8 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
       const newItems = [...state.items];
       if (index !== -1) {
         newItems[index] = item;
-      } else {
+      } else if (state.hasLoaded) {
+        // Into an unloaded list, one item would pass for the whole closet.
         newItems.push(item);
       }
 
@@ -560,6 +574,25 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
     const state = get();
     set({
       filteredItems: applyFiltersAndSort(state.items, state.filters, state.sortBy, state.sortOrder),
+    });
+  },
+
+  leaveClosetPage: () => {
+    const state = get();
+    const isWhole = isWholeCloset(state.filters) && isWholeCloset(state.loadedFilters);
+    if (isWhole && !state.isLoading) return;
+    set({
+      filters: initialFilters,
+      loadedFilters: initialFilters,
+      items: [],
+      filteredItems: [],
+      totalItems: 0,
+      hasMore: true,
+      page: 1,
+      hasLoaded: false,
+      isLoading: false,
+      // A request still in flight may be a filtered one: it must not refill the list.
+      listFetchEpoch: state.listFetchEpoch + 1,
     });
   },
 
