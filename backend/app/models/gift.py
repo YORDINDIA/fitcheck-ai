@@ -207,8 +207,7 @@ def presentation_payload(voucher: dict[str, Any], request: GiftUpdate) -> dict[s
     if "occasion" not in payload and "occasion_greeting" not in payload:
         return payload
 
-    requested_occasion = payload.get("occasion", voucher.get("occasion"))
-    occasion = requested_occasion.value if isinstance(requested_occasion, GiftOccasion) else requested_occasion
+    occasion = payload.get("occasion", voucher.get("occasion"))
     provided_greeting = payload.get("occasion_greeting") if "occasion_greeting" in payload else voucher.get("occasion_greeting")
 
     try:

@@ -511,7 +511,7 @@ async def update_item(
             return await get_item(item_id=item_id, user_id=user_id, db=db)
 
         if "purchase_date" in update_dict and update_dict["purchase_date"] is not None:
-            update_dict["purchase_date"] = update_dict["purchase_date"].date().isoformat()
+            update_dict["purchase_date"] = update_dict["purchase_date"][:10]  # the day of the ISO text
         update_dict["updated_at"] = utcnow_iso()
 
         result = await item_service.update_item_row(db, item_id_str=item_id_str, user_id=user_id, update_dict=update_dict)

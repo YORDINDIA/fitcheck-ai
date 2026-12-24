@@ -19,6 +19,7 @@ Every test receives a brand-new instance via the ``fake_db`` fixture in
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -171,6 +172,13 @@ class FakeRpcBuilder:
 
     def execute(self) -> FakeResult:
         return self._db._execute_rpc(self._name, self._params)
+
+
+def as_sent(payload: Any) -> Any:
+    """The payload, if the real client could send it: httpx encodes it as JSON,
+    so a date, a UUID or a Decimal raises before any request is made."""
+    json.dumps(payload, allow_nan=False)
+    return payload
 
 
 class FakeNotBuilder:
@@ -331,7 +339,7 @@ class FakeBuilder:
     # --- mutations -----------------------------------------------------------
     def insert(self, row: Dict[str, Any]):
         self._mode = "insert"
-        self._payload = row
+        self._payload = as_sent(row)
         return self
 
     def upsert(
@@ -351,7 +359,7 @@ class FakeBuilder:
         """
         self._mode = "insert"
         self._ignore_duplicates = ignore_duplicates
-        self._payload = row
+        self._payload = as_sent(row)
         if on_conflict is None:
             on_conflict = ",".join(UNIQUE_KEYS.get(self._table, ()))
         self._on_conflict = on_conflict
@@ -359,7 +367,7 @@ class FakeBuilder:
 
     def update(self, row: Dict[str, Any]):
         self._mode = "update"
-        self._payload = row
+        self._payload = as_sent(row)
         return self
 
     def delete(self):

@@ -235,7 +235,7 @@ async def create_post(
             )
 
         # Insert the new post
-        insert_data = post_data.model_dump()
+        insert_data = post_data.model_dump(mode="json")
         result = await blog_service.insert_post_row(db, insert_data)
 
         if not result.data:

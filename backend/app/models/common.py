@@ -51,7 +51,8 @@ def fill_nulls(model: Type[BaseModel], row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def sent_fields(update: BaseModel, model: Type[BaseModel], null_resets: Collection[str] = ()) -> Dict[str, Any]:
-    """The columns a partial update writes.
+    """The columns a partial update writes, as JSON values: the database client
+    cannot send a date.
 
     A null clears a field that ``model`` lets be null. For any other field it
     means "not sent", because installed mobile builds send null for what their
@@ -61,7 +62,7 @@ def sent_fields(update: BaseModel, model: Type[BaseModel], null_resets: Collecti
     fields = model.model_fields
     sent = {
         key: value
-        for key, value in update.model_dump(exclude_unset=True).items()
+        for key, value in update.model_dump(mode="json", exclude_unset=True).items()
         if value is not None
         or key in null_resets
         or key not in fields
