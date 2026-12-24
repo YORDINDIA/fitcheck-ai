@@ -286,7 +286,8 @@ mirror of it and the gate fails when one drifts. Six places, not five:
    The cache is `flutter/lib/l10n/.translations.json`, keyed by locale then key,
    each row holding the hash of the English it came from. Rewording one English
    string re-translates one string in all 49 locales, not the whole catalog.
-3. `cd flutter && flutter gen-l10n`
+3. `cd flutter && flutter gen-l10n`. The output, `lib/l10n/generated/`, is not
+   committed; `flutter pub get` and every build also write it.
 4. Use it as `context.l10n.myKey` (`lib/core/i18n/l10n.dart`). Never build
    `AppLocalizations.of(context)` by hand.
 

@@ -36,6 +36,11 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
+      # lib/l10n/generated/ is not committed. `pub get` writes it too; this step
+      # makes a broken ARB file fail here, by name, instead of in the compiler.
+      - name: Generate localizations
+        run: flutter gen-l10n
+
       - name: Create .env file
         run: |
           echo "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" >> .env

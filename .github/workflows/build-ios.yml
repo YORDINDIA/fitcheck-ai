@@ -239,8 +239,9 @@ jobs:
 
       # NOTE: there is intentionally no `flutter pub get` or `pod install` step.
       # Both need a Flutter SDK on PATH, and the only Flutter here belongs to
-      # Shorebird. `shorebird release`/`shorebird patch` run pub get and drive
-      # CocoaPods as part of the iOS build, and ios/Podfile.lock is committed so
+      # Shorebird. `shorebird release`/`shorebird patch` run pub get (which also
+      # generates lib/l10n/generated/, not committed) and drive CocoaPods as part of
+      # the iOS build, and ios/Podfile.lock is committed so
       # pod versions stay pinned without `--repo-update`.
 
       # ----------------------------------------------------------------------

@@ -42,6 +42,11 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
+      # lib/l10n/generated/ is not committed. `pub get` writes it too; this step
+      # makes a broken ARB file fail here, by name, instead of in the compiler.
+      - name: Generate localizations
+        run: flutter gen-l10n
+
       # pubspec.yaml lists `.env` as an asset; it is gitignored and not present
       # on CI. Create a placeholder so analyze/test can build the asset bundle.
       - name: Create placeholder .env asset
