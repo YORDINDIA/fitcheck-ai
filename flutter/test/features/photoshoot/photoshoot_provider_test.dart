@@ -7,8 +7,10 @@ import 'package:fitcheck_ai/core/providers.dart' show noRetry;
 import 'package:fitcheck_ai/core/services/ai_consent_service.dart';
 import 'package:fitcheck_ai/core/services/sse_service.dart';
 import 'package:fitcheck_ai/features/photoshoot/models/photoshoot_models.dart';
+import 'package:fitcheck_ai/features/photoshoot/photoshoot_l10n.dart';
 import 'package:fitcheck_ai/features/photoshoot/providers/photoshoot_provider.dart';
 import 'package:fitcheck_ai/features/photoshoot/repositories/photoshoot_repository.dart';
+import 'package:fitcheck_ai/features/photoshoot/views/photoshoot_configure_step.dart';
 import 'package:fitcheck_ai/features/photoshoot/views/photoshoot_generating_step.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/rendering.dart';
@@ -532,6 +534,55 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('photo formats are read aloud in the app language', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    tester.view.physicalSize = const Size(1170, 4000);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() => _settle());
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          locale: Locale('de'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SingleChildScrollView(child: PhotoshootConfigureStep()),
+          ),
+        ),
+      ),
+    );
+
+    final de = lookupAppLocalizations(const Locale('de'));
+    expect(de.aspectSquare, isNot('Square'));
+    // The selected state is a flag, which the platform reads in its language.
+    // A label ends with the text drawn on the card.
+    void expectChoice(String label, {required bool selected}) => expect(
+      tester.getSemantics(find.bySemanticsLabel(RegExp('^$label\n'))),
+      isSemantics(isButton: true, isSelected: selected),
+      reason: label,
+    );
+    final format = container.read(photoshootProvider).aspectRatio;
+    for (final ratio in PhotoshootAspectRatio.values) {
+      final label = '${ratio.localizedLabel(de)}, ${ratio.ratio}';
+      expect(
+        tester
+            .getSemantics(find.bySemanticsLabel(RegExp('^$label')))
+            .label,
+        '$label\n${ratio.ratio}',
+      );
+      expectChoice(label, selected: ratio == format);
+    }
+    final useCase = container.read(photoshootProvider).useCase;
+    for (final option in PhotoshootUseCase.values) {
+      expectChoice(option.localizedLabel(de), selected: option == useCase);
+    }
+    semantics.dispose();
+  });
 
   testWidgets('Cancel works while the photos upload', (tester) async {
     tester.view.physicalSize = const Size(1170, 2532);

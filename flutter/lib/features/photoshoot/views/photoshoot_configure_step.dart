@@ -133,9 +133,8 @@ class _StyleGrid extends StatelessWidget {
         final on = useCase == selected;
         return PaperSurface(
           onTap: () => onSelect(useCase),
-          semanticLabel:
-              '${useCase.localizedLabel(context.l10n)}'
-              '${on ? ', ${context.l10n.languageCurrent}' : ''}',
+          semanticLabel: useCase.localizedLabel(context.l10n),
+          selected: on,
           color: on ? tokens.stock.tint : null,
           lift: on ? 0.4 : 1,
           padding: const EdgeInsetsDirectional.only(
@@ -213,7 +212,8 @@ class _FormatRow extends StatelessWidget {
                 return PaperSurface(
                   onTap: () => onSelect(ratio),
                   semanticLabel:
-                      '${ratio.label}, ${ratio.ratio}${on ? ', selected' : ''}',
+                      '${ratio.localizedLabel(context.l10n)}, ${ratio.ratio}',
+                  selected: on,
                   color: on ? tokens.stock.tint : null,
                   lift: on ? 0.4 : 1,
                   padding: const EdgeInsets.symmetric(

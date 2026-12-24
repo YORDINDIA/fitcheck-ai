@@ -483,7 +483,8 @@ class _PickTile extends ConsumerWidget {
       clipBehavior: Clip.antiAlias,
       color: selected ? tokens.stock.tint : null,
       onTap: () => ref.read(outfitBuilderProvider.notifier).toggle(item),
-      semanticLabel: '${item.name}${selected ? ', chosen' : ''}',
+      semanticLabel: item.name,
+      selected: selected,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

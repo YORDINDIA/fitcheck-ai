@@ -515,7 +515,8 @@ class _PieceCard extends StatelessWidget {
       lift: included ? 1 : 0.4,
       color: included ? tokens.stock.card : tokens.stock.sunk,
       onTap: onToggle,
-      semanticLabel: '$name, ${included ? 'included' : 'skipped'}',
+      semanticLabel: name,
+      selected: included,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -571,7 +572,7 @@ class _PieceCard extends StatelessWidget {
                   child: Checkbox(
                     value: included,
                     onChanged: (_) => onToggle(),
-                    semanticLabel: included ? 'Skip $name' : 'Include $name',
+                    semanticLabel: name,
                   ),
                 ),
               ],

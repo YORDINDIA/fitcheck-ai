@@ -77,21 +77,6 @@ extension PhotoshootAspectRatioExtension on PhotoshootAspectRatio {
     }
   }
 
-  String get label {
-    switch (this) {
-      case PhotoshootAspectRatio.square:
-        return 'Square';
-      case PhotoshootAspectRatio.portrait:
-        return 'Portrait';
-      case PhotoshootAspectRatio.landscape:
-        return 'Landscape';
-      case PhotoshootAspectRatio.portrait34:
-        return 'Tall';
-      case PhotoshootAspectRatio.landscape43:
-        return 'Wide';
-    }
-  }
-
   String get ratio {
     switch (this) {
       case PhotoshootAspectRatio.square:

@@ -66,6 +66,7 @@ class PaperSurface extends StatefulWidget {
     this.onLongPress,
     this.clipBehavior = Clip.none,
     this.semanticLabel,
+    this.selected,
   });
 
   final Widget child;
@@ -90,6 +91,10 @@ class PaperSurface extends StatefulWidget {
   final VoidCallback? onLongPress;
   final Clip clipBehavior;
   final String? semanticLabel;
+
+  /// Tells screen readers whether this choice is picked, in their own
+  /// language. Used together with [semanticLabel].
+  final bool? selected;
 
   @override
   State<PaperSurface> createState() => _PaperSurfaceState();
@@ -163,6 +168,7 @@ class _PaperSurfaceState extends State<PaperSurface> {
     return Semantics(
       label: widget.semanticLabel,
       button: _interactive,
+      selected: widget.selected,
       child: surface,
     );
   }
