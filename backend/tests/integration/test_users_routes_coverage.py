@@ -1042,6 +1042,26 @@ async def test_delete_current_user_collects_ticket_attachments_and_avatar(monkey
 
 
 @pytest.mark.asyncio
+async def test_delete_current_user_stops_when_the_provider_refuses_a_file(monkeypatch):
+    """Without the user row nobody could find the remaining private file again."""
+    from tests.utils.fake_db import FakeDB
+
+    db = FakeDB(rows={"users": [user_row(id=USER_ID)], "support_tickets": []})
+    db.auth = SimpleNamespace(admin=_FakeAdmin())
+    kept = f"users/{USER_ID}/export/data.json"
+    backend = SimpleNamespace(delete_many=AsyncMock(side_effect=lambda keys: [key for key in keys if key != kept]))
+    monkeypatch.setattr("app.services.storage_service.get_storage_backend", lambda: backend)
+    monkeypatch.setattr(StorageService, "list_owned_user_storage_paths", AsyncMock(return_value=[f"users/{USER_ID}/tmp/a/b.png"]))
+    monkeypatch.setattr(users_module, "get_vector_service", lambda: Mock(delete_user_items=AsyncMock()))
+
+    with pytest.raises(DatabaseError, match="Failed to delete account"):
+        await users_module.delete_current_user(user_id=USER_ID, db=db)
+
+    assert [row["id"] for row in db.rows["users"]] == [USER_ID]
+    assert db.auth.admin.deleted == []
+
+
+@pytest.mark.asyncio
 async def test_delete_current_user_vector_failure_raises_database_error(monkeypatch):
     from tests.utils.fake_db import FakeDB
 

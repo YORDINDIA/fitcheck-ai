@@ -50,7 +50,6 @@ from app.core.storage_keys import (
     thumb_key_for,
 )
 from app.services.object_storage import (
-    DELETE_BATCH_SIZE,
     get_storage_backend,
     close_storage_backend,
 )
@@ -735,7 +734,7 @@ class StorageService:
             Number of successfully deleted images
 
         Raises:
-            StorageServiceError: If deletion fails
+            StorageServiceError: If any object could not be deleted; the others are
         """
         if not storage_paths:
             return 0
@@ -744,12 +743,11 @@ class StorageService:
 
         try:
             backend = get_storage_backend()
-            # One request at a time: delete_many hides a failed request once
-            # another one worked, and account deletion must stop on any.
-            deleted = 0
-            for start in range(0, len(expanded), DELETE_BATCH_SIZE):
-                deleted += len(await backend.delete_many(expanded[start : start + DELETE_BATCH_SIZE]))
-            return deleted
+            deleted = await backend.delete_many(expanded)
+            if len(deleted) < len(expanded):
+                # Account deletion must stop then, before the owner is gone.
+                raise RuntimeError(f"{len(expanded) - len(deleted)} of {len(expanded)} objects were not deleted")
+            return len(deleted)
 
         except Exception as e:
             logger.error(

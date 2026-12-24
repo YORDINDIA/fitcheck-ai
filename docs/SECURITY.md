@@ -127,7 +127,9 @@ changes per fetch), so Phase 2 of the egress RCA serves images through a
 
 `DELETE /users/me` removes the profile row, the Auth user, every storage object
 (including the deterministic `{user_id}/export/data.json` archive) and the
-wardrobe embeddings.
+wardrobe embeddings. When the storage provider refuses even one object, the
+request fails before the profile row is removed: without the row nobody could
+find that private file again. A retry deletes the rest.
 
 `support_tickets` is deliberately **anonymized, not deleted**: `user_id` and
 `contact_email` are cleared and the ticket body, category and status survive.

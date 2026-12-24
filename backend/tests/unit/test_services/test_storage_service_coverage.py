@@ -367,7 +367,7 @@ async def test_delete_multiple_images_raises_when_only_a_later_request_fails():
     with (
         patch.object(backend, "_get_client", AsyncMock(return_value=client)),
         patch.object(storage_module, "get_storage_backend", return_value=backend),
-        pytest.raises(StorageServiceError, match="SlowDown"),
+        pytest.raises(StorageServiceError, match="500 of 1500 objects were not deleted"),
     ):
         await StorageService.delete_multiple_images(
             db=MagicMock(), storage_paths=[f"u1/tmp/{i}.png" for i in range(1500)]
