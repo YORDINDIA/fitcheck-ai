@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import asyncio
-import ipaddress
 import json
 import logging
 import re
@@ -18,7 +17,7 @@ import time
 from dataclasses import dataclass
 from html import unescape
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import quote, urlencode, urljoin, urlparse
+from urllib.parse import quote, urlencode, urljoin
 
 import httpcore
 import httpx
@@ -26,6 +25,7 @@ import httpx
 from app.core.config import settings
 from app.core.exceptions import SocialImportError
 from app.models.social_import import DiscoverPhotosResult, ScrapedPhotoRef, SocialPlatform
+from app.utils.net import is_public_address
 
 
 class _PinnedAddressNetworkBackend(httpcore.AsyncNetworkBackend):
@@ -143,22 +143,23 @@ class SocialScraperService:
 
         Returns ``(hostname, ip)`` after rejecting non-HTTP URLs, embedded
         credentials, unresolvable hosts, and any host that resolves to an
-        address that is not globally routable. ``not ip.is_global`` is the
-        complete guard: it covers private, loopback, link-local, multicast,
-        reserved, unspecified, documentation, and RFC 6598 shared-address
-        space (``100.64.0.0/10``), which a denylist of individual flags
-        misses.
+        address that is not public (``is_public_address``). The hostname is the
+        one httpx connects to, because the address is pinned to that name.
         """
-        parsed = urlparse(image_url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        try:
+            parsed = httpx.URL(image_url)
+        except httpx.InvalidURL as exc:
+            raise SocialImportError("Imported image URL must use HTTP or HTTPS") from exc
+        hostname = parsed.raw_host.decode("ascii")
+        if parsed.scheme not in {"http", "https"} or not hostname:
             raise SocialImportError("Imported image URL must use HTTP or HTTPS")
-        if parsed.username or parsed.password:
+        if parsed.userinfo:
             raise SocialImportError("Imported image URL cannot contain credentials")
 
         try:
             addresses = await asyncio.to_thread(
                 socket.getaddrinfo,
-                parsed.hostname,
+                hostname,
                 parsed.port or (443 if parsed.scheme == "https" else 80),
                 type=socket.SOCK_STREAM,
             )
@@ -169,10 +170,9 @@ class SocialScraperService:
             raise SocialImportError("Imported image host could not be resolved")
 
         for address in addresses:
-            ip = ipaddress.ip_address(address[4][0])
-            if not ip.is_global:
+            if not is_public_address(address[4][0]):
                 raise SocialImportError("Imported image host is private or blocked")
-        return parsed.hostname, addresses[0][4][0]
+        return hostname, addresses[0][4][0]
 
     @classmethod
     async def _instagram_login(

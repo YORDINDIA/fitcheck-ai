@@ -17,8 +17,8 @@ same AIProviderClient interface every other provider does.
 import asyncio
 import base64
 import hashlib
-import ipaddress
 import re
+import socket
 import time
 from urllib.parse import urlparse
 
@@ -35,6 +35,7 @@ from app.core.exceptions import AIServiceError
 from app.core.logging_config import get_context_logger
 from app.core.config import settings
 from app.models.ai import HealthCheckResult
+from app.utils.net import is_public_address
 from app.utils.image_processing import ensure_provider_safe_base64, sniff_image_mime_from_magic
 from app.services.ai_provider_interface import (
     AIProvider,
@@ -67,41 +68,39 @@ def _is_safe_remote_url(url: str) -> bool:
 
     This boundary downloads http(s) image URLs (avatars, chat image parts).
     A caller-supplied URL must never make the backend reach loopback,
-    link-local (``169.254.x``), RFC1918 private ranges, multicast or cloud
+    link-local (``169.254.x``), private or shared ranges, multicast or cloud
     metadata hosts. Literal IP addresses are range-checked; bare hostnames are
     allowed (DNS-rebinding protection is out of scope for this guard). The
     configured object-storage endpoint is always allowed: it serves our own
     presigned URLs, and local development points it at a private MinIO-like
     endpoint.
     """
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    try:
+        # As httpx reads it: that also turns ``127。0.0.1`` into ``127.0.0.1``.
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
         return False
-    host = parsed.hostname or ""
-    if not host:
+    host = parsed.raw_host.decode("ascii").rstrip(".")
+    if parsed.scheme not in ("http", "https") or not host:
         return False
     # The configured object-storage endpoint is always allowed: it serves our
     # own presigned URLs, and local development points it at a private
     # MinIO-like endpoint. Compared on full netloc (host[:port]) so a
     # look-alike on another port of the same host is still refused.
-    storage_netloc = urlparse(settings.OBJECT_STORAGE_ENDPOINT).netloc
-    if storage_netloc and parsed.netloc == storage_netloc:
+    if parsed.netloc == httpx.URL(settings.OBJECT_STORAGE_ENDPOINT).netloc:
         return True
     if _PRIVATE_URL_HOST_SUFFIX_RE.search(host):
         return False
     try:
-        ip = ipaddress.ip_address(host)
+        # Like the resolver, inet_aton also reads ``127.1`` and ``0x7f000001``.
+        host = socket.inet_ntoa(socket.inet_aton(host))
+    except OSError:
+        pass
+    try:
+        return is_public_address(host)
     except ValueError:
         # A DNS name, not a literal address.
         return True
-    return not (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
 
 
 # The native SDK talks to Google's endpoint directly (no per-config URL);

@@ -145,6 +145,10 @@ downloads http(s) image parts for vision/try-on). Those fetches are bounded
 (10 MB, 20 s) and gated by an SSRF guard that refuses loopback, link-local
 (`169.254.x`), RFC1918, multicast, reserved and unspecified IP literals plus
 `localhost` / `.local` / `.internal` hostnames before any request is made.
+Social imports resolve the host first and connect only to the address they
+checked. Both use one rule for "public address", `is_public_address`
+(`backend/app/utils/net.py`), which also looks inside IPv6 addresses that carry
+an IPv4 one (mapped, compatible, NAT64, 6to4).
 Route-level input validation additionally requires owned storage paths
 (canonical layout) or public https URLs for try-on avatars, so a stored avatar
 URL can never point the backend at an internal endpoint.
