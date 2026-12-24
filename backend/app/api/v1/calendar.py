@@ -81,11 +81,11 @@ class AssignOutfitRequest(BaseModel):
 
 
 class CreateEventRequest(BaseModel):
-    title: str
+    title: str = Field(..., max_length=500)
     description: Optional[str] = None
     start_time: str
     end_time: str
-    location: Optional[str] = None
+    location: Optional[str] = Field(None, max_length=500)
     calendar_id: Optional[str] = None
     is_all_day: bool = False
     outfit_id: Optional[str] = None
@@ -93,11 +93,11 @@ class CreateEventRequest(BaseModel):
 
 
 class UpdateEventRequest(BaseModel):
-    title: Optional[str] = None
+    title: Optional[str] = Field(None, max_length=500)
     description: Optional[str] = None
     start_time: Optional[str] = None
     end_time: Optional[str] = None
-    location: Optional[str] = None
+    location: Optional[str] = Field(None, max_length=500)
     is_all_day: Optional[bool] = None
     outfit_id: Optional[str] = None
     event_type: Optional[str] = Field(None, max_length=30)
