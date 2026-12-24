@@ -188,30 +188,6 @@ class ConfirmResetRequest(BaseModel):
         return v
 
 
-class AuthResponse(BaseModel):
-    """Authentication response with tokens and user data."""
-    access_token: str
-    refresh_token: str
-    user: Dict[str, Any]
-
-
-class UserResponse(BaseModel):
-    """User data response."""
-    id: str
-    email: str
-    full_name: Optional[str] = None
-    avatar_url: Optional[str] = None
-    created_at: Optional[str] = None
-    last_login_at: Optional[str] = None
-    is_active: bool = True
-    email_verified: bool = False
-
-
-class MessageResponse(BaseModel):
-    """Generic message response."""
-    message: str
-
-
 class OAuthSyncRequest(BaseModel):
     """Optional metadata from OAuth provider for profile sync."""
     full_name: Optional[str] = Field(None, max_length=255)

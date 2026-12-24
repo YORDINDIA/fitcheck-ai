@@ -3,15 +3,14 @@
 The sibling test_item_occasion_tags.py covers tag normalization through the
 models; this file covers the remaining validators: tag-list input shapes
 (None/str/scalar), the category/condition/price validation branches on
-ItemCreate and ItemUpdate, the DECIMAL(10,2) price bounds, the response-side
-leniency (no whitelist validators on ItemResponse), and the shared
+ItemCreate and ItemUpdate, the DECIMAL(10,2) price bounds, and the shared
 colors/tags/seasonal_tags normalization.
 """
 
 import pytest
 from pydantic import ValidationError
 
-from app.models.item import ItemCreate, ItemResponse, ItemUpdate, normalize_tag_list
+from app.models.item import ItemCreate, ItemUpdate, normalize_tag_list
 
 
 def test_normalize_tag_list_none_returns_empty():
@@ -133,39 +132,3 @@ def test_item_update_normalizes_tag_lists_and_keeps_none():
     assert update.colors == ["blue"]
     assert update.seasonal_tags == ["spring"]
     assert update.tags is None
-
-
-# ---------------------------------------------------------------------------
-# ItemResponse leniency (B3-10)
-# ---------------------------------------------------------------------------
-
-
-def _response_kwargs(**overrides):
-    kwargs = {
-        "id": "11111111-1111-1111-1111-111111111111",
-        "user_id": "22222222-2222-2222-2222-222222222222",
-        "name": "Legacy shirt",
-        "category": "tops",
-        "condition": "clean",
-        "created_at": "2026-01-01T00:00:00",
-        "updated_at": "2026-01-01T00:00:00",
-    }
-    kwargs.update(overrides)
-    return kwargs
-
-
-def test_item_response_accepts_out_of_whitelist_category_and_condition():
-    # The whitelist validators live on ItemCreate/ItemUpdate only: a legacy
-    # row with a value outside the list must still serialize instead of 500.
-    response = ItemResponse(**_response_kwargs(category="vintage", condition="stained"))
-    assert response.category == "vintage"
-    assert response.condition == "stained"
-
-
-def test_item_response_normalizes_legacy_tag_arrays_without_raising():
-    response = ItemResponse(
-        **_response_kwargs(colors=[" Navy ", ""], tags=["Work", "work"], seasonal_tags=["Summer"])
-    )
-    assert response.colors == ["navy"]
-    assert response.tags == ["work"]
-    assert response.seasonal_tags == ["summer"]

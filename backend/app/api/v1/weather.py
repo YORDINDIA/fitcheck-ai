@@ -9,10 +9,10 @@ Weather data is fetched from OpenWeatherMap when configured; otherwise a safe
 mock is returned for local development.
 """
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from supabase import Client
 
 from app.core.exceptions import WeatherServiceError
@@ -38,22 +38,6 @@ class CurrentWeatherData(BaseModel):
     wind_speed: float
     feels_like: float
     location: str
-
-
-class ForecastTemperature(BaseModel):
-    high: float
-    low: float
-
-
-class ForecastDay(BaseModel):
-    date: str
-    temperature: ForecastTemperature
-    condition: str
-    precipitation_chance: int = Field(ge=0, le=100)
-
-
-class ForecastData(BaseModel):
-    forecast: List[ForecastDay]
 
 
 # ============================================================================

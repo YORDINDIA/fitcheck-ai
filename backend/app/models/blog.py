@@ -157,12 +157,6 @@ class BlogPostListResponse(BaseModel):
     has_prev: bool
 
 
-class BlogPostCategoriesResponse(BaseModel):
-    """List of unique blog categories."""
-
-    categories: List[str]
-
-
 # =============================================================================
 # QUERY PARAMETER MODELS
 # =============================================================================
@@ -175,26 +169,3 @@ class BlogPostListParams(BaseModel):
     page_size: int = Field(default=10, ge=1, le=50, description="Number of posts per page")
     category: Optional[str] = Field(None, description="Filter by category")
     search: Optional[str] = Field(None, description="Search in title and excerpt")
-
-
-# =============================================================================
-# MIGRATION MODEL (for importing static posts)
-# =============================================================================
-
-
-class BlogPostMigration(BaseModel):
-    """Model for migrating static blog posts to database."""
-
-    slug: str
-    title: str
-    excerpt: str
-    content: str
-    category: str
-    date: str  # ISO format date string
-    read_time: str
-    emoji: str
-    keywords: List[str]
-    author: str
-    author_title: Optional[str] = None
-    is_published: bool = True
-    featured_image_url: Optional[str] = None

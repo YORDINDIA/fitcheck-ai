@@ -1247,26 +1247,6 @@ class DuplicateCheckRequest(BaseModel):
     tags: List[str] = Field(default_factory=list)
 
 
-class DuplicateItem(BaseModel):
-    """A potential duplicate item."""
-    id: str
-    name: str
-    category: str
-    sub_category: Optional[str] = None
-    colors: List[str] = Field(default_factory=list)
-    brand: Optional[str] = None
-    similarity_score: float = Field(..., ge=0, le=1)
-    image_url: Optional[str] = None
-    reasons: List[str] = Field(default_factory=list)
-
-
-class DuplicateCheckResponse(BaseModel):
-    """Response for duplicate check."""
-    has_duplicates: bool
-    duplicates: List[DuplicateItem] = Field(default_factory=list)
-    threshold: float = Field(default=0.75)
-
-
 @router.post("/check-duplicates", response_model=Dict[str, Any])
 async def check_duplicates(
     request: DuplicateCheckRequest,

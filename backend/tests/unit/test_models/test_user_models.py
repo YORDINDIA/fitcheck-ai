@@ -64,16 +64,3 @@ def test_user_response_tolerates_legacy_rows() -> None:
 
     assert user.email == "not-an-email"
     assert user.birth_date == future_date
-
-
-def test_user_base_stays_strict_on_input_side() -> None:
-    """The input base keeps EmailStr + the future birth_date check."""
-    from app.models.user import UserBase
-
-    with pytest.raises(ValidationError):
-        UserBase(email="not-an-email")
-    with pytest.raises(ValidationError, match="cannot be in the future"):
-        UserBase(
-            email="a@b.com",
-            birth_date=datetime.now(timezone.utc).date() + timedelta(days=1),
-        )

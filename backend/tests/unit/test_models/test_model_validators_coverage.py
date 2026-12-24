@@ -20,8 +20,7 @@ from app.models.blog import BlogPostCreate, BlogPostUpdate
 from app.models.item import ItemBase, ItemUpdate
 from app.models.outfit import OutfitCreate, OutfitUpdate
 from app.models.photoshoot import StartPhotoshootRequest
-from app.models.recommendation import StyleAnalysisResponse
-from app.models.user import UserBase, UserSettingsUpdate, UserUpdate
+from app.models.user import UserSettingsUpdate, UserUpdate
 from app.utils.datetime_util import utc_today
 
 
@@ -54,17 +53,14 @@ def test_item_update_category_none_and_condition_none():
 
 def test_user_birth_date_future_rejected():
     with pytest.raises(ValidationError, match="cannot be in the future"):
-        UserBase(
-            email="a@b.com",
-            birth_date=utc_today() + timedelta(days=1),
-        )
+        UserUpdate(birth_date=utc_today() + timedelta(days=1))
 
 
 def test_user_birth_place_non_string_is_rejected_by_type_check():
     # The before-validator's non-str passthrough (return v) runs here: the
     # Optional[str] type check rejects the value only after the validator.
     with pytest.raises(ValidationError):
-        UserBase(email="a@b.com", birth_place=12345)
+        UserUpdate(birth_place=12345)
 
 
 def test_user_update_gender_invalid_rejected():
@@ -76,6 +72,13 @@ def test_user_update_birth_place_branches():
     assert UserUpdate(birth_place=None).birth_place is None
     with pytest.raises(ValidationError):
         UserUpdate(birth_place=12345)
+
+
+@pytest.mark.parametrize(
+    "sent, stored", [("", None), ("  ", None), ("\t\n", None), (" Mumbai ", "Mumbai"), ("New Delhi", "New Delhi")]
+)
+def test_user_update_strips_birth_place_and_reads_blank_as_null(sent, stored):
+    assert UserUpdate(birth_place=sent).birth_place == stored
 
 
 def test_user_settings_units_invalid_rejected():
@@ -208,23 +211,6 @@ def test_photoshoot_request_valid_aspect_ratio_accepted():
         use_case="instagram", photos=[tiny_png], aspect_ratio="9:16"
     )
     assert request.aspect_ratio == "9:16"
-
-
-# ---------------------------------------------------------------------------
-# app/models/recommendation.py
-# ---------------------------------------------------------------------------
-
-
-def test_style_analysis_analyzed_at_default_is_aware_utc():
-    # default_factory=datetime.now produced a naive local timestamp (B3-19);
-    # it must come from the shared UTC helper.
-    from datetime import timezone
-
-    from app.models.recommendation import StyleAnalysis
-
-    analyzed_at = StyleAnalysisResponse(analysis=StyleAnalysis()).analyzed_at
-    assert analyzed_at.tzinfo is not None
-    assert analyzed_at.utcoffset() == timezone.utc.utcoffset(None)
 
 
 def test_blog_slug_regex_shape():

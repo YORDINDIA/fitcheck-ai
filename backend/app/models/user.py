@@ -2,7 +2,7 @@
 User Pydantic models for validation and serialization.
 """
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List, Dict, Any
 from uuid import UUID
 from datetime import datetime, date, time as dt_time
@@ -12,47 +12,6 @@ from app.utils.datetime_util import utc_today, utcnow
 # ============================================================================
 # USER MODELS
 # ============================================================================
-
-
-class UserBase(BaseModel):
-    """Base user model with common fields."""
-    email: EmailStr
-    full_name: Optional[str] = Field(None, max_length=255)
-    avatar_url: Optional[str] = None
-    gender: Optional[str] = None
-    birth_date: Optional[date] = None
-    birth_time: Optional[dt_time] = None
-    birth_place: Optional[str] = Field(None, max_length=255)
-    is_active: bool = True
-
-    @field_validator('birth_date')
-    @classmethod
-    def validate_birth_date(cls, v: Optional[date]) -> Optional[date]:
-        """Birth date cannot be in the future."""
-        if v is not None and v > utc_today():
-            raise ValueError('birth_date cannot be in the future')
-        return v
-
-    @field_validator('birth_place', mode='before')
-    @classmethod
-    def normalize_birth_place(cls, v: Optional[str]) -> Optional[str]:
-        """Normalize blank birth place values to null."""
-        if v is None:
-            return None
-        if isinstance(v, str):
-            normalized = v.strip()
-            return normalized or None
-        # mode='before' runs prior to Pydantic's type check: non-string input
-        # (e.g. 5) lands here and is passed through for the Optional[str]
-        # field check to reject.
-        return v
-
-
-class UserCreate(BaseModel):
-    """Model for creating a new user (internal use)."""
-    email: EmailStr
-    full_name: Optional[str] = Field(None, max_length=255)
-    password: str  # Will be hashed by Supabase Auth
 
 
 class UserUpdate(BaseModel):
@@ -283,33 +242,6 @@ class BodyProfile(BodyProfileBase):
 
     class Config:
         from_attributes = True
-
-
-# ============================================================================
-# USER STATISTICS MODELS
-# ============================================================================
-
-
-class UserStats(BaseModel):
-    """Statistics about user's wardrobe and usage."""
-    total_items: int
-    total_outfits: int
-    items_by_category: Dict[str, int]
-    items_by_condition: Dict[str, int]
-    most_worn_items: List[Dict[str, Any]]
-    least_worn_items: List[Dict[str, Any]]
-    total_cost: Optional[float] = None
-    avg_cost_per_wear: Optional[float] = None
-    storage_used_bytes: Optional[int] = None
-
-
-class UserDashboard(BaseModel):
-    """Dashboard data for logged-in user."""
-    user: UserResponse
-    stats: UserStats
-    recent_items: List[Dict[str, Any]] = []
-    recent_outfits: List[Dict[str, Any]] = []
-    recommendations: List[Dict[str, Any]] = []
 
 
 # Forward references for circular dependencies

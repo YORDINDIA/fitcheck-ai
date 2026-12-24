@@ -48,12 +48,6 @@ class SubscriptionStatus(str, Enum):
 # =============================================================================
 
 
-class SubscriptionBase(BaseModel):
-    """Base subscription model."""
-    plan_type: PlanType = PlanType.FREE
-    status: SubscriptionStatus = SubscriptionStatus.ACTIVE
-
-
 class SubscriptionResponse(BaseModel):
     """Subscription response model."""
     id: UUID
@@ -270,7 +264,6 @@ class RedeemPromoResponse(BaseModel):
     message: str
     plan_type: Optional[str] = None
     months: int = 0
-
 
 
 # =============================================================================
