@@ -6581,7 +6581,7 @@ Model for creating a new item.
 
 ### `ItemImageBase`
 
-Base model for item images.
+An image a client sends with a new item.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

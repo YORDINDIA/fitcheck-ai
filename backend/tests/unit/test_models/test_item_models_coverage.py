@@ -11,6 +11,8 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.item import ItemCreate, ItemUpdate, normalize_tag_list
+from app.models.user import UserUpdate
+from app.services.profile_fields import profile_fields_from_metadata
 
 
 def test_normalize_tag_list_none_returns_empty():
@@ -132,3 +134,45 @@ def test_item_update_normalizes_tag_lists_and_keeps_none():
     assert update.colors == ["blue"]
     assert update.seasonal_tags == ["spring"]
     assert update.tags is None
+
+
+def percent_encoded(text, layers):
+    for _ in range(layers):
+        text = "".join(f"%{ord(char):02x}" for char in text)
+    return text
+
+
+def _item(**fields):
+    return ItemCreate(name="Tee", category="tops", **fields)
+
+
+def _item_image(**fields):
+    return _item(images=[{"image_url": "https://images.example.com/a.png", **fields}])
+
+
+ADDRESSES = [
+    (UserUpdate, "avatar_url"),
+    (_item, "source_image_url"),
+    (_item, "source_image_storage_path"),
+    (_item_image, "image_url"),
+    (_item_image, "thumbnail_url"),
+    (_item_image, "storage_path"),
+]
+
+
+@pytest.mark.parametrize("build, field", ADDRESSES)
+def test_an_address_may_be_long_but_not_endless(build, field):
+    build(**{field: "https://images.example.com/" + "a" * 8_000})  # far above any signed URL
+    with pytest.raises(ValidationError, match="at most"):
+        build(**{field: "%25" * 20_000})
+
+
+@pytest.mark.parametrize("build, field", ADDRESSES)
+def test_an_address_the_storage_cleanup_cannot_read_is_refused(build, field):
+    build(**{field: percent_encoded("a", 3)})
+    with pytest.raises(ValidationError, match="percent-encoded more than 3 times"):
+        build(**{field: percent_encoded("a", 4)})
+
+
+def test_a_sign_in_leaves_out_an_avatar_the_storage_cleanup_cannot_read():
+    assert profile_fields_from_metadata({"name": "Ada", "picture": percent_encoded("a", 4)}) == ("Ada", None)

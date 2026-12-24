@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List, Dict, Any
 from uuid import UUID
 from datetime import datetime, date, time as dt_time
+from app.models.common import StoredUrl
 from app.utils.datetime_util import utc_today, utcnow
 
 
@@ -17,7 +18,7 @@ from app.utils.datetime_util import utc_today, utcnow
 class UserUpdate(BaseModel):
     """Model for updating user profile."""
     full_name: Optional[str] = Field(None, max_length=255)
-    avatar_url: Optional[str] = None
+    avatar_url: Optional[StoredUrl] = None
     gender: Optional[str] = None
     birth_date: Optional[date] = None
     birth_time: Optional[dt_time] = None

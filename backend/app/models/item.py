@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Any, Dict, List, Optional
 from datetime import datetime
 
-from app.models.common import sent_fields
+from app.models.common import StoredUrl, sent_fields
 
 
 # Valid categories for items
@@ -50,10 +50,10 @@ def normalize_tag_list(value: Any) -> List[str]:
 
 
 class ItemImageBase(BaseModel):
-    """Base model for item images."""
-    image_url: str
-    thumbnail_url: Optional[str] = None
-    storage_path: Optional[str] = None
+    """An image a client sends with a new item."""
+    image_url: StoredUrl
+    thumbnail_url: Optional[StoredUrl] = None
+    storage_path: Optional[StoredUrl] = None
     is_primary: bool = False
     width: Optional[int] = None
     height: Optional[int] = None
@@ -108,8 +108,8 @@ class ItemCreate(ItemBase):
     # Original source photo reference (set by AI extraction flows; optional for
     # manual creation). Used as the reference image for product-image
     # regeneration so the exact garment (pattern, texture, branding) is preserved.
-    source_image_url: Optional[str] = None
-    source_image_storage_path: Optional[str] = None
+    source_image_url: Optional[StoredUrl] = None
+    source_image_storage_path: Optional[StoredUrl] = None
     # Client-generated idempotency key (F1-07): transport retries re-issue the
     # same body, and the create endpoint replays the original row for a
     # repeated key instead of inserting a duplicate item.

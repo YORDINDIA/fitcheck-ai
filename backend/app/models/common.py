@@ -3,9 +3,11 @@ Shared response envelope used across the API: {"data": ..., "message": "OK"},
 and the one rule for a null in a field whose model forbids it.
 """
 
-from typing import Any, Collection, Dict, Generic, Iterable, Type, TypeVar
+from typing import Annotated, Any, Collection, Dict, Generic, Iterable, Type, TypeVar
 
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel, Field
+
+from app.core.storage_keys import percent_decoded
 
 T = TypeVar("T")
 
@@ -18,6 +20,19 @@ class DataResponse(BaseModel, Generic[T]):
 
     data: T
     message: str = "OK"
+
+
+# For an address a client writes into a TEXT column. The signed URLs that clients
+# send back are about 450 characters long (migration 036).
+MAX_URL_LENGTH = 16_384
+
+
+def _readable(text: str) -> str:
+    percent_decoded(text)  # raises ValueError for one that would stop every storage cleanup
+    return text
+
+
+StoredUrl = Annotated[str, Field(max_length=MAX_URL_LENGTH), AfterValidator(_readable)]
 
 
 def fill_nulls(model: Type[BaseModel], row: Dict[str, Any]) -> Dict[str, Any]:
