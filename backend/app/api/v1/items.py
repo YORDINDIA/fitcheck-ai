@@ -49,9 +49,7 @@ from app.services.storage_service import MAX_FILE_SIZE, StorageService
 from app.services.vector_service import get_vector_service
 from app.utils.db import (
     execute_with_reconnect,
-    escape_ilike_literal,
     is_pgrst202_missing_rpc,
-    safe_search_term,
     unwrap_rpc_result,
 )
 from app.utils.parallel import parallel_with_retry
@@ -1093,10 +1091,7 @@ async def search_items(
 ):
     """Search items by name/brand (best-effort; Supabase full-text can be added later)."""
     try:
-        # escape_ilike_literal AFTER safe_search_term: a term's own %/_ must
-        # match literally, not widen into wildcards (A2-19).
-        like = f"%{escape_ilike_literal(safe_search_term(q))}%"
-        res = await item_service.search_items_by_term(db, user_id=user_id, like=like, limit=limit)
+        res = await item_service.search_items_by_term(db, user_id=user_id, term=q, limit=limit)
         items = [_normalize_item_images(i) for i in (res.data or [])]
         # Private buckets: materialize fresh presigned URLs at read time.
         items = await materialize_parent_images(items, owner_user_id=user_id)
@@ -1591,15 +1586,10 @@ async def _fallback_duplicate_check(
 ) -> Dict[str, Any]:
     """Fallback duplicate check using text-based matching when embeddings unavailable."""
     try:
-        # Search by name similarity and same category. escape_ilike_literal:
-        # a name containing %/_ must match literally (A2-19).
-        name_pattern = f"%{escape_ilike_literal(request.name)}%"
-
         items_result = await item_service.fetch_fallback_candidates(
             db,
             user_id=user_id,
             request=request,
-            name_pattern=name_pattern,
             limit=limit,
         )
 

@@ -62,11 +62,18 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.permissions import ADMIN_ROLES, USER_ROLE, get_user_role
-from app.core.predicates import build_predicate
+from app.core.predicates import build_predicate, quote_value
 from app.core import user_profile_cache
 from app.services.ai_settings_service import effective_daily_limits
 from app.services.storage_cleanup import read_storage_references, removable_keys
-from app.utils.db import execute_with_reconnect, is_unique_violation, maybe_single_data, safe_search_term
+from app.utils.db import (
+    any_contains,
+    contains_pattern,
+    escape_ilike_literal,
+    execute_with_reconnect,
+    is_unique_violation,
+    maybe_single_data,
+)
 from app.utils.datetime_util import parse_utc_datetime, utc_today, utcnow
 from app.utils.stripe_payload import stripe_dict, stripe_id
 
@@ -91,19 +98,9 @@ def plan_display_amount(plan_type: Optional[str]) -> Optional[float]:
     return PLAN_AMOUNTS.get(plan_type)
 
 
-def _or_ilike(columns: Iterable[str], term: str) -> str:
-    """Comma-joined ``col.ilike.<term>`` predicates for an ``or_`` expression.
-
-    Built through ``app.core.predicates.build_predicate`` so the construction
-    side and the test emulation share one grammar (qualified columns like
-    ``users.email`` and dotted search terms cannot drift apart).
-    """
-    return ",".join(build_predicate(col, "ilike", term) for col in columns)
-
-
 def _or_eq(columns: Iterable[str], value: str) -> str:
     """Comma-joined ``col.eq.<value>`` predicates for an ``or_`` expression."""
-    return ",".join(build_predicate(col, "eq", value) for col in columns)
+    return ",".join(build_predicate(col, "eq", quote_value(value)) for col in columns)
 
 
 def _page_range(page: int, page_size: int) -> tuple[int, int]:
@@ -131,7 +128,7 @@ async def _fetch_all_pages(
     offset = 0
     while True:
         result = await execute_with_reconnect(
-            lambda d, start=offset: builder(d).range(start, start + page_size - 1).execute(),
+            lambda d, start=offset: builder(d).order("id").range(start, start + page_size - 1).execute(),
             db,
             extra={"operation": operation, **(extra or {}), "offset": offset},
         )
@@ -216,8 +213,7 @@ def _users_list_builder(
         count="exact",
     )
     if q:
-        term = f"%{safe_search_term(q)}%"
-        query = query.or_(_or_ilike(("email", "full_name"), term))
+        query = query.or_(any_contains(("email", "full_name"), q))
     if status == "active":
         query = query.eq("is_active", True)
     elif status == "suspended":
@@ -262,7 +258,7 @@ async def list_users(
 
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _users_list_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _users_list_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_users.page", "page": page},
     )
@@ -1281,7 +1277,7 @@ async def list_subscriptions(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _subscriptions_list_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _subscriptions_list_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_subscriptions.page"},
     )
@@ -1535,7 +1531,7 @@ async def list_iap_transactions(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _iap_list_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _iap_list_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_iap_transactions.page"},
     )
@@ -1549,13 +1545,6 @@ async def list_iap_transactions(
 
 async def get_iap_transaction(db: Any, txn_id: str) -> Dict[str, Any]:
     """Look up a store transaction by any of its provider identifiers."""
-    # NOT safe_search_term(): it also strips "." and ":", which are LEGAL in
-    # PostgREST eq values (predicates.py round-trips google_order_id.eq.GPA.123).
-    # Google order ids are "GPA.1234-5678-9012-34567", so stripping the dots
-    # made the lookup never match and admin detail/mark-refunded 404'd. Only
-    # commas and parens break the or_ list syntax (they delimit predicates);
-    # strip just those.
-    safe = re.sub(r"[(),]", "", txn_id)
     result = await execute_with_reconnect(
         lambda d: d.table("subscriptions")
         .select("*", "users(email,full_name)")
@@ -1566,7 +1555,7 @@ async def get_iap_transaction(db: Any, txn_id: str) -> Dict[str, Any]:
                     "google_order_id",
                     "google_purchase_token",
                 ),
-                safe,
+                txn_id,
             )
         )
         .neq("billing_provider", "stripe")
@@ -1644,8 +1633,7 @@ def _quota_usage_builder(
     )
     query = d.table("user_ai_settings").select(*select, count="exact")
     if q:
-        term = f"%{safe_search_term(q)}%"
-        query = query.or_(_or_ilike(("users.email", "users.full_name"), term))
+        query = query.or_(any_contains(("users.email", "users.full_name"), q))
     if plan:
         query = query.eq("users.subscriptions.plan_type", plan)
     return query.order(sort_col, desc=(sort_dir == "desc"))
@@ -1676,7 +1664,7 @@ async def list_quota_usage(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _quota_usage_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _quota_usage_builder(d, **kwargs).order("user_id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_quota_usage.page"},
     )
@@ -2195,8 +2183,7 @@ async def dashboard_funnel(db: Any, days: int = 30) -> Dict[str, Any]:
         db,
         lambda d: d.table("users")
         .select("id,created_at")
-        .gte("created_at", window_start_iso)
-        .order("id"),
+        .gte("created_at", window_start_iso),
         operation="admin.dashboard_funnel.window_users",
         extra={"days": days},
     )
@@ -2231,8 +2218,7 @@ async def dashboard_funnel(db: Any, days: int = 30) -> Dict[str, Any]:
                 lambda d, c=chunk, s=window_start_iso: d.table("items")
                 .select("user_id,created_at")
                 .in_("user_id", c)
-                .gte("created_at", s)
-                .order("id"),
+                .gte("created_at", s),
                 operation="admin.dashboard_funnel.items",
                 extra={"days": days},
             )
@@ -2256,8 +2242,7 @@ async def dashboard_funnel(db: Any, days: int = 30) -> Dict[str, Any]:
                 lambda d, c=chunk, s=window_start_iso: d.table("outfits")
                 .select("user_id,created_at")
                 .in_("user_id", c)
-                .gte("created_at", s)
-                .order("id"),
+                .gte("created_at", s),
                 operation="admin.dashboard_funnel.outfits",
                 extra={"days": days},
             )
@@ -2295,8 +2280,7 @@ async def dashboard_funnel(db: Any, days: int = 30) -> Dict[str, Any]:
                 .select("user_id")
                 .in_("user_id", c)
                 .neq("plan_type", "free")
-                .in_("status", ["active", "trial"])
-                .order("user_id"),
+                .in_("status", ["active", "trial"]),
                 operation="admin.dashboard_funnel.paid_subs",
                 extra={"days": days},
             )
@@ -2421,7 +2405,7 @@ def _promo_codes_builder(
 ) -> Any:
     query = d.table("promo_codes").select("*", "promo_redemptions(count)", count="exact")
     if q:
-        query = query.ilike("code", f"%{safe_search_term(q)}%")
+        query = query.ilike("code", contains_pattern(q))
     if active is not None:
         query = query.eq("active", active)
     if plan_type:
@@ -2448,7 +2432,7 @@ async def list_promo_codes(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _promo_codes_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _promo_codes_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_promo_codes.page"},
     )
@@ -2474,7 +2458,7 @@ async def create_promo_code(db: Any, data: Dict[str, Any]) -> Dict[str, Any]:
         )
     duplicate = maybe_single_data(
         await execute_with_reconnect(
-            lambda d: d.table("promo_codes").select("id").ilike("code", code).maybe_single().execute(),
+            lambda d: d.table("promo_codes").select("id").ilike("code", escape_ilike_literal(code)).maybe_single().execute(),
             db,
             extra={"operation": "admin.create_promo_code.duplicate_check", "code": code},
         )
@@ -2550,8 +2534,7 @@ def _feedback_builder(
     if category:
         query = query.eq("category", category)
     if q:
-        term = f"%{safe_search_term(q)}%"
-        query = query.or_(_or_ilike(("subject", "description"), term))
+        query = query.or_(any_contains(("subject", "description"), q))
     return query.order("created_at", desc=(sort_dir == "desc"))
 
 
@@ -2574,7 +2557,7 @@ async def list_feedback(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _feedback_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _feedback_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_feedback.page"},
     )
@@ -2633,7 +2616,7 @@ def _audit_builder(
     if actor_id:
         query = query.eq("actor_id", actor_id)
     if action:
-        query = query.ilike("action", f"%{safe_search_term(action)}%")
+        query = query.ilike("action", contains_pattern(action))
     if entity_type:
         query = query.eq("entity_type", entity_type)
     if entity_id:
@@ -2675,7 +2658,7 @@ async def list_audit_events(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _audit_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _audit_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_audit_events.page"},
     )
@@ -2717,12 +2700,10 @@ _SEARCH_LIMIT = 5
 
 async def search_all(db: Any, q: str) -> Dict[str, Any]:
     """Top-5 hits per entity kind (users, blog posts, tickets, promo codes)."""
-    term = f"%{safe_search_term(q)}%"
-
     users_result = await execute_with_reconnect(
         lambda d: d.table("users")
         .select("id,email,full_name,avatar_url,is_active,role,created_at")
-        .or_(_or_ilike(("email", "full_name"), term))
+        .or_(any_contains(("email", "full_name"), q))
         .limit(_SEARCH_LIMIT)
         .execute(),
         db,
@@ -2731,7 +2712,7 @@ async def search_all(db: Any, q: str) -> Dict[str, Any]:
     posts_result = await execute_with_reconnect(
         lambda d: d.table("blog_posts")
         .select("id,slug,title,category,is_published,created_at")
-        .or_(_or_ilike(("title", "excerpt"), term))
+        .or_(any_contains(("title", "excerpt"), q))
         .limit(_SEARCH_LIMIT)
         .execute(),
         db,
@@ -2740,7 +2721,7 @@ async def search_all(db: Any, q: str) -> Dict[str, Any]:
     tickets_result = await execute_with_reconnect(
         lambda d: d.table("support_tickets")
         .select("id,subject,category,status,created_at")
-        .or_(_or_ilike(("subject", "description"), term))
+        .or_(any_contains(("subject", "description"), q))
         .limit(_SEARCH_LIMIT)
         .execute(),
         db,
@@ -2749,7 +2730,7 @@ async def search_all(db: Any, q: str) -> Dict[str, Any]:
     codes_result = await execute_with_reconnect(
         lambda d: d.table("promo_codes")
         .select("id,code,plan_type,active,used_count,expires_at,created_at")
-        .ilike("code", term)
+        .ilike("code", contains_pattern(q))
         .limit(_SEARCH_LIMIT)
         .execute(),
         db,

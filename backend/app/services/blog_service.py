@@ -15,6 +15,8 @@ it had in the route, so thread behavior is unchanged.
 import asyncio
 from typing import Any, Optional
 
+from app.utils.db import any_contains
+
 
 # ============================================================================
 # Public reads (published posts only)
@@ -30,8 +32,7 @@ async def fetch_published_posts_page(
 ) -> Any:
     """Read one page of published posts with the exact total count.
 
-    The route sanitizes the search term and passes the ilike pattern. A None
-    value means the route decided that filter does not apply.
+    A None value means that filter does not apply.
     """
     query = db.table("blog_posts").select("*", count="exact").eq("is_published", True)
 
@@ -39,11 +40,11 @@ async def fetch_published_posts_page(
         query = query.eq("category", category)
 
     if search_term:
-        query = query.or_(f"title.ilike.{search_term},excerpt.ilike.{search_term}")
+        query = query.or_(any_contains(("title", "excerpt"), search_term))
 
     query = query.order("date", desc=True)
 
-    return await asyncio.to_thread(query.range(offset, offset + page_size - 1).execute)
+    return await asyncio.to_thread(query.order("id").range(offset, offset + page_size - 1).execute)
 
 
 async def fetch_published_post_by_slug(db: Any, slug: str) -> Any:
@@ -151,7 +152,7 @@ async def fetch_admin_posts_page(
     The route decides each filter and passes plain values:
     - published_only: True applies is_published = True.
     - category: None when no category filter applies.
-    - search_term: the sanitized ilike pattern, or None.
+    - search_term: the text to look for, or None.
     - status_filter: True for published, False for draft, None for no filter.
 
     The result carries the page rows and the exact total count.
@@ -165,13 +166,11 @@ async def fetch_admin_posts_page(
         query = query.eq("category", category)
 
     if search_term:
-        query = query.or_(
-            f"title.ilike.{search_term},excerpt.ilike.{search_term},author.ilike.{search_term},slug.ilike.{search_term}"
-        )
+        query = query.or_(any_contains(("title", "excerpt", "author", "slug"), search_term))
 
     if status_filter is not None:
         query = query.eq("is_published", status_filter)
 
     query = query.order("updated_at", desc=True)
 
-    return await asyncio.to_thread(query.range(offset, offset + page_size - 1).execute)
+    return await asyncio.to_thread(query.order("id").range(offset, offset + page_size - 1).execute)

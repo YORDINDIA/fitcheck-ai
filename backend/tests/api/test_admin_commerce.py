@@ -380,7 +380,7 @@ def test_iap_transaction_detail_missing_404(client):
 
 
 def test_iap_transaction_detail_preserves_dots_in_google_order_id(client):
-    """Google order ids are 'GPA.1234-5678-9012-34567'. safe_search_term
+    """Google order ids are 'GPA.1234-5678-9012-34567'. The lookup once
     stripped the dots, so the eq value never matched and admin
     detail/mark-refunded 404'd on every Google transaction."""
     db = FakeDB(
@@ -412,7 +412,7 @@ def test_iap_transaction_detail_preserves_dots_in_google_order_id(client):
 @pytest.mark.asyncio
 async def test_get_iap_transaction_lookup_keeps_dots_in_or_expression():
     """Unit-level guarantee: the or_ predicate value for a Google order id must
-    keep its dots (only commas/parens are stripped)."""
+    keep its dots."""
     from app.services.admin_service import get_iap_transaction
 
     db = Mock()
@@ -422,7 +422,7 @@ async def test_get_iap_transaction_lookup_keeps_dots_in_or_expression():
     chain.or_.return_value.neq.return_value.limit.return_value.execute.return_value = result
     await get_iap_transaction(db, "GPA.1234-5678-9012-34567")
     or_expr = chain.or_.call_args.args[0]
-    assert "google_order_id.eq.GPA.1234-5678-9012-34567" in or_expr
+    assert 'google_order_id.eq."GPA.1234-5678-9012-34567"' in or_expr
 
 
 def test_iap_mark_refunded_updates_status_and_audits(client):

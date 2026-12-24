@@ -294,7 +294,7 @@ async def _paged(
             query = query.eq("status", status)
         if extra_filters is not None:
             query = extra_filters(query)
-        return query.order("created_at", desc=True).range(offset, end)
+        return query.order("created_at", desc=True).order("id").range(offset, end)
 
     try:
         page_result = await execute_with_reconnect(

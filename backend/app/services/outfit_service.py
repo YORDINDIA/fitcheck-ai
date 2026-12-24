@@ -26,11 +26,11 @@ from app.services.storage_service import StorageService
 from app.utils import maybe_single_data
 from app.utils.datetime_util import utcnow_iso
 from app.utils.db import (
+    any_contains,
     execute_with_reconnect,
     is_pgrst202_missing_rpc,
     is_unique_violation,
     jsonb_contains,
-    safe_search_term,
 )
 
 logger = get_context_logger(__name__)
@@ -259,8 +259,7 @@ async def list_outfit_page(
             # sends a Postgres array literal and PostgREST answers 22P02.
             q = jsonb_contains(q, "tags", tag_list)
         if search:
-            like = f"%{safe_search_term(search)}%"
-            q = q.or_(f"name.ilike.{like},description.ilike.{like}")
+            q = q.or_(any_contains(("name", "description"), search))
         return q
 
     start = (page - 1) * page_size
@@ -273,7 +272,7 @@ async def list_outfit_page(
             q = d.table("outfits").select("*, outfit_images(*)").eq("user_id", user_id)
         q = _apply_outfit_filters(q)
         if page_range:
-            q = q.order("created_at", desc=True).range(start, end)
+            q = q.order("created_at", desc=True).order("id").range(start, end)
         return q
 
     async def _list_outfits_data(d: Any) -> Tuple[Any, int, Dict[str, Dict[str, Any]]]:

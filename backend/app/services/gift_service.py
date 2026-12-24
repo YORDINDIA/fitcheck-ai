@@ -753,6 +753,7 @@ class GiftService:
             .select("*", count="exact")
             .eq(field, user_id)
             .order("created_at", desc=True)
+            .order("id")
             .range(offset, offset + page_size - 1)
             .execute
         )

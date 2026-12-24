@@ -128,7 +128,7 @@ async def test_list_outfits_validates_against_response_model():
         if name == "outfits":
             outfits_result = Mock()
             outfits_result.data = [_outfit_row(item_ids=[])]
-            m.select.return_value.eq.return_value.order.return_value.range.return_value.execute.return_value = outfits_result
+            m.select.return_value.eq.return_value.order.return_value.order.return_value.range.return_value.execute.return_value = outfits_result
 
             count_result = Mock()
             count_result.count = 1
@@ -178,7 +178,7 @@ async def test_list_outfits_retries_once_on_dead_connection(monkeypatch):
     fresh_chain.execute.return_value = count_result
     page_result = Mock()
     page_result.data = [_outfit_row(item_ids=[])]
-    fresh_chain.order.return_value.range.return_value.execute.return_value = page_result
+    fresh_chain.order.return_value.order.return_value.range.return_value.execute.return_value = page_result
 
     monkeypatch.setattr(SupabaseDB, "rebuild_service_client", staticmethod(lambda _stale=None: fresh_db))
 

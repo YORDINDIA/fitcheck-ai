@@ -8,10 +8,12 @@ import json
 import logging
 import re
 import time
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 
 import httpx
 from postgrest.exceptions import APIError
+
+from app.core.predicates import build_predicate, quote_value
 
 logger = logging.getLogger(__name__)
 
@@ -26,32 +28,25 @@ def is_unique_violation(error: Exception) -> bool:
     return "duplicate key" in text or "unique constraint" in text
 
 
-def safe_search_term(term: str) -> str:
-    """Strip characters that break postgrest's .or_() filter syntax.
-
-    The term is interpolated into `name.ilike.<term>`; PostgREST reserves
-    `,` `(` `)` `*` as logical operators and `.` `:` as value separators.
-    Stripping them keeps `%`/`_` as the intended ilike wildcards while
-    preventing a crafted query from injecting extra filter clauses or 500ing
-    the route. Shared by the items/outfits/blog search routes.
-    """
-    return re.sub(r"[(),*.:]", "", term)
-
-
 def escape_ilike_literal(value: str) -> str:
     """Escape ILIKE pattern metacharacters so user input matches LITERALLY.
 
-    ``safe_search_term`` deliberately keeps ``%`` and ``_`` (they are the
-    point of a contains-search), but a search term that itself contains
-    ``%``/``_`` must not widen into a wildcard: searching for ``50% off``
-    should match the literal string, not every name containing ``50``.
-    Postgres' default LIKE escape character is the backslash, so the three
-    metacharacters are escaped as ``\\``, ``\\%``, ``\\_``. Apply AFTER
-    ``safe_search_term`` and BEFORE wrapping the term in ``%...%``, at every
-    site where a user-controlled value is interpolated into an
-    ``ilike``/``like`` pattern (items search paths).
+    ``50% off`` must match that text, not every name containing ``50``. ``*``
+    cannot be escaped: PostgREST turns it into ``%`` before Postgres sees the
+    pattern. ``_`` (any one character) is the narrowest pattern that finds it.
     """
-    return re.sub(r"([\\%_])", r"\\\1", value)
+    return re.sub(r"([\\%_])", r"\\\1", value).replace("*", "_")
+
+
+def contains_pattern(text: str) -> str:
+    """The ILIKE pattern for "contains this text"."""
+    return f"%{escape_ilike_literal(text)}%"
+
+
+def any_contains(columns: Iterable[str], text: str) -> str:
+    """An ``.or_()`` expression: one of the columns contains the typed text."""
+    value = quote_value(contains_pattern(text))
+    return ",".join(build_predicate(column, "ilike", value) for column in columns)
 
 
 def jsonb_contains(builder: Any, column: str, values: Any) -> Any:

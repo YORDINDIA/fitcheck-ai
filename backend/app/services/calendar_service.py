@@ -109,7 +109,7 @@ async def fetch_events_page(
     if end_bound:
         query = query.lte("start_time", end_bound)
 
-    return await asyncio.to_thread(query.order("start_time", desc=False).range(offset, offset + limit).execute)
+    return await asyncio.to_thread(query.order("start_time", desc=False).order("id").range(offset, offset + limit).execute)
 
 
 async def insert_event(db: Any, insert: dict) -> Any:

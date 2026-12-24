@@ -26,7 +26,6 @@ from app.models.common import fill_nulls, sent_fields
 from app.services import blog_service
 from app.services.audit_service import record_audit
 from app.utils import maybe_single_data
-from app.utils.db import safe_search_term
 
 logger = get_context_logger(__name__)
 
@@ -96,15 +95,6 @@ async def list_posts(
     Supports filtering by category and searching by title/excerpt.
     """
     try:
-        # Sanitize the search term only when the search filter applies. The
-        # term is interpolated into postgrest's .or_() filter syntax; sanitize
-        # it exactly like the admin path (A4-20) so a crafted query cannot
-        # inject extra filter clauses or 500 the route.
-        search_term = None
-        if params.search:
-            safe_term = safe_search_term(params.search)
-            search_term = f"%{safe_term}%"
-
         # Apply pagination and execute ONCE: PostgREST returns the exact count
         # of the full filtered set alongside the page, so the previous
         # count-then-page pattern (two Supabase round trips) is halved. This
@@ -112,7 +102,7 @@ async def list_posts(
         # 2026-08-07 PSI run), so the round trip matters.
         offset = (params.page - 1) * params.page_size
         result = await blog_service.fetch_published_posts_page(
-            db, params.category, search_term, offset, params.page_size
+            db, params.category, params.search, offset, params.page_size
         )
         total = result.count if hasattr(result, "count") else 0
 
@@ -436,17 +426,6 @@ async def list_all_posts(
     _require_content_permission(user, "content.read")
 
     try:
-        # Sanitize the search term only when the search filter applies. The
-        # term is interpolated into postgrest's .or_() filter syntax; strip
-        # characters that would inject extra filter clauses (`,` , `(`, `)`,
-        # the `*` wildcard) or break the ilike value (`.` and `:` are
-        # PostgREST-reserved separators) while keeping % and _ as the intended
-        # ilike wildcards.
-        search_term = None
-        if search:
-            safe_term = safe_search_term(search)
-            search_term = f"%{safe_term}%"
-
         # Map the status filter to a plain value. None means no filter applies.
         status_filter = None
         if post_status == "published":
@@ -461,7 +440,7 @@ async def list_all_posts(
             db,
             published_only=not include_unpublished,
             category=category,
-            search_term=search_term,
+            search_term=search,
             status_filter=status_filter,
             offset=offset,
             page_size=page_size,

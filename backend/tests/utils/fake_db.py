@@ -19,7 +19,6 @@ Every test receives a brand-new instance via the ``fake_db`` fixture in
 
 from __future__ import annotations
 
-import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,7 +27,7 @@ try:
 except ImportError:  # pragma: no cover - postgrest is a backend dependency
     PostgrestAPIError = RuntimeError  # type: ignore[assignment,misc]
 
-from app.core.predicates import evaluate_predicate, resolve_dotted, split_or
+from app.core.predicates import evaluate_predicate, like_matches, resolve_dotted, split_or
 from app.utils.datetime_util import utcnow
 
 
@@ -61,14 +60,6 @@ UNIQUE_KEYS: Dict[str, Tuple[str, ...]] = {
     "apple_iap_events": ("notification_id",),
     "google_rtdn_events": ("message_id",),
 }
-
-
-def _is_like(value: Any, pattern: str, ignore_case: bool) -> bool:
-    """Match as Postgres does: % is any text, _ one character, a backslash makes
-    the next one literal. PostgREST turns * into %, and has no escape for that."""
-    parts = re.findall(r"\\.|.", pattern.replace("*", "%"), re.DOTALL)
-    regex = "".join({"%": ".*", "_": "."}.get(part, re.escape(part[-1])) for part in parts)
-    return re.fullmatch(regex, str(value), re.DOTALL | (re.IGNORECASE if ignore_case else 0)) is not None
 
 
 def _key_values(row: Dict[str, Any], keys: Tuple[str, ...]) -> Tuple[Any, ...]:
@@ -235,7 +226,7 @@ class FakeBuilder:
         self._bare_none = False
         self._limit: Optional[int] = None
         self._range: Optional[tuple] = None
-        self._order: Optional[tuple] = None  # (column, desc, nullsfirst)
+        self._order: list = []  # (column, desc, nullsfirst), most significant first
         self._not: FakeNotBuilder = FakeNotBuilder(self)
 
     # --- query modifiers (recorded; filters also applied on execute) ---------
@@ -304,7 +295,8 @@ class FakeBuilder:
     def order(self, column: str, desc: bool = False, nullsfirst: bool = False, **kwargs):
         # Mirror postgrest-py's QueryRequestBuilder.order: nullsfirst=False is
         # the default and means NULLS LAST (independent of direction).
-        self._order = (column, bool(desc), bool(nullsfirst))
+        # A second order() call adds a tie-break, as in the real client.
+        self._order.append((column, bool(desc), bool(nullsfirst)))
         self._db.orders.append((self._table, column, bool(desc), bool(nullsfirst)))
         return self
 
@@ -387,8 +379,8 @@ class FakeBuilder:
                     keep = False
                 elif op == "lt" and str(row_value) >= str(value):
                     keep = False
-                elif op in ("ilike", "like") and not _is_like(row_value, value, op == "ilike"):
-                    keep = False
+                elif op in ("ilike", "like"):
+                    keep = like_matches(str(value), str(row_value), ignore_case=op == "ilike")
                 elif op == "in" and str(row_value) not in [str(v) for v in value]:
                     keep = False
                 elif op == "is":
@@ -409,8 +401,8 @@ class FakeBuilder:
                     keep = False
                 elif op == "not_neq" and row_value != value:
                     keep = False
-                elif op in ("not_ilike", "not_like") and _is_like(row_value, value, op == "not_ilike"):
-                    keep = False
+                elif op in ("not_ilike", "not_like"):
+                    keep = not like_matches(str(value), str(row_value), ignore_case=op == "not_ilike")
                 elif op == "or":
                     if not any(evaluate_predicate(row, p) for p in _split_predicates(value)):
                         keep = False
@@ -484,8 +476,7 @@ class FakeBuilder:
 
         rows = self._matched_rows()
         count = len(rows)
-        if self._order is not None:
-            column, desc, nullsfirst = self._order
+        for column, desc, nullsfirst in reversed(self._order):
             # Partition NULLs out of the value sort (None is not comparable
             # with numbers/strings) and place them per Postgres semantics:
             # NULLS LAST by default, matching postgrest-py's

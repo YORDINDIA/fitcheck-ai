@@ -311,7 +311,7 @@ async def test_list_users_applies_search_or_filter():
     ]
     assert or_filters
     assert all(
-        "email.ilike.%alice%" in expr and "full_name.ilike.%alice%" in expr
+        'email.ilike."%alice%"' in expr and 'full_name.ilike."%alice%"' in expr
         for expr in or_filters
     )
 
@@ -327,7 +327,7 @@ async def test_list_quota_usage_applies_search_or_filter():
     ]
     assert or_filters
     assert all(
-        "users.email.ilike.%bob%" in expr and "users.full_name.ilike.%bob%" in expr
+        'users.email.ilike."%bob%"' in expr and 'users.full_name.ilike."%bob%"' in expr
         for expr in or_filters
     )
 
@@ -656,7 +656,7 @@ async def test_list_feedback_applies_category_status_and_q_filters():
     ]
     assert or_filters
     assert all(
-        "subject.ilike.%refund%" in expr and "description.ilike.%refund%" in expr
+        'subject.ilike."%refund%"' in expr and 'description.ilike."%refund%"' in expr
         for expr in or_filters
     )
     assert [item["id"] for item in result["items"]] == ["t1"]
