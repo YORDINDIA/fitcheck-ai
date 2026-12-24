@@ -19,6 +19,7 @@ This directory is the **system of record** for product intent, design decisions,
 | Product intent | `PRODUCT_SENSE.md` + `product-specs/` |
 | Quality / debt | `QUALITY_SCORE.md`, `exec-plans/tech-debt-tracker.md` |
 | Bug classes and their tests | `references/bug-ledger.md` |
+| What must always hold, and how sure we are | `references/invariants.md` |
 | SEO / GEO / AEO ops | `geo/measurement-and-monitoring.md`, `geo/data-study-blueprint.md` |
 
 ## Layout
