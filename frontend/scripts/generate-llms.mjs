@@ -14,8 +14,9 @@ const root = join(__dirname, '..')
 const dist = join(root, 'dist')
 const publicDir = join(root, 'public')
 
+/** One line: a line break in a title or excerpt could pass for a heading or a Canonical line. */
 function escapeMd(text) {
-  return String(text).replace(/\|/g, '\\|').trim()
+  return String(text).replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()
 }
 
 function routeMarkdown(route) {
@@ -52,20 +53,17 @@ export function blogMarkdown(post) {
   if (post.keywords?.length) {
     lines.push('', `Keywords: ${escapeMd(post.keywords.join(', '))}`)
   }
-  return lines.join('\n')
+  return `${lines.join('\n').trimEnd()}\n`
 }
 
+/**
+ * The blog mirrors that buildFullLlms wrote into a corpus. A line that starts
+ * with "# " is always a title, and only a post has a Canonical under /blog/.
+ */
 export function extractBlogMirrors(corpus) {
-  const marker = '# Blog posts\n'
-  const markerIndex = corpus.indexOf(marker)
-  if (markerIndex === -1) return []
-
-  const section = corpus.slice(markerIndex + marker.length).trim()
-  if (!section) return []
-
-  return section.split(/\n\n(?=# )/).flatMap((markdown) => {
-    const match = markdown.match(/^Canonical:\s+\S+\/blog\/([a-z0-9][a-z0-9-]*)\s*$/im)
-    return match ? [{ slug: match[1], markdown: `${markdown.trim()}\n` }] : []
+  return corpus.split(/\n(?=# )/).flatMap((section) => {
+    const slug = section.match(/^Canonical: \S+\/blog\/([a-z0-9][a-z0-9-]*)$/im)?.[1]
+    return slug ? [{ slug, markdown: `${section.trimEnd()}\n` }] : []
   })
 }
 
@@ -116,7 +114,7 @@ export async function fetchBlogPosts(fetchImpl = globalThis.fetch) {
   return { ok: true, posts: [...new Map(posts.map((post) => [post.slug, post])).values()] }
 }
 
-function buildFullLlms(base, blogPosts) {
+export function buildFullLlms(base, blogPosts) {
   const sections = SEO_ROUTES.map(routeMarkdown)
   const blogSections = blogPosts.map(blogMarkdown)
   return [

@@ -3,13 +3,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import * as fc from 'fast-check'
 
 import {
   buildSitemapXml,
   fetchBlogSlugs,
   readExistingBlogPosts,
 } from './generate-sitemap.mjs'
-import { blogMarkdown, extractBlogMirrors, fetchBlogPosts } from './generate-llms.mjs'
+import { blogMarkdown, buildFullLlms, extractBlogMirrors, fetchBlogPosts } from './generate-llms.mjs'
 import { SEO_ROUTES } from './seo-content.mjs'
 
 test('preserves blog URLs from the previous sitemap', () => {
@@ -77,6 +78,49 @@ test('recovers per-blog mirrors from the previous LLM corpus', () => {
       markdown: '# Wardrobe Guide\n\n> A practical guide.\n\nCanonical: https://fitcheckaiapp.com/blog/wardrobe-guide\n\nCategory: Wardrobe\n',
     },
   ])
+})
+
+test('reads every written blog mirror back as it was written', async () => {
+  const base = readFileSync(new URL('../public/llms.txt', import.meta.url), 'utf8')
+  // Lines that look like the file's own structure, joined by every kind of break.
+  const text = fc
+    .array(
+      fc.oneof(
+        fc.constantFrom(
+          'Canonical: https://fitcheckaiapp.com/blog/zz', '# Blog posts', '# Title', '> quote', 'a | b', '\\|', '',
+        ),
+        fc.string({ maxLength: 8 }),
+      ),
+      { maxLength: 4 },
+    )
+    .chain((parts) => fc.constantFrom('\n', '\n\n', '\r\n', '\r', '\u2028', ' ').map((glue) => parts.join(glue)))
+  const post = fc.record({
+    slug: fc.stringMatching(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,8}$/),
+    title: text,
+    excerpt: text,
+    category: text,
+    author: text,
+    date: text,
+    updated_at: text,
+    keywords: fc.array(text, { maxLength: 3 }),
+  })
+  await fc.assert(
+    fc.asyncProperty(fc.uniqueArray(post, { maxLength: 4, selector: (p) => p.slug }), async (posts) => {
+      const fetched = await fetchBlogPosts(async () => ({ ok: true, json: async () => ({ posts }) }))
+      const written = fetched.posts.map((p) => ({ slug: p.slug, markdown: blogMarkdown(p) }))
+      assert.deepEqual(extractBlogMirrors(buildFullLlms(base, fetched.posts)), written)
+    }),
+  )
+})
+
+test('recovers posts from a corpus of the older format, with one line break between posts', () => {
+  const posts = ['one', 'two'].map(
+    (slug) => `# ${slug}\n\n> About ${slug}\n\nCanonical: https://fitcheckaiapp.com/blog/${slug}\n\nCategory: Style`,
+  )
+  assert.deepEqual(
+    extractBlogMirrors(`# FitCheck AI\n\n# Blog posts\n\n${posts.join('\n')}`).map((mirror) => mirror.slug),
+    ['one', 'two'],
+  )
 })
 
 test('emits verified lastmod values for blog routes', () => {
