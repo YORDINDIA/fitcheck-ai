@@ -421,7 +421,8 @@ class FakeBuilder:
                     for idx, existing in enumerate(rows):
                         if all(existing.get(k) == row.get(k) for k in conflict_keys):
                             if not self._ignore_duplicates:
-                                rows[idx] = row
+                                # ON CONFLICT DO UPDATE sets only the sent columns.
+                                row = rows[idx] = {**existing, **row}
                             replaced = True
                             break
                     if replaced and self._ignore_duplicates:

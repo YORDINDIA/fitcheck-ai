@@ -22,6 +22,7 @@ from tests.utils.fake_db import FakeDB
 from tests.utils.fake_stripe import (
     PRICE_SETTINGS,
     WEBHOOK_SECRET,
+    FakeStripeAccount,
     event_body,
     sdk,
     signature,
@@ -39,6 +40,11 @@ def _stripe_configuration(monkeypatch):
     for name, value in {**PRICE_SETTINGS, "STRIPE_GIFT_PRO_3M_PRICE_ID": "price_gift_3"}.items():
         monkeypatch.setattr(settings, name, value)
     monkeypatch.setattr(stripe, "api_key", None)
+
+
+@pytest.fixture
+def account(monkeypatch):
+    return FakeStripeAccount(monkeypatch)
 
 
 def _iso(timestamp: int) -> str:
@@ -200,7 +206,7 @@ def test_checkout_completed_fulfils_a_gift():
 
 
 @pytest.mark.parametrize("period_on_items", [True, False])
-def test_subscription_updated_applies_the_new_period(period_on_items):
+def test_subscription_updated_applies_the_new_period(account, period_on_items):
     db = FakeDB(rows={"subscriptions": [_paid_row()]})
     payload = subscription(
         start=NOW,
@@ -210,7 +216,7 @@ def test_subscription_updated_applies_the_new_period(period_on_items):
         cancel_at_period_end=True,
     )
 
-    response = _deliver(db, "customer.subscription.updated", payload)
+    response = _deliver(db, "customer.subscription.updated", account.put(payload))
 
     _assert_processed(db, response, "customer.subscription.updated")
     row = db.rows["subscriptions"][0]
@@ -219,13 +225,13 @@ def test_subscription_updated_applies_the_new_period(period_on_items):
 
 
 @pytest.mark.parametrize("user_id", [USER_ID, None])
-def test_subscription_deleted_ends_the_plan(user_id):
+def test_subscription_deleted_ends_the_plan(account, user_id):
     db = FakeDB(rows={"subscriptions": [_paid_row()]})
     payload = subscription(
         start=NOW - 10 * DAY, end=NOW + 20 * DAY, status="canceled", user_id=user_id, ended_at=NOW
     )
 
-    response = _deliver(db, "customer.subscription.deleted", payload)
+    response = _deliver(db, "customer.subscription.deleted", account.put(payload))
 
     _assert_processed(db, response, "customer.subscription.deleted")
     row = db.rows["subscriptions"][0]
@@ -233,11 +239,12 @@ def test_subscription_deleted_ends_the_plan(user_id):
 
 
 @pytest.mark.parametrize("event_type", ["customer.subscription.updated", "customer.subscription.deleted"])
-def test_subscription_event_with_null_metadata_uses_the_stored_id(event_type):
+def test_subscription_event_with_null_metadata_uses_the_stored_id(account, event_type):
     db = FakeDB(rows={"subscriptions": [_paid_row()]})
     payload = subscription(start=NOW, end=NOW + 30 * DAY, metadata=None)
 
-    _assert_processed(db, _deliver(db, event_type, payload), event_type)
+    _assert_processed(db, _deliver(db, event_type, account.put(payload)), event_type)
+    assert db.rows["subscriptions"][0]["current_period_end"] == _iso(NOW + 30 * DAY)
 
 
 @pytest.mark.parametrize(
@@ -253,8 +260,9 @@ def test_subscription_event_with_null_metadata_uses_the_stored_id(event_type):
     ],
     ids=["before-2025-03-31", "current"],
 )
-def test_invoice_payment_failed_marks_the_plan_past_due(link):
+def test_invoice_payment_failed_marks_the_plan_past_due(account, link):
     db = FakeDB(rows={"subscriptions": [_paid_row()]})
+    account.put(subscription(start=NOW, end=NOW + 30 * DAY, status="past_due", user_id=USER_ID))
 
     response = _deliver(
         db, "invoice.payment_failed", {"id": "in_1", "object": "invoice", "created": NOW, **link}

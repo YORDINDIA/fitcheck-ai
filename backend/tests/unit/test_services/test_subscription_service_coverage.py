@@ -79,6 +79,13 @@ def _fresh_db(**kwargs) -> FakeDB:
     return FakeDB(insert_defaults={"id": SUB_ID}, **kwargs)
 
 
+async def _sync_stripe(stripe_subscription, db, held=None):
+    """Sync a subscription that Stripe reports like this."""
+    known = {item["id"]: item for item in (stripe_subscription, held) if item}
+    with patch("stripe.Subscription.retrieve", side_effect=known.__getitem__):
+        return await SubscriptionService.sync_stripe_subscription(USER_ID, stripe_subscription["id"], db)
+
+
 class _UsageUpsertBuilder(FakeBuilder):
     """FakeBuilder that tolerates the ignore_duplicates upsert kwarg."""
 
@@ -92,29 +99,6 @@ class _UsageUpsertDB(FakeDB):
     def table(self, name: str):
         if name == "subscription_usage":
             return _UsageUpsertBuilder(self, name)
-        return super().table(name)
-
-
-class _NoRowUpsertBuilder(FakeBuilder):
-    """FakeBuilder whose insert/upsert executes return no rows.
-
-    Lets the webhook write tails exercise their ``return
-    await cls.get_subscription(...)`` fallback (PostgREST normally echoes the
-    affected rows back).
-    """
-
-    def execute(self):
-        if self._mode == "insert":
-            return FakeResult(data=[])
-        return super().execute()
-
-
-class _NoRowUpsertDB(FakeDB):
-    """FakeDB whose subscriptions inserts/upserts never return the written row."""
-
-    def table(self, name: str):
-        if name == "subscriptions":
-            return _NoRowUpsertBuilder(self, name)
         return super().table(name)
 
 
@@ -207,13 +191,11 @@ async def test_sync_stripe_subscription_reads_object_shaped_payload():
 
     with patch.multiple(settings, **_STRIPE_PRICE_IDS):
         db = _fresh_db()
-        result = await SubscriptionService.sync_stripe_subscription(
-            USER_ID, stripe_subscription, db
-        )
+        result = await _sync_stripe(stripe_subscription, db)
 
     assert result.plan_type == PlanType.PRO_MONTHLY
     assert result.status == SubscriptionStatus.ACTIVE
-    inserted = db.inserts[0][1]
+    inserted = db.rows["subscriptions"][0]
     assert inserted["stripe_subscription_id"] == "sub_123"
     assert inserted["stripe_customer_id"] == "cus_1"
 
@@ -233,11 +215,9 @@ async def test_sync_stripe_subscription_tolerates_unparseable_period_end():
 
     with patch.multiple(settings, **_STRIPE_PRICE_IDS):
         db = _fresh_db()
-        result = await SubscriptionService.sync_stripe_subscription(
-            USER_ID, stripe_subscription, db
-        )
+        result = await _sync_stripe(stripe_subscription, db)
 
-    inserted = db.inserts[0][1]
+    inserted = db.rows["subscriptions"][0]
     assert inserted["plan_type"] == "plus_monthly"
     assert inserted["current_period_end"] is None
     # A missing period end means no current entitlement.
@@ -254,9 +234,7 @@ async def test_sync_stripe_subscription_unknown_price_fails_closed():
 
     with patch.multiple(settings, **_STRIPE_PRICE_IDS):
         with pytest.raises(DatabaseError, match="unknown price"):
-            await SubscriptionService.sync_stripe_subscription(
-                USER_ID, stripe_subscription, FakeDB()
-            )
+            await _sync_stripe(stripe_subscription, FakeDB())
 
 
 @pytest.mark.asyncio
@@ -286,16 +264,14 @@ async def test_sync_stripe_subscription_skips_snapshot_for_replaced_subscription
     }
 
     with patch.multiple(settings, **_STRIPE_PRICE_IDS):
-        result = await SubscriptionService.sync_stripe_subscription(
-            USER_ID, stripe_subscription, db
-        )
+        result = await _sync_stripe(stripe_subscription, db, held={"id": "sub_old", "status": "active"})
 
     assert result.plan_type == PlanType.PLUS_MONTHLY
     assert db.inserts == []
 
 
 @pytest.mark.asyncio
-async def test_sync_stripe_subscription_skips_stale_snapshot_with_older_period_end():
+async def test_sync_stripe_subscription_applies_a_shorter_period_that_stripe_reports():
     db = FakeDB(
         rows={
             "subscriptions": [
@@ -321,45 +297,7 @@ async def test_sync_stripe_subscription_skips_stale_snapshot_with_older_period_e
     }
 
     with patch.multiple(settings, **_STRIPE_PRICE_IDS):
-        result = await SubscriptionService.sync_stripe_subscription(
-            USER_ID, stripe_subscription, db
-        )
-
-    assert result.plan_type == PlanType.PLUS_MONTHLY
-    assert db.inserts == []
-
-
-@pytest.mark.asyncio
-async def test_sync_stripe_subscription_falls_back_to_read_when_upsert_returns_no_row():
-    db = _NoRowUpsertDB(
-        rows={
-            "subscriptions": [
-                _subscription_row(
-                    plan_type="pro_monthly",
-                    stripe_subscription_id="sub_777",
-                    current_period_end=(
-                        datetime.now(timezone.utc) + timedelta(days=30)
-                    ).isoformat(),
-                )
-            ]
-        }
-    )
-    stripe_subscription = {
-        "id": "sub_777",
-        "status": "active",
-        "customer": "cus_777",
-        "items": {"data": [{"price": {"id": "price_pro_monthly"}}]},
-        "current_period_start": str(int(time.time()) - 86400),
-        # Newer than the stored row's period end so the staleness guard passes.
-        "current_period_end": str(int(time.time()) + 40 * 86400),
-        "trial_end": None,
-        "cancel_at_period_end": False,
-    }
-
-    with patch.multiple(settings, **_STRIPE_PRICE_IDS):
-        result = await SubscriptionService.sync_stripe_subscription(
-            USER_ID, stripe_subscription, db
-        )
+        result = await _sync_stripe(stripe_subscription, db)
 
     assert result.plan_type == PlanType.PRO_MONTHLY
 
@@ -386,8 +324,8 @@ async def test_sync_iap_subscription_free_without_row_falls_back_to_read():
     )
 
     assert result.plan_type == PlanType.FREE
-    assert db.updates[0][1]["plan_type"] == "free"
-    # The fallback read created the default free row.
+    assert db.updates == []
+    # The read created the default free row.
     assert any(row["plan_type"] == "free" for row in db.rows["subscriptions"])
 
 
@@ -441,7 +379,7 @@ async def test_sync_iap_subscription_active_without_existing_row_creates_row():
 
     assert result.plan_type == PlanType.PRO_MONTHLY
     assert result.status == SubscriptionStatus.ACTIVE
-    inserted = db.inserts[0][1]
+    inserted = db.rows["subscriptions"][0]
     assert inserted["billing_provider"] == "google"
     assert inserted["google_purchase_token"] == "gp-2"
     assert inserted["google_order_id"] == "GPA.1234"
@@ -624,7 +562,7 @@ async def test_sync_iap_subscription_release_downgrades_previous_owner():
         }
     )
     # The stored row belongs to user-2; USER_ID is the new owner.
-    db.rows["subscriptions"][0]["user_id"] = "user-2"
+    db.rows["subscriptions"][0].update(user_id="user-2", updated_at="2026-01-01T00:00:00+00:00")
 
     start = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     end = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
@@ -642,6 +580,9 @@ async def test_sync_iap_subscription_release_downgrades_previous_owner():
     )
 
     assert result.plan_type == PlanType.PRO_MONTHLY
+    # The write compares updated_at, so the read of the other owner must ask for it.
+    selects = [str(columns) for table, columns in db.selects if table == "subscriptions"]
+    assert all("*" in columns or "updated_at" in columns for columns in selects), selects
     previous_owner = db.rows["subscriptions"][0]
     assert previous_owner["user_id"] == "user-2"
     assert previous_owner["apple_original_transaction_id"] is None
@@ -776,41 +717,6 @@ async def test_sync_iap_subscription_null_period_snapshot_does_not_revoke_new_en
     previous_owner = db.rows["subscriptions"][0]
     assert previous_owner["user_id"] == "user-2"
     assert previous_owner["apple_original_transaction_id"] is None
-
-
-@pytest.mark.asyncio
-async def test_sync_iap_subscription_falls_back_to_read_when_upsert_returns_no_row():
-    db = _NoRowUpsertDB(
-        rows={
-            "subscriptions": [
-                _subscription_row(
-                    plan_type="plus_monthly",
-                    billing_provider="google",
-                    current_period_start=(
-                        datetime.now(timezone.utc) - timedelta(days=10)
-                    ).isoformat(),
-                    current_period_end=(
-                        datetime.now(timezone.utc) + timedelta(days=20)
-                    ).isoformat(),
-                )
-            ]
-        }
-    )
-    start = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
-    end = (datetime.now(timezone.utc) + timedelta(days=20)).isoformat()
-
-    result = await SubscriptionService.sync_iap_subscription(
-        USER_ID,
-        db,
-        provider="google",
-        plan_type=PlanType.PLUS_MONTHLY,
-        status="active",
-        current_period_start=start,
-        current_period_end=end,
-        product_id="com.fitcheck.plus.monthly",
-    )
-
-    assert result.plan_type == PlanType.PLUS_MONTHLY
 
 
 @pytest.mark.asyncio
@@ -1131,9 +1037,7 @@ async def test_sync_stripe_subscription_skips_when_live_store_entitlement():
     }
 
     with patch.multiple(settings, **_STRIPE_PRICE_IDS):
-        result = await SubscriptionService.sync_stripe_subscription(
-            USER_ID, stripe_subscription, db
-        )
+        result = await _sync_stripe(stripe_subscription, db)
 
     # The store entitlement is untouched — no Stripe write happened.
     assert result.billing_provider == "apple"
@@ -1171,3 +1075,14 @@ async def test_upgrade_to_pro_skips_when_live_store_entitlement():
     assert result.billing_provider == "google"
     assert result.plan_type == PlanType.PLUS_MONTHLY
     assert db.inserts == []
+
+
+@pytest.mark.asyncio
+async def test_upgrade_to_pro_replaces_a_lapsed_store_entitlement():
+    ended = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    row = _subscription_row(plan_type="plus_monthly", billing_provider="google", current_period_end=ended)
+    db = FakeDB(rows={"subscriptions": [row]})
+
+    result = await SubscriptionService.upgrade_to_pro(USER_ID, PlanType.PRO_MONTHLY, "cus_1", None, db)
+
+    assert result.plan_type == PlanType.PRO_MONTHLY

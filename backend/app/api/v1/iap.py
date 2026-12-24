@@ -618,6 +618,7 @@ async def apple_notifications(request: Request, db: Client = Depends(get_db)):
                     cancel_at_period_end=entitlement["cancel_at_period_end"],
                     product_id=entitlement["product_id"],
                     apple_original_transaction_id=entitlement["original_transaction_id"],
+                    signed_earlier=notification_type != "REFUND_REVERSED",
                 )
 
         # No transaction info: only actual entitlement-loss types may

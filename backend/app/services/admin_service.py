@@ -1593,7 +1593,7 @@ async def mark_iap_refunded(db: Any, txn_id: str) -> Dict[str, Any]:
     before_status = row.get("status")
     result = await execute_with_reconnect(
         lambda d: d.table("subscriptions")
-        .update({"status": "refunded"})
+        .update({"status": "refunded", "updated_at": utcnow().isoformat()})
         .eq("id", row.get("subscription_id"))
         .execute(),
         db,

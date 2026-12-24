@@ -438,6 +438,8 @@ def test_iap_mark_refunded_updates_status_and_audits(client):
     assert body["before_status"] == "active"
     assert body["after_status"] == "refunded"
     db.assert_update("subscriptions", status="refunded")
+    # Tells a billing sync that is under way that the row has changed.
+    assert db.rows["subscriptions"][0]["updated_at"] != APPLE_TXN.get("updated_at")
     db.assert_insert("audit_events", action="iap.refund_marked", entity_id="txn-1")
 
 

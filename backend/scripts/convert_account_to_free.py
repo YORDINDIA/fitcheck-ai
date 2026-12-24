@@ -214,6 +214,9 @@ def main() -> int:
         "current_period_end": None,
         "trial_end": None,
         "cancel_at_period_end": False,
+        # Marks a store purchase as ended, so a repeated App Store
+        # notification about it cannot restore the plan.
+        "billing_product_id": None,
         "updated_at": now_iso,
     }
     print()

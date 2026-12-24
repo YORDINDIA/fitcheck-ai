@@ -330,6 +330,8 @@ def test_include_paid_requires_confirmation_and_clears_stripe_ids(monkeypatch, t
     monkeypatch.setattr(revert, "create_client", lambda *_args: db)
 
     assert revert.main() == 0
+    # A billing sync that is under way sees by it that the row has changed.
+    assert db.update_payloads[0].pop("updated_at") > trial_end
     assert db.update_payloads == [{
         "plan_type": "free",
         "status": "active",

@@ -1,11 +1,13 @@
 """
 Subscription service for managing user subscriptions and usage tracking.
 """
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
+from functools import wraps
 from typing import Any, Dict, Optional, Union
 from dateutil.relativedelta import relativedelta
 
 import asyncio
+import stripe
 from supabase import Client
 
 from app.core.config import settings
@@ -29,10 +31,75 @@ from app.utils.db import (
     missing_rpc_log_hint,
     unwrap_rpc_bool,
 )
-from app.utils.stripe_payload import stripe_subscription_item, stripe_subscription_price_id
+from app.utils.stripe_payload import stripe_dict, stripe_subscription_item, stripe_subscription_price_id
 from app.utils import maybe_single_data
 
 logger = get_context_logger(__name__)
+
+
+# The column that names the subscription a row holds, per billing rail.
+_IDENTITY_COLUMNS = {
+    "stripe": "stripe_subscription_id",
+    "apple": "apple_original_transaction_id",
+    "google": "google_purchase_token",
+}
+# How good a Stripe subscription is to hold: paid, not paid, over.
+_STRIPE_RANK = {"active": 2, "trialing": 2, "canceled": 0, "incomplete_expired": 0}
+# A renewal can reach us this long after the period ended: Pub/Sub keeps Play
+# messages for 7 days, Apple and Stripe stop retrying before that.
+_RENEWAL_GRACE = timedelta(days=7)
+# Each lost attempt means that another writer got through.
+_WRITE_ATTEMPTS = 5
+
+
+class _RowChanged(DatabaseError):
+    """Another writer changed the subscription row since it was read."""
+
+
+def _decide_again_when_the_row_changed(sync):
+    """Repeat a sync from its reads when its write came too late.
+
+    The last failure is raised, so that the store or Stripe sends the event
+    again.
+    """
+
+    @wraps(sync)
+    async def repeated(*args, **kwargs):
+        for _ in range(_WRITE_ATTEMPTS - 1):
+            try:
+                return await sync(*args, **kwargs)
+            except _RowChanged:
+                logger.info("Subscription row changed meanwhile; deciding again")
+        return await sync(*args, **kwargs)
+
+    return repeated
+
+
+def stripe_subscription_rank(subscription: Dict[str, Any]) -> int:
+    """2 when paid, 1 when a payment is missing, 0 when it is over for good."""
+    return _STRIPE_RANK.get(subscription.get("status", "active"), 1)
+
+
+async def _retrieve_stripe_subscription(subscription_id: str) -> Dict[str, Any]:
+    return stripe_dict(await asyncio.to_thread(stripe.Subscription.retrieve, subscription_id))
+
+
+def _stripe_timestamp(value: Any) -> Optional[str]:
+    """ISO form of a Stripe epoch timestamp."""
+    if value is None:
+        return None
+    try:
+        return datetime.fromtimestamp(float(value), tz=timezone.utc).isoformat()
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def _stripe_period(subscription: Dict[str, Any], key: str) -> Optional[str]:
+    # API versions before 2025-03-31 report the period on the subscription,
+    # later ones on its items.
+    return _stripe_timestamp(
+        subscription.get(key) or stripe_subscription_item(subscription).get(key)
+    )
 
 
 class SubscriptionService:
@@ -213,6 +280,47 @@ class SubscriptionService:
         return await GiftService.overlay_subscription(user_id, response, db)
 
     @staticmethod
+    async def _load_row(user_id: str, db: Client) -> Dict[str, Any]:
+        """The user's row; a default free one is created if there is none."""
+        for missing in (True, False):
+            result = await execute_with_reconnect(
+                lambda d: d.table("subscriptions")
+                .select("*")
+                .eq("user_id", user_id)
+                .maybe_single()
+                .execute(),
+                db,
+                extra={"operation": "load_subscription", "user_id": user_id},
+                max_retries=2,
+            )
+            data = maybe_single_data(result)
+            if data:
+                return data
+            if missing:
+                logger.info(f"Creating default subscription for user {user_id}")
+                await SubscriptionService.create_default_subscription(user_id, db)
+        raise DatabaseError("Subscription record could not be loaded after creation")
+
+    @staticmethod
+    async def _write_row(row: Dict[str, Any], changes: Dict[str, Any], db: Client) -> Dict[str, Any]:
+        """Change ``row`` unless someone wrote it since it was read.
+
+        Every writer sets ``updated_at``, the SQL functions included, so it
+        stands for all columns the change was decided from.
+        """
+        read_at = row.get("updated_at")
+        update = (
+            db.table("subscriptions")
+            .update({**changes, "updated_at": utcnow_iso()})
+            .eq("user_id", row["user_id"])
+        )
+        update = update.eq("updated_at", read_at) if read_at else update.is_("updated_at", "null")
+        written = getattr(await asyncio.to_thread(update.execute), "data", None)
+        if not written:
+            raise _RowChanged("The subscription kept changing while it was updated")
+        return written[0]
+
+    @staticmethod
     async def get_subscription(
         user_id: str,
         db: Client,
@@ -221,36 +329,7 @@ class SubscriptionService:
     ) -> SubscriptionResponse:
         """Get user's current subscription."""
         try:
-            result = await execute_with_reconnect(
-                lambda d: d.table("subscriptions")
-                .select("*")
-                .eq("user_id", user_id)
-                .maybe_single()
-                .execute(),
-                db,
-                extra={"operation": "get_subscription", "user_id": user_id},
-                max_retries=2,
-            )
-
-            data = maybe_single_data(result)
-            if not data:
-                # Create a default free subscription if none exists
-                logger.info(f"Creating default subscription for user {user_id}")
-                await SubscriptionService.create_default_subscription(user_id, db)
-                result = await execute_with_reconnect(
-                    lambda d: d.table("subscriptions")
-                    .select("*")
-                    .eq("user_id", user_id)
-                    .maybe_single()
-                    .execute(),
-                    db,
-                    extra={"operation": "get_subscription.after_create", "user_id": user_id},
-                    max_retries=2,
-                )
-                data = maybe_single_data(result)
-
-            if not data:
-                raise DatabaseError("Subscription record could not be loaded after creation")
+            data = await SubscriptionService._load_row(user_id, db)
 
             # Banked referral credit is consumed ONCE on the read path
             # (A1-08): when the plan is effectively free and the bank is
@@ -270,6 +349,109 @@ class SubscriptionService:
         except Exception as e:
             logger.error(f"Error getting subscription for user {user_id}: {e}")
             raise DatabaseError(f"Failed to get subscription: {str(e)}")
+
+    @classmethod
+    def _on_live_trial(cls, row: Dict[str, Any], now: datetime) -> bool:
+        trial_end = cls._parse_datetime(row.get("trial_end"))
+        return row.get("status") == "trial" and trial_end is not None and trial_end > now
+
+    @classmethod
+    def _on_granted_trial(cls, row: Dict[str, Any], held: Dict[str, Any], now: datetime) -> bool:
+        """Whether a referral, promo or banked-credit trial is running.
+
+        ``held`` is the Stripe subscription on the row, or the incoming one if
+        the row has none. An ID stays on the row when a trial is granted, but
+        a grant always ends later than the subscription's own trial. A row that
+        ends sooner missed an extension by Stripe.
+        """
+        own_end = None
+        if held["id"] == row.get("stripe_subscription_id"):
+            own_end = cls._parse_datetime(_stripe_timestamp(held.get("trial_end")))
+        return cls._on_live_trial(row, now) and (
+            own_end is None or cls._parse_datetime(row["trial_end"]) > own_end
+        )
+
+    @classmethod
+    def _starts_before_row(cls, row: Dict[str, Any], start: Optional[datetime]) -> bool:
+        """Whether the event is about an earlier period than the row records.
+
+        A trial's start is the moment it was granted, so nothing can be
+        ordered against it.
+        """
+        row_start = cls._parse_datetime(row.get("current_period_start"))
+        return bool(row.get("status") != "trial" and start and row_start and start < row_start)
+
+    @classmethod
+    def _stale_store_snapshot_reason(
+        cls,
+        row: Optional[Dict[str, Any]],
+        provider: str,
+        identifier: Optional[str],
+        *,
+        entitling: bool,
+        start: Optional[datetime],
+        end: Optional[datetime],
+        signed_earlier: bool,
+        now: datetime,
+    ) -> Optional[str]:
+        """Why a store snapshot must not overwrite ``row``, or None to apply it.
+
+        Apple signs a notification when the event happens and may deliver it
+        late, so snapshots are ordered by period START: an upgrade can shorten
+        the period (Plus yearly to Pro monthly), so an earlier end does not
+        mean an older snapshot. The end decides only for one start; Google
+        reports the original start on every renewal.
+        """
+        if not row:
+            return None
+        row_start = cls._parse_datetime(row.get("current_period_start"))
+        row_end = cls._parse_datetime(row.get("current_period_end"))
+        on_trial = row.get("status") == "trial"
+        same_purchase = row.get(_IDENTITY_COLUMNS[provider]) == identifier
+        if (
+            signed_earlier
+            and same_purchase
+            # A refund clears the product but keeps the purchase. A trial
+            # granted since then began later than what was refunded.
+            and not row.get("billing_product_id")
+            and start
+            and row_start
+            and start <= row_start
+        ):
+            return "this purchase was refunded or revoked"
+        if on_trial or not same_purchase:
+            # Not the purchase that pays for the row; a trial has none. Paid
+            # beats unpaid; between equals the later one wins.
+            row_is_live = (
+                row.get("status") in ("active", "trial") and row_end is not None and row_end > now
+            )
+            if entitling and (on_trial or not row_is_live):
+                return None
+            if row_is_live and not entitling:
+                return "a live plan holds the row"
+        if cls._starts_before_row(row, start):
+            return "a later period is recorded"
+        if start and row_start and start > row_start:
+            return None
+        if row_end and end and row_end > end:
+            return "a later period end is recorded"
+        return None
+
+    @classmethod
+    def _renewal_may_be_on_its_way(cls, row: Dict[str, Any], now: datetime) -> bool:
+        """Whether a paid period ended so recently that its renewal may follow.
+
+        Spending banked months now would lose them: the renewal replaces the
+        trial they turned into.
+        """
+        ended = cls._parse_datetime(row.get("current_period_end"))
+        return (
+            any(row.get(column) for column in _IDENTITY_COLUMNS.values())
+            and row.get("status") not in ("trial", "cancelled")
+            and not row.get("cancel_at_period_end")
+            and ended is not None
+            and ended > now - _RENEWAL_GRACE
+        )
 
     @classmethod
     async def _consume_banked_referral_credit(
@@ -310,6 +492,8 @@ class SubscriptionService:
         )
         banked = int(row.get("referral_credit_months") or 0)
         if banked <= 0 or effective != PlanType.FREE:
+            return None
+        if cls._renewal_may_be_on_its_way(row, check_at):
             return None
 
         trial_end = check_at + relativedelta(months=banked)
@@ -374,7 +558,7 @@ class SubscriptionService:
                     "plan_type": "free",
                     "status": "active",
                     "current_period_start": utcnow_iso(),
-                }, on_conflict="user_id").execute(),
+                }, on_conflict="user_id", ignore_duplicates=True).execute(),
                 db,
                 extra={"operation": "create_default_subscription", "user_id": user_id},
             )
@@ -457,116 +641,173 @@ class SubscriptionService:
             raise DatabaseError(f"Failed to upgrade subscription: {str(e)}")
 
     @classmethod
+    async def refresh_stripe_subscription(
+        cls,
+        subscription_id: str,
+        db: Client,
+        *,
+        user_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Bring the local row in line with what Stripe reports now.
+
+        A webhook payload can be older than the row, so it only names the
+        subscription to look at. When that one is over, the row lets go of it
+        and takes over another live subscription of the customer, if any.
+        ``user_id`` is the owner when neither Stripe nor a row names one.
+        Returns the live subscription that the row was offered, if any.
+        """
+        subscription = await _retrieve_stripe_subscription(subscription_id)
+        holder = maybe_single_data(
+            await asyncio.to_thread(
+                db.table("subscriptions")
+                .select("user_id")
+                .eq("stripe_subscription_id", subscription_id)
+                .maybe_single()
+                .execute
+            )
+        )
+        ended = None
+        if stripe_subscription_rank(subscription) == 0:
+            ended = subscription
+            plans = cls.stripe_price_plan_map()
+            listed = await asyncio.to_thread(
+                stripe.Subscription.list, customer=ended["customer"]
+            )
+            subscription = max(
+                (
+                    item
+                    for item in stripe_dict(listed)["data"]
+                    if stripe_subscription_rank(item) > 0
+                    and stripe_subscription_price_id(item) in plans
+                ),
+                key=lambda item: (
+                    stripe_subscription_rank(item),
+                    plans[stripe_subscription_price_id(item)] in cls.TOP_TIER_PLAN_TYPES,
+                    _stripe_period(item, "current_period_end") or "",
+                ),
+                default=None,
+            )
+        elif stripe_subscription_price_id(subscription) not in cls.stripe_price_plan_map():
+            # A1-09: raising would make Stripe retry the event forever.
+            # Nothing is granted; the row keeps its state until the price
+            # ID is configured.
+            logger.warning(
+                "Ignoring Stripe subscription with unknown price",
+                stripe_subscription_id=subscription_id,
+            )
+            return None
+
+        def owner(item: Dict[str, Any]) -> Optional[str]:
+            return (
+                (item.get("metadata") or {}).get("user_id")
+                or user_id
+                or (holder or {}).get("user_id")
+            )
+
+        if subscription and owner(subscription):
+            await cls.sync_stripe_subscription(owner(subscription), subscription["id"], db)
+        if ended:
+            # Last, so that the row goes from one paid subscription to the
+            # next in one write, and stays as it is while Stripe is down.
+            await cls._release_stripe_subscription(ended, owner(ended), db)
+        return subscription
+
+    @classmethod
+    @_decide_again_when_the_row_changed
+    async def _release_stripe_subscription(
+        cls, ended: Dict[str, Any], user_id: Optional[str], db: Client
+    ) -> None:
+        """Take an ended subscription off the row that still holds it, if any."""
+
+        async def find(column: str, value: str) -> Optional[Dict[str, Any]]:
+            query = db.table("subscriptions").select("*").eq(column, value).maybe_single()
+            return maybe_single_data(await asyncio.to_thread(query.execute))
+
+        row = await find("stripe_subscription_id", ended["id"])
+        if not row:
+            # An event from before the end may be about to give it to the
+            # owner's row on another worker. The mark makes that one read again.
+            row = await find("user_id", user_id) if user_id else None
+            if row:
+                await cls._write_row(row, {}, db)
+            return
+        changes: Dict[str, Any] = {"stripe_subscription_id": None}
+        if not cls._on_granted_trial(row, ended, utcnow()):
+            changes.update(
+                {
+                    "plan_type": "free",
+                    "status": "active",
+                    "current_period_end": None,
+                    "trial_end": None,
+                    "cancel_at_period_end": False,
+                }
+            )
+        await cls._write_row(row, changes, db)
+        logger.info("Stripe subscription ended", stripe_subscription_id=ended["id"])
+
+    @classmethod
+    @_decide_again_when_the_row_changed
     async def sync_stripe_subscription(
         cls,
         user_id: str,
-        stripe_subscription: Dict[str, Any],
+        subscription_id: str,
         db: Client,
-        *,
-        plan_type_hint: Optional[PlanType] = None,
     ) -> SubscriptionResponse:
-        """Synchronize the local subscription from one Stripe subscription.
+        """Write what Stripe reports about a subscription to the user's row.
 
         Stripe is the source of truth for the price, status, period dates, and
-        cancellation flag. Takes the plain payload (``stripe_dict``).
+        cancellation flag. It is read after the row: if a newer event is
+        handled meanwhile, the row changes and this older state is not written.
         """
-        def timestamp(value_to_parse) -> Optional[str]:
-            if value_to_parse is None:
-                return None
-            try:
-                return datetime.fromtimestamp(float(value_to_parse), tz=utcnow().tzinfo).isoformat()
-            except (TypeError, ValueError, OSError):
-                return None
-
-        def period(key: str) -> Optional[str]:
-            # API versions before 2025-03-31 report the period on the
-            # subscription, later ones on its items. API calls use the SDK's
-            # pinned version, webhooks the version set on the endpoint.
-            return timestamp(
-                stripe_subscription.get(key)
-                or stripe_subscription_item(stripe_subscription).get(key)
-            )
-
+        existing = await cls._load_row(user_id, db)
+        stripe_subscription = await _retrieve_stripe_subscription(subscription_id)
+        status = {
+            "active": SubscriptionStatus.ACTIVE,
+            "trialing": SubscriptionStatus.TRIAL,
+        }.get(stripe_subscription.get("status", "active"), SubscriptionStatus.PAST_DUE)
+        now = utcnow()
+        rank = stripe_subscription_rank(stripe_subscription)
         # Stripe is authoritative: accept a plan only from the configured
         # price map. A changed/stale price must fail closed (raise below)
-        # instead of granting a metadata-based entitlement. The minimal-payload
-        # path (upgrade_to_pro) does not pass a hint.
+        # instead of granting a metadata-based entitlement.
         plan_type = cls.stripe_price_plan_map().get(stripe_subscription_price_id(stripe_subscription))
         if plan_type is None:
             raise DatabaseError(
                 f"Stripe subscription {stripe_subscription.get('id', 'unknown')} has an unknown price; billing sync requires a configured price ID"
             )
-
-        stripe_status = str(stripe_subscription.get("status", "active")).lower()
-        status_map = {
-            "active": SubscriptionStatus.ACTIVE,
-            "trialing": SubscriptionStatus.TRIAL,
-            "past_due": SubscriptionStatus.PAST_DUE,
-            "canceled": SubscriptionStatus.CANCELLED,
-            "cancelled": SubscriptionStatus.CANCELLED,
-            "unpaid": SubscriptionStatus.PAST_DUE,
-            "incomplete": SubscriptionStatus.PAST_DUE,
-            "incomplete_expired": SubscriptionStatus.CANCELLED,
-        }
-        status = status_map.get(stripe_status, SubscriptionStatus.PAST_DUE)
-        now = utcnow()
-        incoming_id = stripe_subscription.get("id")
-        incoming_period_end = cls._parse_datetime(period("current_period_end"))
-
-        # Stripe retries deliveries and does not guarantee ordering, so a
-        # delayed snapshot can arrive after a newer one was already applied.
-        # Refuse to regress the local entitlement: a snapshot for a replaced
-        # Stripe subscription (different ID) or with an older period end than
-        # the row we already recorded is stale and must not overwrite it.
-        # A1-05: the same out-of-order hazard crosses RAILS — a delayed Stripe
-        # delivery must not replace a NEWER live App Store/Play entitlement
-        # (which would also erase its reconciliation identifiers when the
-        # payload below nulls them). When the existing row is entitled on a
-        # store rail that has not lapsed, ignore the Stripe snapshot.
-        existing_result = await asyncio.to_thread(
-            db.table("subscriptions")
-            .select("stripe_subscription_id,current_period_end,billing_provider,plan_type")
-            .eq("user_id", user_id)
-            .maybe_single()
-            .execute
+        held_id = existing.get("stripe_subscription_id")
+        # A plan change keeps the ID, so another ID is another subscription.
+        another_held = held_id and held_id != subscription_id
+        held = (
+            await _retrieve_stripe_subscription(held_id) if another_held else stripe_subscription
         )
-        existing = maybe_single_data(existing_result)
-        if existing:
-            existing_provider = existing.get("billing_provider")
-            if existing_provider in {"apple", "google"}:
-                existing_period_end = cls._parse_datetime(existing.get("current_period_end"))
-                if existing_period_end and existing_period_end > now:
-                    logger.info(
-                        "Skipping Stripe snapshot: a newer live store entitlement "
-                        "is active",
-                        user_id=user_id,
-                        incoming_subscription_id=incoming_id,
-                        existing_provider=existing_provider,
-                        existing_period_end=existing_period_end.isoformat(),
-                    )
-                    return await cls.get_subscription(user_id, db)
-            existing_sub_id = existing.get("stripe_subscription_id")
-            if existing_sub_id and incoming_id and existing_sub_id != incoming_id:
-                logger.info(
-                    "Skipping Stripe snapshot for replaced subscription",
-                    user_id=user_id,
-                    incoming_subscription_id=incoming_id,
-                    existing_subscription_id=existing_sub_id,
-                )
-                return await cls.get_subscription(user_id, db)
-            existing_period_end = cls._parse_datetime(existing.get("current_period_end"))
-            if existing_period_end and incoming_period_end and existing_period_end > incoming_period_end:
-                logger.info(
-                    "Skipping stale Stripe snapshot with older period end",
-                    user_id=user_id,
-                    incoming_subscription_id=incoming_id,
-                    existing_period_end=existing_period_end.isoformat(),
-                    incoming_period_end=incoming_period_end.isoformat(),
-                )
-                return await cls.get_subscription(user_id, db)
+        period_end = cls._parse_datetime(existing.get("current_period_end"))
+        skip_reason = None
+        if rank == 0:
+            skip_reason = "it has ended"
+        elif rank < 2 and cls._on_granted_trial(existing, held, now):
+            skip_reason = "a trial is running"
+        elif another_held and stripe_subscription_rank(held) >= rank:
+            # The row stays with the one it holds unless this one is better.
+            skip_reason = "another subscription holds the row"
+        elif (
+            existing.get("billing_provider") in ("apple", "google")
+            and existing.get("status") != "trial"
+            and period_end
+            and period_end > now
+        ):
+            skip_reason = "a live store plan holds the row"
+        if skip_reason:
+            logger.info(
+                f"Skipping Stripe subscription: {skip_reason}",
+                user_id=user_id,
+                incoming_subscription_id=subscription_id,
+            )
+            # The mark, see _release_stripe_subscription.
+            await cls._write_row(existing, {}, db)
+            return await cls.get_subscription(user_id, db)
 
         payload = {
-            "user_id": user_id,
             "plan_type": plan_type.value,
             "status": status.value,
             # A1-05: the Stripe rail is authoritative whenever a Stripe
@@ -575,88 +816,28 @@ class SubscriptionService:
             # of web checkout or let a stale store refund downgrade the row.
             "billing_provider": "stripe",
             "stripe_customer_id": stripe_subscription.get("customer"),
-            "stripe_subscription_id": stripe_subscription.get("id"),
+            "stripe_subscription_id": subscription_id,
             "apple_original_transaction_id": None,
             "google_purchase_token": None,
             "google_order_id": None,
-            "current_period_start": period("current_period_start") or now.isoformat(),
-            "current_period_end": period("current_period_end"),
-            "trial_end": timestamp(stripe_subscription.get("trial_end")),
+            "current_period_start": _stripe_period(stripe_subscription, "current_period_start")
+            or now.isoformat(),
+            "current_period_end": _stripe_period(stripe_subscription, "current_period_end"),
+            "trial_end": _stripe_timestamp(stripe_subscription.get("trial_end")),
             "cancel_at_period_end": bool(stripe_subscription.get("cancel_at_period_end", False)),
-            "updated_at": now.isoformat(),
         }
-        # Write-time current-rail guard (A1-05): the read above is a snapshot,
-        # and a store sync can commit a LIVE App Store/Play entitlement in the
-        # gap before this write. An unconditional on_conflict upsert would then
-        # clobber it (billing_provider='stripe', store identifiers nulled). Make
-        # the write conditional so a newer live store rail wins: when a row
-        # already exists, UPDATE only if it does NOT hold a live store rail;
-        # otherwise insert. PostgREST returns zero rows on a filtered miss, in
-        # which case a store entitlement is the survivor — re-read it.
-        #
-        # Rows that are updateable: billing_provider IS NULL (fresh/promo rows),
-        # billing_provider = 'stripe', or a store row whose period has LAPSED
-        # (a delayed Stripe snapshot may legitimately replace it). Only a store
-        # row with a FUTURE period_end is protected. Two chained `.neq()` filters
-        # are wrong here: SQL three-valued logic makes `<> 'apple' AND <> 'google'`
-        # exclude NULL rows too, which would silently block a new Stripe
-        # subscription on promo/lapsed-store rows.
-        if existing:
-            update_result = await asyncio.to_thread(
-                db.table("subscriptions")
-                .update(payload)
-                .eq("user_id", user_id)
-                .or_(
-                    "billing_provider.is.null,"
-                    "billing_provider.eq.stripe,"
-                    "current_period_end.is.null,"
-                    "current_period_end.lte." + now.isoformat()
-                )
-                .execute
-            )
-            update_rows = getattr(update_result, "data", None) or []
-            if update_rows:
-                logger.info(
-                    "Synchronized Stripe subscription (conditional update)",
-                    user_id=user_id,
-                    stripe_subscription_id=payload["stripe_subscription_id"],
-                    plan_type=plan_type.value,
-                    status=status.value,
-                )
-                return await cls._overlay_gift_entitlement(
-                    user_id, db, cls._response_from_row(update_rows[0])
-                )
-            # Filtered out — a live store entitlement committed after our
-            # snapshot read. It is the survivor; do not clobber it.
-            logger.info(
-                "Stripe snapshot skipped at write time: a live store "
-                "entitlement committed after the snapshot read",
-                user_id=user_id,
-                incoming_subscription_id=incoming_id,
-            )
-            return await cls.get_subscription(user_id, db)
-        upsert_result = await asyncio.to_thread(
-            db.table("subscriptions").upsert(payload, on_conflict="user_id").execute
-        )
+        written = await cls._write_row(existing, payload, db)
         logger.info(
             "Synchronized Stripe subscription",
             user_id=user_id,
-            stripe_subscription_id=payload["stripe_subscription_id"],
+            stripe_subscription_id=subscription_id,
             plan_type=plan_type.value,
             status=status.value,
         )
-        # The upsert response already carries the row; building the response
-        # from it avoids a re-read SELECT per webhook. Fall back to the read
-        # path if the client returned no row (defensive; PostgREST returns the
-        # affected rows for on_conflict upserts).
-        upserted_rows = getattr(upsert_result, "data", None) or []
-        if upserted_rows:
-            return await cls._overlay_gift_entitlement(
-                user_id, db, cls._response_from_row(upserted_rows[0])
-            )
-        return await cls.get_subscription(user_id, db)
+        return await cls._overlay_gift_entitlement(user_id, db, cls._response_from_row(written))
 
     @classmethod
+    @_decide_again_when_the_row_changed
     async def sync_iap_subscription(
         cls,
         user_id: str,
@@ -672,6 +853,7 @@ class SubscriptionService:
         apple_original_transaction_id: Optional[str] = None,
         google_purchase_token: Optional[str] = None,
         google_order_id: Optional[str] = None,
+        signed_earlier: bool = False,
         now: Optional[datetime] = None,
     ) -> SubscriptionResponse:
         """Synchronize the local subscription from a store-verified purchase.
@@ -685,9 +867,9 @@ class SubscriptionService:
         refunded / revoked — downgrade to the free plan). Anything else fails
         closed rather than inventing an entitlement.
 
-        Guards against regressions mirroring sync_stripe_subscription: an
-        incoming period end older than the row already records is stale and
-        must not overwrite a newer snapshot.
+        ``signed_earlier`` marks a snapshot that was signed when an event
+        happened and may arrive late, unlike one read from the store just now.
+        ``_stale_store_snapshot_reason`` decides whether it is outdated.
         """
         if provider not in ("apple", "google"):
             raise DatabaseError(f"Unknown billing provider: {provider}")
@@ -696,81 +878,37 @@ class SubscriptionService:
 
         check_at = now or utcnow()
 
+        identity_column = _IDENTITY_COLUMNS[provider]
+        claimed_identifier = (
+            apple_original_transaction_id if provider == "apple" else google_purchase_token
+        )
+        incoming_start = cls._parse_datetime(current_period_start)
+        existing = await cls._load_row(user_id, db)
+
         # Store-verified "free" means the store refunded/expired the purchase.
         # Downgrade to the free plan but KEEP the owning store's transaction
         # identity: later notifications (renewal after resubscribe, refund
         # follow-ups) resolve the user via apple_original_transaction_id /
         # google_purchase_token, and wiping it would orphan the row from the
-        # webhook ledger. Only a NEW store purchase (the upsert path below)
+        # webhook ledger. Only a NEW store purchase (below)
         # clears and replaces identity.
         if status == "free":
-            # A REFUND/REVOKE/EXPIRED notification can arrive for a SUPERSEDED
-            # transaction: the row now carries a NEWER store identifier because
-            # the user resubscribed (same App Store / Play account after a
-            # refund). The webhook resolves the user via the appAccountToken
-            # fallback, so the downgrade below would kill the CURRENT active
-            # subscription. When the incoming identifier is known and differs
-            # from the one the row owns, this notification is stale — skip the
-            # downgrade entirely. A None on either side keeps the legacy
-            # behavior (downgrade): the caller had no identifier to compare.
-            if apple_original_transaction_id or google_purchase_token:
-                identity = maybe_single_data(
-                    await asyncio.to_thread(
-                        db.table("subscriptions")
-                        .select(
-                            "apple_original_transaction_id,google_purchase_token,"
-                            "plan_type,status"
-                        )
-                        .eq("user_id", user_id)
-                        .maybe_single()
-                        .execute
-                    )
+            # The webhook resolves the user through the account token too, so
+            # the refunded purchase may be one the row no longer holds, or an
+            # earlier renewal of the one it does. Neither ends the plan that is
+            # paid for now. Without an identifier there is nothing to compare.
+            if (
+                (claimed_identifier and existing.get(identity_column) != claimed_identifier)
+                or cls._starts_before_row(existing, incoming_start)
+                or cls._on_live_trial(existing, check_at)
+            ):
+                logger.info(
+                    "Ignoring store refund/revocation: it does not concern the current plan",
+                    user_id=user_id,
+                    provider=provider,
+                    incoming_identifier=claimed_identifier,
                 )
-                if identity:
-                    stale = False
-                    row_id = None
-                    if provider == "apple" and apple_original_transaction_id:
-                        row_id = identity.get("apple_original_transaction_id")
-                        stale = row_id is not None and row_id != apple_original_transaction_id
-                        # The row belongs to a different rail (Google) — this
-                        # Apple refund cannot apply to it, and downgrading
-                        # would wipe the Google identity (A1-05).
-                        if not stale and row_id is None and identity.get("google_purchase_token"):
-                            stale = True
-                    elif provider == "google" and google_purchase_token:
-                        row_id = identity.get("google_purchase_token")
-                        stale = row_id is not None and row_id != google_purchase_token
-                        if not stale and row_id is None and identity.get("apple_original_transaction_id"):
-                            stale = True
-                    if not stale:
-                        # The row is entitled on a rail that is not the
-                        # incoming store (a Stripe-billed row carries no store
-                        # identity): a refund/revocation for a transaction this
-                        # row does not own must not downgrade the active
-                        # entitlement (A1-03). The row owns the incoming
-                        # identifier when it matches - that is the normal
-                        # same-store expiry/refund case and must still
-                        # downgrade.
-                        row_plan = identity.get("plan_type")
-                        row_paid = row_plan not in (None, "free")
-                        row_owns_incoming = row_id == (
-                            apple_original_transaction_id
-                            if provider == "apple"
-                            else google_purchase_token
-                        )
-                        if row_paid and not row_owns_incoming:
-                            stale = True
-                    if stale:
-                        logger.info(
-                            "Ignoring stale store refund/revocation for superseded "
-                            "transaction or different billing rail",
-                            user_id=user_id,
-                            provider=provider,
-                            incoming_identifier=(
-                                apple_original_transaction_id or google_purchase_token
-                            ),
-                        )
-                        return await cls.get_subscription(user_id, db)
+                return await cls.get_subscription(user_id, db)
 
             downgrade_payload = {
                 "plan_type": "free",
@@ -779,8 +917,11 @@ class SubscriptionService:
                 "current_period_end": None,
                 "cancel_at_period_end": False,
                 "billing_product_id": None,
-                "updated_at": check_at.isoformat(),
             }
+            if current_period_start:
+                # Marks which purchase ended, so a late snapshot of an earlier
+                # period cannot restore the plan.
+                downgrade_payload["current_period_start"] = current_period_start
             if provider == "apple":
                 # A replaced rail's identity (if any) is stale; keep only the
                 # owning store's.
@@ -790,26 +931,14 @@ class SubscriptionService:
                 # A replaced rail's identity (if any) is stale; keep only the
                 # owning store's.
                 downgrade_payload["apple_original_transaction_id"] = None
-            downgrade_result = await asyncio.to_thread(
-                db.table("subscriptions")
-                .update(downgrade_payload)
-                .eq("user_id", user_id)
-                .execute
-            )
+            written = await cls._write_row(existing, downgrade_payload, db)
             logger.info(
                 "Store purchase expired/refunded; downgraded to free",
                 user_id=user_id,
                 provider=provider,
                 plan_type=plan_type.value,
             )
-            # The update response carries the row (see the sync tail below);
-            # fall back to the read path only if it does not.
-            downgraded_rows = getattr(downgrade_result, "data", None) or []
-            if downgraded_rows:
-                return await cls._overlay_gift_entitlement(
-                    user_id, db, cls._response_from_row(downgraded_rows[0])
-                )
-            return await cls.get_subscription(user_id, db)
+            return await cls._overlay_gift_entitlement(user_id, db, cls._response_from_row(written))
 
         status_map = {
             "active": SubscriptionStatus.ACTIVE,
@@ -821,102 +950,29 @@ class SubscriptionService:
             )
         stored_status = status_map[status]
 
-        existing_result = await asyncio.to_thread(
-            db.table("subscriptions")
-            .select(
-                "current_period_start,current_period_end,"
-                "billing_provider,billing_product_id"
-            )
-            .eq("user_id", user_id)
-            .maybe_single()
-            .execute
+        incoming_end = cls._parse_datetime(current_period_end)
+        stale_reason = cls._stale_store_snapshot_reason(
+            existing,
+            provider,
+            claimed_identifier,
+            entitling=stored_status == SubscriptionStatus.ACTIVE
+            and incoming_end is not None
+            and incoming_end > check_at,
+            start=incoming_start,
+            end=incoming_end,
+            signed_earlier=signed_earlier,
+            now=check_at,
         )
-        existing = maybe_single_data(existing_result)
-        if existing:
-            # Staleness is decided by PURCHASE RECENCY, not by period end.
-            #
-            # An upgrade can legitimately SHORTEN the period (Plus yearly ->
-            # Pro monthly): Apple ends the old subscription immediately and
-            # starts a new, shorter one. A period-end comparison reads that as
-            # stale and silently drops the upgrade — the exact flow App Review
-            # exercises. current_period_start carries the store's purchaseDate,
-            # which only ever moves forward, so it is the correct discriminator.
-            #
-            # It also fixes the mirror hazard the end rule could not: after an
-            # upgrade Apple shortens the OLD transaction's expiresDate, and an
-            # out-of-order notification for that old transaction still carries
-            # signedTransactionInfo. Its later expiresDate would otherwise
-            # overwrite the new plan.
-            same_provider = existing.get("billing_provider") == provider
-            existing_start = cls._parse_datetime(existing.get("current_period_start"))
-            incoming_start = (
-                cls._parse_datetime(current_period_start) if current_period_start else None
+        if stale_reason:
+            logger.info(
+                f"Skipping store snapshot: {stale_reason}",
+                user_id=user_id,
+                provider=provider,
+                incoming_identifier=claimed_identifier,
             )
-            existing_end = cls._parse_datetime(existing.get("current_period_end"))
-            incoming_end = (
-                cls._parse_datetime(current_period_end) if current_period_end else None
-            )
-            stored_product = existing.get("billing_product_id")
-            # None means "unknown" (a pre-IAP row): fall back to the
-            # conservative period-end rule rather than assuming a plan change.
-            same_product = stored_product is None or stored_product == product_id
-
-            # A strictly NEWER purchase date is a different, later transaction:
-            # always apply it, whatever it does to the period end.
-            is_newer_purchase = (
-                existing_start is not None
-                and incoming_start is not None
-                and incoming_start > existing_start
-            )
-            # A strictly OLDER one is a late-arriving snapshot of a superseded
-            # transaction: never apply it.
-            is_older_purchase = (
-                existing_start is not None
-                and incoming_start is not None
-                and incoming_start < existing_start
-            )
-
-            # A strictly OLDER purchase date is a late-arriving snapshot of a
-            # superseded transaction: never apply it. The guard is
-            # CROSS-PROVIDER (A1-05): a late notification from the OTHER store
-            # (e.g. a Google renewal snapshot arriving after the user moved to
-            # Apple) would otherwise bypass it, overwrite the newer rail's
-            # plan, and wipe the other provider's identity column.
-            if is_older_purchase:
-                logger.info(
-                    "Skipping stale store snapshot with older purchase date",
-                    user_id=user_id,
-                    provider=provider,
-                    existing_period_start=existing_start.isoformat(),
-                    incoming_period_start=incoming_start.isoformat(),
-                )
-                return await cls.get_subscription(user_id, db)
-
-            # Equal or unknown purchase dates mean "same subscription, another
-            # snapshot of it", so the period-end rule still decides. This is
-            # the normal case on Google, where startTimeMillis is the ORIGINAL
-            # subscription start and stays constant across renewals — dropping
-            # the end rule there would let a stale renewal snapshot roll
-            # current_period_end backwards.
-            if (
-                same_provider
-                and not is_newer_purchase
-                and same_product
-                and existing_end
-                and incoming_end
-                and existing_end > incoming_end
-            ):
-                logger.info(
-                    "Skipping stale store snapshot with older period end",
-                    user_id=user_id,
-                    provider=provider,
-                    existing_period_end=existing_end.isoformat(),
-                    incoming_period_end=incoming_end.isoformat(),
-                )
-                return await cls.get_subscription(user_id, db)
+            return await cls.get_subscription(user_id, db)
 
         payload = {
-            "user_id": user_id,
             "plan_type": plan_type.value,
             "status": stored_status.value,
             "billing_provider": provider,
@@ -934,15 +990,13 @@ class SubscriptionService:
             "google_order_id": google_order_id if provider == "google" else None,
             "stripe_customer_id": None,
             "stripe_subscription_id": None,
-            "updated_at": check_at.isoformat(),
         }
 
         # None means "this payload does not say" — leave the stored flag alone.
         # Only the App Store Server Notification carries autoRenewStatus, so a
         # Restore Purchases (which re-registers the same transaction with no
         # renewal info) would otherwise clear a cancellation the user really
-        # made. Omitting the column from the upsert preserves it on an existing
-        # row and falls back to the schema default FALSE on a new one.
+        # made. Omitting the column preserves it.
         if cancel_at_period_end is not None:
             payload["cancel_at_period_end"] = cancel_at_period_end
 
@@ -955,16 +1009,6 @@ class SubscriptionService:
         # identifier from every OTHER user's row as this one claims it: the
         # retention intent is preserved for the owning row, and the lookup stays
         # single-valued.
-        claimed_identifier = (
-            apple_original_transaction_id
-            if provider == "apple"
-            else google_purchase_token
-        )
-        identity_column = (
-            "apple_original_transaction_id"
-            if provider == "apple"
-            else "google_purchase_token"
-        )
         if claimed_identifier:
             try:
                 # Release is not just identity cleanup: the previous owner's
@@ -981,18 +1025,13 @@ class SubscriptionService:
                 # 052 unique index can 23505 the second claimant.
                 others = await asyncio.to_thread(
                     db.table("subscriptions")
-                    .select(
-                        "user_id,plan_type,status,current_period_end,trial_end"
-                    )
+                    .select("user_id,plan_type,status,current_period_end,trial_end,updated_at")
                     .eq(identity_column, claimed_identifier)
                     .neq("user_id", user_id)
                     .execute
                 )
                 stale_rows: list = []
                 for row in getattr(others, "data", None) or []:
-                    other_id = row.get("user_id")
-                    if not other_id:
-                        continue
                     try:
                         other_plan = PlanType(row.get("plan_type") or PlanType.FREE.value)
                     except ValueError:
@@ -1011,32 +1050,15 @@ class SubscriptionService:
                         check_at,
                     ) != PlanType.FREE:
                         continue
-                    # Guard the downgrade with the snapshot we classified so a
-                    # concurrent IAP sync that just entitled this row cannot
-                    # be revoked by a stale classification.
-                    builder = (
-                        db.table("subscriptions")
-                        .update({
-                            identity_column: None,
-                            "plan_type": "free",
-                            "status": "active",
-                            "current_period_end": None,
-                            "cancel_at_period_end": False,
-                            "billing_product_id": None,
-                            "updated_at": check_at.isoformat(),
-                        })
-                        .eq(identity_column, claimed_identifier)
-                        .eq("user_id", other_id)
-                        .eq("plan_type", row.get("plan_type"))
-                        .eq("status", row.get("status"))
-                    )
-                    period_end = row.get("current_period_end")
-                    if period_end:
-                        builder = builder.eq("current_period_end", period_end)
-                    else:
-                        builder = builder.is_("current_period_end", "null")
-                    released = await asyncio.to_thread(builder.execute)
-                    stale_rows.extend(getattr(released, "data", None) or [])
+                    released = {
+                        identity_column: None,
+                        "plan_type": "free",
+                        "status": "active",
+                        "current_period_end": None,
+                        "cancel_at_period_end": False,
+                        "billing_product_id": None,
+                    }
+                    stale_rows.append(await cls._write_row(row, released, db))
                 if stale_rows:
                     logger.warning(
                         "Released store identifier from a previous owner and "
@@ -1056,9 +1078,7 @@ class SubscriptionService:
                     error=str(error)[:200],
                 )
 
-        upsert_result = await asyncio.to_thread(
-            db.table("subscriptions").upsert(payload, on_conflict="user_id").execute
-        )
+        written = await cls._write_row(existing, payload, db)
         logger.info(
             "Synchronized store subscription",
             user_id=user_id,
@@ -1067,14 +1087,7 @@ class SubscriptionService:
             status=stored_status.value,
             product_id=product_id,
         )
-        # Same as the Stripe tail: build the response from the upserted row
-        # instead of re-reading it (one fewer SELECT per webhook).
-        upserted_rows = getattr(upsert_result, "data", None) or []
-        if upserted_rows:
-            return await cls._overlay_gift_entitlement(
-                user_id, db, cls._response_from_row(upserted_rows[0])
-            )
-        return await cls.get_subscription(user_id, db)
+        return await cls._overlay_gift_entitlement(user_id, db, cls._response_from_row(written))
 
     @staticmethod
     async def cancel_subscription(user_id: str, db: Client) -> SubscriptionResponse:
@@ -1469,6 +1482,7 @@ async def set_checkout_customer_id(db: Any, user: Any, customer_id: str) -> Any:
     """Store a newly created Stripe customer ID on the user's subscription row."""
     return await asyncio.to_thread(db.table("subscriptions").update({
         "stripe_customer_id": customer_id,
+        "updated_at": utcnow_iso(),
     }).eq("user_id", user["id"]).execute)
 
 
@@ -1574,55 +1588,3 @@ async def mark_webhook_event_processed(db: Any, event_id: Any, status: str, clai
         .eq("processing_started_at", claim_started)
         .execute
     )
-
-
-# -----------------------------------------------------------------------------
-# Stripe webhook: subscription lifecycle (subscriptions)
-# -----------------------------------------------------------------------------
-
-
-async def fetch_user_id_for_updated_subscription(db: Any, subscription: Any) -> Any:
-    """Find the owner of the local row for an updated Stripe subscription."""
-    return await asyncio.to_thread(
-        db.table("subscriptions")
-        .select("user_id")
-        .eq("stripe_subscription_id", subscription.get("id"))
-        .maybe_single()
-        .execute
-    )
-
-
-async def fetch_user_id_for_deleted_subscription(db: Any, subscription: Any) -> Any:
-    """Find the owner of the local row for a deleted Stripe subscription."""
-    return await asyncio.to_thread(
-        db.table("subscriptions")
-        .select("user_id")
-        .eq("stripe_subscription_id", subscription.get("id"))
-        .maybe_single()
-        .execute
-    )
-
-
-async def downgrade_user_to_free(db: Any, user_id: Any) -> Any:
-    """Reset the user's subscription row to the free plan."""
-    return await asyncio.to_thread(db.table("subscriptions").update({
-        "plan_type": "free",
-        "status": "active",
-        "stripe_subscription_id": None,
-        "current_period_end": None,
-        "cancel_at_period_end": False,
-    }).eq("user_id", user_id).execute)
-
-
-async def fetch_user_id_by_stripe_subscription_id(db: Any, subscription_id: Any) -> Any:
-    """Find the owner of the local row for a payment-failed subscription."""
-    return await asyncio.to_thread(db.table("subscriptions").select("user_id").eq(
-        "stripe_subscription_id", subscription_id
-    ).maybe_single().execute)
-
-
-async def mark_subscription_past_due(db: Any, result_data: Any) -> Any:
-    """Set the owning user's subscription row to past_due."""
-    return await asyncio.to_thread(db.table("subscriptions").update({
-        "status": "past_due",
-    }).eq("user_id", result_data["user_id"]).execute)

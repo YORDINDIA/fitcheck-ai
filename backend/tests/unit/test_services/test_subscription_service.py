@@ -53,7 +53,9 @@ def _mock_write_result(db, row):
     supply it (one line, both tails, whichever the flow uses).
     """
     db.table.return_value.upsert.return_value.execute.return_value = Mock(data=[row])
-    db.table.return_value.update.return_value.eq.return_value.execute.return_value = Mock(data=[row])
+    filtered = db.table.return_value.update.return_value.eq.return_value
+    filtered.eq.return_value = filtered
+    filtered.execute.return_value = Mock(data=[row])
 
 
 @pytest.mark.asyncio
@@ -400,7 +402,7 @@ async def test_sync_iap_subscription_persists_apple_fields():
     )
 
     assert result.plan_type == PlanType.PLUS_MONTHLY
-    payload = db.table.return_value.upsert.call_args.args[0]
+    payload = db.table.return_value.update.call_args.args[0]
     assert payload["billing_provider"] == "apple"
     assert payload["apple_original_transaction_id"] == "orig-1"
     assert payload["google_purchase_token"] is None
@@ -432,7 +434,7 @@ async def test_sync_iap_subscription_google_clears_apple_identity():
         google_order_id="GPA.1",
     )
 
-    payload = db.table.return_value.upsert.call_args.args[0]
+    payload = db.table.return_value.update.call_args.args[0]
     assert payload["billing_provider"] == "google"
     assert payload["google_purchase_token"] == "token-abc"
     assert payload["google_order_id"] == "GPA.1"
@@ -632,7 +634,7 @@ async def test_sync_iap_subscription_skips_stale_snapshot():
     )
 
     assert result.plan_type == PlanType.PLUS_MONTHLY
-    assert db.table.return_value.upsert.called is False
+    assert db.table.return_value.update.called is False
 
 
 @pytest.mark.asyncio
@@ -667,7 +669,7 @@ async def test_sync_iap_subscription_applies_upgrade_that_shortens_the_period():
         apple_original_transaction_id="orig-2",
     )
 
-    payload = db.table.return_value.upsert.call_args.args[0]
+    payload = db.table.return_value.update.call_args.args[0]
     assert payload["plan_type"] == "pro_monthly"
     assert payload["billing_product_id"] == "com.fitcheck.pro.monthly"
 
@@ -703,7 +705,7 @@ async def test_sync_iap_subscription_skips_out_of_order_old_product_notification
     )
 
     assert result.plan_type == PlanType.PRO_MONTHLY
-    assert db.table.return_value.upsert.called is False
+    assert db.table.return_value.update.called is False
 
 
 @pytest.mark.asyncio
@@ -742,7 +744,7 @@ async def test_sync_iap_subscription_restore_preserves_an_existing_cancellation(
         apple_original_transaction_id="orig-1",
     )
 
-    payload = db.table.return_value.upsert.call_args.args[0]
+    payload = db.table.return_value.update.call_args.args[0]
     # The column is omitted entirely, so the upsert cannot overwrite it.
     assert "cancel_at_period_end" not in payload
 
@@ -779,7 +781,7 @@ async def test_sync_iap_subscription_skips_stale_google_snapshot_with_equal_star
     )
 
     assert result.plan_type == PlanType.PLUS_MONTHLY
-    assert db.table.return_value.upsert.called is False
+    assert db.table.return_value.update.called is False
 
 
 @pytest.mark.asyncio
@@ -813,7 +815,7 @@ async def test_sync_iap_subscription_applies_google_renewal_with_equal_start():
         google_purchase_token="tok-1",
     )
 
-    assert db.table.return_value.upsert.called is True
+    assert db.table.return_value.update.called is True
 
 
 @pytest.mark.asyncio
@@ -850,7 +852,7 @@ async def test_sync_iap_subscription_applies_cancel_flag_for_the_same_transactio
         apple_original_transaction_id="orig-1",
     )
 
-    payload = db.table.return_value.upsert.call_args.args[0]
+    payload = db.table.return_value.update.call_args.args[0]
     assert payload["cancel_at_period_end"] is True
 
 
@@ -976,7 +978,7 @@ async def test_release_failure_does_not_block_the_entitlement_write():
 
 @pytest.mark.asyncio
 async def test_no_identifier_means_no_release_query():
-    """Nothing to claim -> no cleanup write at all."""
+    """Nothing to claim -> the user's own row is the only write."""
     db = Mock()
     existing = _subscription_row(plan_type="free")
     updated = _subscription_row(plan_type="plus_monthly", status="active")
@@ -994,4 +996,4 @@ async def test_no_identifier_means_no_release_query():
         apple_original_transaction_id=None,
     )
 
-    db.table.return_value.update.assert_not_called()
+    db.table.return_value.update.assert_called_once()

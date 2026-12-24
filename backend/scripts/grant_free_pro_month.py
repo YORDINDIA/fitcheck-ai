@@ -509,6 +509,7 @@ def main() -> int:
                 "current_period_end": trial_end_iso,
                 "trial_end": trial_end_iso,
                 "cancel_at_period_end": True,
+                "updated_at": _utc_now_iso(),
             }).eq("user_id", u["id"]).eq("plan_type", "free").eq(
                 "status", "active"
             ).is_("stripe_subscription_id", "null").execute()

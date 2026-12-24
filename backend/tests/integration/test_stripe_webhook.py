@@ -14,7 +14,9 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1.subscription import stripe_webhook
+from app.core.config import settings
 from app.models.subscription import PlanType
+from tests.utils.fake_stripe import PRICE_SETTINGS, sdk_list, subscription
 
 
 def _fake_request(body: bytes = b"{}") -> Mock:
@@ -51,7 +53,7 @@ async def test_webhook_activates_subscription_on_checkout_completed():
         mock_settings.STRIPE_SECRET_KEY = "sk_test"
         mock_settings.STRIPE_WEBHOOK_SECRET = "whsec_test"
         mock_stripe.Webhook.construct_event.return_value = event
-        mock_service.upgrade_to_pro = _async_noop()
+        mock_service.refresh_stripe_subscription = AsyncMock()
         db.table.return_value.update.return_value.eq.return_value.eq.return_value.execute.return_value = Mock(
             data=[{"event_id": event["id"]}]
         )
@@ -59,6 +61,9 @@ async def test_webhook_activates_subscription_on_checkout_completed():
         result = await stripe_webhook(_fake_request(), db)
 
     assert result == {"received": True}
+    mock_service.refresh_stripe_subscription.assert_awaited_once_with(
+        "sub_123", db, user_id="user-1"
+    )
     assert db.table.return_value.update.return_value.eq.return_value.eq.return_value.execute.called
 
 
@@ -72,7 +77,6 @@ async def test_webhook_activates_plus_plan_with_correct_plan_type():
             "object": {
                 "metadata": {"user_id": "user-1", "plan_type": "plus_monthly"},
                 "customer": "cus_plus",
-                "subscription": "sub_plus",
             }
         },
     }
@@ -105,7 +109,9 @@ async def test_webhook_marks_past_due_when_subscription_row_missing():
     }
 
     with patch("app.api.v1.subscription.settings") as mock_settings, \
-         patch("app.api.v1.subscription.stripe") as mock_stripe:
+         patch("app.api.v1.subscription.stripe") as mock_stripe, \
+         patch.multiple(settings, **PRICE_SETTINGS), \
+         patch("stripe.Subscription.retrieve", return_value=subscription(sub_id="sub_missing", start=1, end=2, status="past_due")):
         mock_settings.STRIPE_SECRET_KEY = "sk_test"
         mock_settings.STRIPE_WEBHOOK_SECRET = "whsec_test"
         mock_stripe.Webhook.construct_event.return_value = event
@@ -121,6 +127,8 @@ async def test_deleted_webhook_looks_up_user_when_metadata_is_missing():
     db = Mock()
     lookup = Mock(data={"user_id": "user-1"})
     db.table.return_value.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value = lookup
+    written = db.table.return_value.update.return_value.eq.return_value.is_.return_value.execute
+    written.return_value = Mock(data=[{"user_id": "user-1"}])
 
     event = {
         "type": "customer.subscription.deleted",
@@ -128,7 +136,9 @@ async def test_deleted_webhook_looks_up_user_when_metadata_is_missing():
     }
 
     with patch("app.api.v1.subscription.settings") as mock_settings, \
-         patch("app.api.v1.subscription.stripe") as mock_stripe:
+         patch("app.api.v1.subscription.stripe") as mock_stripe, \
+         patch("stripe.Subscription.retrieve", return_value=subscription(sub_id="sub_without_metadata", start=1, end=2, status="canceled")), \
+         patch("stripe.Subscription.list", return_value=sdk_list()):
         mock_settings.STRIPE_SECRET_KEY = "sk_test"
         mock_settings.STRIPE_WEBHOOK_SECRET = "whsec_test"
         mock_stripe.Webhook.construct_event.return_value = event
@@ -168,12 +178,6 @@ async def test_webhook_returns_500_instead_of_swallowing_processing_error():
             await stripe_webhook(_fake_request(), db)
 
     assert exc_info.value.status_code == 500
-
-
-def _async_noop():
-    async def _inner(*args, **kwargs):
-        return None
-    return _inner
 
 
 def _async_raise(exc):

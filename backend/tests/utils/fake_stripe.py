@@ -76,6 +76,36 @@ def subscription(
     return {**payload, **extra}
 
 
+class FakeStripeAccount:
+    """The subscriptions Stripe knows, as they are now.
+
+    Patches the SDK's read calls, so a webhook payload can be older than what
+    a retrieve returns.
+    """
+
+    def __init__(self, monkeypatch: Any, *subscriptions: Dict[str, Any]):
+        self.subscriptions = {item["id"]: item for item in subscriptions}
+        monkeypatch.setattr(stripe.Subscription, "retrieve", self._retrieve)
+        monkeypatch.setattr(stripe.Subscription, "list", self._list)
+
+    def put(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        self.subscriptions[payload["id"]] = payload
+        return payload
+
+    def _retrieve(self, subscription_id: str) -> Any:
+        return sdk(stripe.Subscription, self.subscriptions[subscription_id])
+
+    def _list(self, *, customer: str) -> Any:
+        """Stripe leaves canceled subscriptions out of the default list."""
+        return sdk_list(
+            *(
+                item
+                for item in self.subscriptions.values()
+                if item["customer"] == customer and item["status"] != "canceled"
+            )
+        )
+
+
 def sdk_list(*items: Dict[str, Any]) -> Any:
     """What a ``stripe.X.list`` call returns."""
     return sdk(stripe.ListObject, {"object": "list", "data": list(items)})
