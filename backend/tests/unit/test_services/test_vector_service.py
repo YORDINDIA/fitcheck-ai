@@ -193,13 +193,15 @@ async def test_find_similar_builds_filters_filters_matches_and_slices(service):
 
 
 @pytest.mark.asyncio
-async def test_find_similar_without_filters_passes_none_filter(service):
+async def test_find_similar_never_searches_the_items_of_everyone(service):
     service._index.query.return_value = SimpleNamespace(matches=[])
 
-    assert await service.find_similar([0.5]) == []
+    with pytest.raises(TypeError):
+        await service.find_similar([0.5])
+    assert await service.find_similar([0.5], user_id="") == []
 
     service._index.query.assert_called_once_with(
-        vector=[0.5], filter=None, top_k=20, include_metadata=True
+        vector=[0.5], filter={"user_id": {"$eq": ""}}, top_k=20, include_metadata=True
     )
 
 
@@ -210,7 +212,7 @@ async def test_find_similar_error_raises_vector_store_error(service):
     service._index.query.side_effect = RuntimeError("boom")
 
     with pytest.raises(VectorStoreError):
-        await service.find_similar([0.5])
+        await service.find_similar([0.5], user_id="u1")
 
 
 # ---------------------------------------------------------------------------

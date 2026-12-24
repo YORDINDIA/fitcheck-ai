@@ -163,7 +163,7 @@ class VectorService:
     async def find_similar(
         self,
         embedding: List[float],
-        user_id: Optional[str] = None,
+        user_id: str,
         category: Optional[str] = None,
         colors: Optional[List[str]] = None,
         exclude_item_ids: Optional[List[str]] = None,
@@ -174,7 +174,7 @@ class VectorService:
 
         Args:
             embedding: Query vector
-            user_id: Filter to specific user's items
+            user_id: Owner of the items; the store holds every user's
             category: Filter by category
             colors: Filter by colors (items must have at least one)
             exclude_item_ids: Items to exclude from results
@@ -191,11 +191,7 @@ class VectorService:
                 results) and silently truncated recommendation quality.
         """
         try:
-            # Build filter
-            filter_dict = {}
-
-            if user_id:
-                filter_dict["user_id"] = {"$eq": user_id}
+            filter_dict: Dict[str, Any] = {"user_id": {"$eq": user_id}}
 
             if category:
                 filter_dict["category"] = {"$eq": category}
@@ -217,7 +213,7 @@ class VectorService:
                 results = await asyncio.to_thread(
                     self.index.query,
                     vector=embedding,
-                    filter=filter_dict if filter_dict else None,
+                    filter=filter_dict,
                     top_k=window,
                     include_metadata=True,
                 )
