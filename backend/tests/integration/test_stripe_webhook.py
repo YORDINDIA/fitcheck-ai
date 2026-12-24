@@ -15,7 +15,6 @@ from fastapi import HTTPException
 
 from app.api.v1.subscription import stripe_webhook
 from app.core.config import settings
-from app.models.subscription import PlanType
 from tests.utils.fake_stripe import PRICE_SETTINGS, sdk_list, subscription
 
 
@@ -65,34 +64,6 @@ async def test_webhook_activates_subscription_on_checkout_completed():
         "sub_123", db, user_id="user-1"
     )
     assert db.table.return_value.update.return_value.eq.return_value.eq.return_value.execute.called
-
-
-@pytest.mark.asyncio
-async def test_webhook_activates_plus_plan_with_correct_plan_type():
-    """A plus_monthly checkout must activate as Plus, not fall back to Pro."""
-    db = Mock()
-    event = {
-        "type": "checkout.session.completed",
-        "data": {
-            "object": {
-                "metadata": {"user_id": "user-1", "plan_type": "plus_monthly"},
-                "customer": "cus_plus",
-            }
-        },
-    }
-
-    with patch("app.api.v1.subscription.settings") as mock_settings, \
-         patch("app.api.v1.subscription.stripe") as mock_stripe, \
-         patch("app.api.v1.subscription.SubscriptionService") as mock_service:
-        mock_settings.STRIPE_SECRET_KEY = "sk_test"
-        mock_settings.STRIPE_WEBHOOK_SECRET = "whsec_test"
-        mock_stripe.Webhook.construct_event.return_value = event
-        mock_service.upgrade_to_pro = AsyncMock(return_value=None)
-
-        result = await stripe_webhook(_fake_request(), db)
-
-        assert result == {"received": True}
-        assert mock_service.upgrade_to_pro.await_args.kwargs["plan_type"] == PlanType.PLUS_MONTHLY
 
 
 @pytest.mark.asyncio
@@ -172,7 +143,7 @@ async def test_webhook_returns_500_instead_of_swallowing_processing_error():
         mock_settings.STRIPE_SECRET_KEY = "sk_test"
         mock_settings.STRIPE_WEBHOOK_SECRET = "whsec_test"
         mock_stripe.Webhook.construct_event.return_value = event
-        mock_service.upgrade_to_pro = _async_raise(RuntimeError("db unavailable"))
+        mock_service.refresh_stripe_subscription = _async_raise(RuntimeError("db unavailable"))
 
         with pytest.raises(HTTPException) as exc_info:
             await stripe_webhook(_fake_request(), db)

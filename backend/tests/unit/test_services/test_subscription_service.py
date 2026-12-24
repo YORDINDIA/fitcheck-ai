@@ -153,59 +153,6 @@ async def test_get_or_create_usage_record_uses_insert_only_upsert_and_reloads():
     assert upsert_call.kwargs["ignore_duplicates"] is True
 
 
-@pytest.mark.asyncio
-async def test_upgrade_to_pro_upserts_and_returns_pro_subscription():
-    db = Mock()
-    _mock_maybe_single(db, _subscription_row(
-        plan_type="pro_yearly",
-        status="active",
-        current_period_end=(datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
-    ))
-
-    result = await SubscriptionService.upgrade_to_pro(
-        user_id=USER_ID,
-        plan_type=PlanType.PRO_YEARLY,
-        stripe_customer_id="cus_123",
-        stripe_subscription_id="sub_123",
-        db=db,
-    )
-
-    assert result.plan_type == PlanType.PRO_YEARLY
-    upsert_call = db.table.return_value.upsert.call_args
-    assert upsert_call.args[0]["stripe_customer_id"] == "cus_123"
-    assert upsert_call.args[0]["stripe_subscription_id"] == "sub_123"
-
-
-@pytest.mark.asyncio
-async def test_upgrade_to_plus_yearly_sets_one_year_period_end():
-    """A *_yearly plan must get a 1-year period, not the monthly fallback.
-
-    The period math previously special-cased PRO_YEARLY only, so a Plus yearly
-    subscriber would have been billed for a year but granted one month.
-    """
-    db = Mock()
-    _mock_maybe_single(db, _subscription_row(
-        plan_type="plus_yearly",
-        status="active",
-        current_period_end=(datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
-    ))
-
-    result = await SubscriptionService.upgrade_to_pro(
-        user_id=USER_ID,
-        plan_type=PlanType.PLUS_YEARLY,
-        stripe_customer_id="cus_plus",
-        stripe_subscription_id="sub_plus",
-        db=db,
-    )
-
-    assert result.plan_type == PlanType.PLUS_YEARLY
-    payload = db.table.return_value.upsert.call_args.args[0]
-    assert payload["plan_type"] == "plus_yearly"
-    start = datetime.fromisoformat(payload["current_period_start"])
-    end = datetime.fromisoformat(payload["current_period_end"])
-    assert (end - start).days >= 365
-
-
 @pytest.mark.parametrize(
     "plan_type,expected",
     [

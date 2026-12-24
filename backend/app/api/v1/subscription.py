@@ -652,19 +652,11 @@ async def stripe_webhook(request: Request, db: Client = Depends(get_db)):
             plan_type = metadata.get("plan_type", "pro_monthly")
 
             if user_id:
-                stripe_subscription_id = stripe_id(session.get("subscription"))
-                if stripe_subscription_id:
-                    await SubscriptionService.refresh_stripe_subscription(
-                        stripe_subscription_id, db, user_id=user_id
-                    )
-                else:
-                    await SubscriptionService.upgrade_to_pro(
-                        user_id=user_id,
-                        plan_type=PlanType(plan_type),
-                        stripe_customer_id=session.get("customer"),
-                        stripe_subscription_id=None,
-                        db=db,
-                    )
+                # /checkout only creates sessions in subscription mode, so
+                # a completed one names its subscription.
+                await SubscriptionService.refresh_stripe_subscription(
+                    stripe_id(session["subscription"]), db, user_id=user_id
+                )
                 logger.info(f"Processed {plan_type} checkout for user {user_id}")
 
         else:

@@ -152,37 +152,6 @@ async def test_create_default_subscription_wraps_db_errors(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_upgrade_to_pro_monthly_sets_one_month_period():
-    db = _fresh_db()
-    before = datetime.now(timezone.utc)
-
-    result = await SubscriptionService.upgrade_to_pro(
-        USER_ID, PlanType.PRO_MONTHLY, "cus_1", "sub_1", db
-    )
-
-    inserted = db.inserts[0][1]
-    assert inserted["plan_type"] == "pro_monthly"
-    period_end = datetime.fromisoformat(inserted["current_period_end"])
-    assert before + timedelta(days=27) <= period_end <= before + timedelta(days=32)
-    assert result.plan_type == PlanType.PRO_MONTHLY
-
-
-@pytest.mark.asyncio
-async def test_upgrade_to_pro_wraps_followup_read_errors(monkeypatch):
-    db = FakeDB()
-    monkeypatch.setattr(
-        SubscriptionService,
-        "get_subscription",
-        AsyncMock(side_effect=DatabaseError("read failed")),
-    )
-
-    with pytest.raises(DatabaseError, match="Failed to upgrade subscription"):
-        await SubscriptionService.upgrade_to_pro(
-            USER_ID, PlanType.PRO_MONTHLY, "cus_1", "sub_1", db
-        )
-
-
-@pytest.mark.asyncio
 async def test_sync_stripe_subscription_reads_object_shaped_payload():
     now_ts = int(time.time())
     stripe_subscription = stripe_dict(
@@ -1043,46 +1012,3 @@ async def test_sync_stripe_subscription_skips_when_live_store_entitlement():
     assert result.billing_provider == "apple"
     assert result.plan_type == PlanType.PLUS_MONTHLY
     assert db.inserts == []
-
-
-@pytest.mark.asyncio
-async def test_upgrade_to_pro_skips_when_live_store_entitlement():
-    """A1-05: upgrade_to_pro must not blind-overwrite a newer live store
-    entitlement either."""
-    db = FakeDB(
-        rows={
-            "subscriptions": [
-                _subscription_row(
-                    plan_type="plus_monthly",
-                    billing_provider="google",
-                    current_period_end=(
-                        datetime.now(timezone.utc) + timedelta(days=30)
-                    ).isoformat(),
-                    google_purchase_token="tok_1",
-                )
-            ]
-        }
-    )
-
-    result = await SubscriptionService.upgrade_to_pro(
-        USER_ID,
-        PlanType.PRO_MONTHLY,
-        "cus_1",
-        "sub_1",
-        db,
-    )
-
-    assert result.billing_provider == "google"
-    assert result.plan_type == PlanType.PLUS_MONTHLY
-    assert db.inserts == []
-
-
-@pytest.mark.asyncio
-async def test_upgrade_to_pro_replaces_a_lapsed_store_entitlement():
-    ended = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-    row = _subscription_row(plan_type="plus_monthly", billing_provider="google", current_period_end=ended)
-    db = FakeDB(rows={"subscriptions": [row]})
-
-    result = await SubscriptionService.upgrade_to_pro(USER_ID, PlanType.PRO_MONTHLY, "cus_1", None, db)
-
-    assert result.plan_type == PlanType.PRO_MONTHLY

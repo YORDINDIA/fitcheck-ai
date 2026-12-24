@@ -162,6 +162,22 @@ def test_checkout_completed_without_metadata_is_acknowledged():
     _assert_processed(db, response, "checkout.session.completed")
 
 
+def test_checkout_completed_without_a_subscription_grants_nothing():
+    """/checkout cannot create such a session; if one arrives, it must be seen."""
+    row = _sub_row()
+    db = FakeDB(rows={"subscriptions": [dict(row)]})
+    session = {
+        "id": "cs_1",
+        "object": "checkout.session",
+        "customer": "cus_1",
+        "subscription": None,
+        "metadata": {"user_id": USER_ID, "plan_type": "pro_monthly"},
+    }
+    assert _deliver(db, "checkout.session.completed", session).status_code == 500
+    assert db.rows["subscriptions"] == [row]
+    assert db.rows["stripe_webhook_events"][0]["status"] == "failed"
+
+
 def test_checkout_completed_fulfils_a_gift():
     db = FakeDB(
         rows={

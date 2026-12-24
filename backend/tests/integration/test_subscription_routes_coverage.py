@@ -808,9 +808,7 @@ async def test_webhook_checkout_completed_syncs_expanded_subscription():
         stripe.Subscription, "retrieve", return_value=event["data"]["object"]["subscription"]
     ) as retrieve, patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
@@ -818,7 +816,6 @@ async def test_webhook_checkout_completed_syncs_expanded_subscription():
     retrieve.assert_called_once_with("sub_1")
     sync.assert_awaited_once()
     assert sync.call_args.args[0] == "user-1"
-    upgrade.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -846,15 +843,12 @@ async def test_webhook_checkout_completed_retrieves_then_syncs():
         stripe.Subscription, "retrieve", return_value=expanded
     ) as retrieve, patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
     retrieve.assert_called_once_with("sub_1")
     sync.assert_awaited_once()
-    upgrade.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -870,14 +864,11 @@ async def test_webhook_checkout_completed_without_user_id_is_skipped():
         settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
     sync.assert_not_called()
-    upgrade.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -980,14 +971,11 @@ async def test_webhook_checkout_completed_with_unknown_price_is_acked():
         stripe.Subscription, "retrieve", return_value=event["data"]["object"]["subscription"]
     ), patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
     sync.assert_not_called()
-    upgrade.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1106,14 +1094,11 @@ async def test_webhook_unknown_event_type_is_acked_without_side_effects():
         settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
     sync.assert_not_called()
-    upgrade.assert_not_called()
 
 
 @pytest.mark.asyncio
