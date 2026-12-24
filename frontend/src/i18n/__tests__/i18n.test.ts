@@ -127,3 +127,29 @@ describe('taxonomy labels', () => {
     expect(categoryLabel(t, null)).toBe('')
   })
 })
+
+describe('locale files', () => {
+  const files = import.meta.glob<Record<string, string>>('../locales/*.json', { eager: true, import: 'default' })
+  // Many languages have one word for these.
+  const NEAR = [['Blue', 'Navy'], ['Brown', 'Tan'], ['Beige', 'Tan']]
+
+  it.each(LOCALES.map(({ code, native }) => [code, native]))(
+    '%s names each colour, season and use case, and never the language itself',
+    (code, native) => {
+      const messages = files[`../locales/${code}.json`]
+      for (const group of ['color', 'season', 'usecase']) {
+        const seen = new Map<string, string>()
+        for (const [key, text] of Object.entries(messages)) {
+          if (!key.startsWith(`taxonomy.${group}.`)) continue
+          const value = key.split('.')[2]
+          expect(text, key).not.toBe(native)
+          const other = seen.get(text)
+          if (other && !NEAR.some((pair) => pair.includes(other) && pair.includes(value))) {
+            expect.fail(`${value} and ${other} are both "${text}"`)
+          }
+          seen.set(text, value)
+        }
+      }
+    }
+  )
+})

@@ -672,7 +672,7 @@
   "subscription.checkoutCancelled": "Kassapaikki peruttu",
   "subscription.checkoutFailed": "Kassapaikka epäonnistui",
   "subscription.copyLink": "Kopioi linkki",
-  "subscription.currentPlan": "Muu",
+  "subscription.currentPlan": "Nykyinen tilaus",
   "subscription.enterPromoCode": "Syötä kuponkikoodi",
   "subscription.enterPromoCodePlaceholder": "Kuponkikoodi",
   "subscription.error": "Virhe",

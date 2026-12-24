@@ -256,7 +256,7 @@
   "filters.category": "Categorie",
   "filters.color": "Kleur",
   "filters.condition": "Staat",
-  "filters.useCase": "Gebruiksgedeelte",
+  "filters.useCase": "Gelegenheid",
   "filters.customUseCase": "Eigengebruik",
   "filters.customUseCasePlaceholder": "Eigengebruik…",
   "filters.quickFilters": "Snel filters",
