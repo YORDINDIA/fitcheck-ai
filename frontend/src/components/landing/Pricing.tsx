@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Check, Minus, ShieldCheck } from 'lucide-react'
+import { Check, ChevronDown, Minus, ShieldCheck } from 'lucide-react'
 
 import { CrayonBox, CrayonLink } from '@/components/crayon/CrayonPrimitives'
 import { Switch } from '@/components/ui/switch'
@@ -274,87 +274,69 @@ export default function Pricing() {
         </span>
       </div>
 
-      {/* Desktop detailed limit comparison ledger */}
-      <div className="cp-tbl mt-8 hidden lg:block">
-        <table>
-          <caption className="sr-only">FitCheck plan and usage limit comparison</caption>
-          <thead>
-            <tr>
-              <th scope="col" className="w-[34%]">
-                Plan comparison
-              </th>
-              {tiers.map((tier) => (
-                <th
-                  key={tier.key}
-                  scope="col"
-                  className={cn('text-center', tier.key === 'plus' && 'win')}
-                >
-                  {tier.name}
+      {/* The cards already list every limit; this lines them up for whoever compares. */}
+      <details className="group mt-6 hidden lg:block">
+        <summary className="mx-auto flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 font-bold text-[var(--cp-orange-deep)] underline underline-offset-4 [&::-webkit-details-marker]:hidden">
+          Compare plans side by side
+          <ChevronDown
+            className="h-4 w-4 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+        </summary>
+        <div className="cp-tbl mt-4">
+          <table>
+            <caption className="sr-only">FitCheck plan and usage limit comparison</caption>
+            <thead>
+              <tr>
+                <th scope="col" className="w-[34%]">
+                  Plan comparison
                 </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {comparisonRows.map((row) => (
-              <tr key={row.label}>
-                <th scope="row" className="font-semibold text-[var(--cp-ink)]">
-                  {row.label}
-                </th>
-                {row.values.map((value, idx) => (
-                  <td
-                    key={`${row.label}-${tiers[idx].key}`}
-                    className={cn(
-                      'text-center font-mono text-sm',
-                      tiers[idx].key === 'plus' && 'win',
-                    )}
+                {tiers.map((tier) => (
+                  <th
+                    key={tier.key}
+                    scope="col"
+                    className={cn('text-center', tier.key === 'plus' && 'win')}
                   >
-                    {value === 'Included' ? (
-                      <span className="inline-flex items-center gap-1 font-sans font-bold text-[var(--cp-green)]">
-                        <Check className="h-4 w-4" aria-hidden="true" />
-                        Included
-                      </span>
-                    ) : value === 'Not included' ? (
-                      <span className="inline-flex items-center text-[var(--cp-ink-4)]">
-                        <Minus className="h-4 w-4" aria-hidden="true" />
-                        <span className="sr-only">Not included</span>
-                      </span>
-                    ) : (
-                      value
-                    )}
-                  </td>
+                    {tier.name}
+                  </th>
                 ))}
               </tr>
-            ))}
-            <tr>
-              <th scope="row" className="font-semibold text-[var(--cp-ink)]">
-                Next step
-              </th>
-              {tiers.map((tier) => (
-                <td
-                  key={tier.key}
-                  className={cn('text-center', tier.key === 'plus' && 'win')}
-                >
-                  <CrayonLink
-                    to={planHref(tier.key, isYearly)}
-                    variant={tier.key === 'plus' ? 'orange' : 'dark'}
-                    size="sm"
-                    className="w-full"
-                    onClick={() =>
-                      trackEvent('landing_cta_click', {
-                        location: 'pricing',
-                        plan: tier.key,
-                        promo: TRIAL_PROMO_CODE,
-                      })
-                    }
-                  >
-                    Choose {tier.name}
-                  </CrayonLink>
-                </td>
+            </thead>
+            <tbody>
+              {comparisonRows.map((row) => (
+                <tr key={row.label}>
+                  <th scope="row" className="font-semibold text-[var(--cp-ink)]">
+                    {row.label}
+                  </th>
+                  {row.values.map((value, idx) => (
+                    <td
+                      key={`${row.label}-${tiers[idx].key}`}
+                      className={cn(
+                        'text-center font-mono text-sm',
+                        tiers[idx].key === 'plus' && 'win',
+                      )}
+                    >
+                      {value === 'Included' ? (
+                        <span className="inline-flex items-center gap-1 font-sans font-bold text-[var(--cp-green)]">
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                          Included
+                        </span>
+                      ) : value === 'Not included' ? (
+                        <span className="inline-flex items-center text-[var(--cp-ink-4)]">
+                          <Minus className="h-4 w-4" aria-hidden="true" />
+                          <span className="sr-only">Not included</span>
+                        </span>
+                      ) : (
+                        value
+                      )}
+                    </td>
+                  ))}
+                </tr>
               ))}
-            </tr>
-          </tbody>
-        </table>
-      </div>
+            </tbody>
+          </table>
+        </div>
+      </details>
     </section>
   )
 }

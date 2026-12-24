@@ -1,19 +1,39 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Mail } from 'lucide-react'
 
 import { CrayonBox, CrayonLink } from '@/components/crayon/CrayonPrimitives'
 import { BreadcrumbJsonLd } from '@/components/seo/JsonLd'
 import SEO from '@/components/seo/SEO'
-import { freeVsProSummary, platformsSummary } from '@/lib/plan-limits'
+import { freeVsProSummary, platformsSummary, PLAN_LIMITS } from '@/lib/plan-limits'
 import { trialRegisterHref } from '@/lib/trial-offer'
 
-const faqCategories = [
+interface FaqEntry {
+  q: string
+  a: string
+  links?: { to: string; label: string }[]
+}
+
+export const faqCategories: { category: string; questions: FaqEntry[] }[] = [
   {
     category: 'Getting Started',
     questions: [
       {
         q: 'How does FitCheck AI work?',
         a: 'FitCheck AI uses advanced computer vision and machine learning to help you organize your wardrobe and create outfits. Simply upload photos of your clothes, and our AI automatically catalogs them with details like color, category, and style. You can then create outfits, get AI-powered recommendations, and visualize looks with our virtual try-on feature.',
+      },
+      {
+        q: 'What is a virtual closet app?',
+        a: 'A virtual closet app digitizes your real clothes so you can browse, mix, and plan outfits without digging through a physical wardrobe. FitCheck goes further with AI item extraction from photos, generative try-on and photoshoots, and daily recommendations grounded in your inventory.',
+      },
+      {
+        q: 'Who is FitCheck for?',
+        a: 'Busy professionals who want faster mornings, content creators planning looks, festive and wedding guests digitizing occasion wear, and anyone with a full closet who still feels stuck.',
+        links: [
+          { to: '/for/busy-professionals', label: 'Professionals' },
+          { to: '/for/content-creators', label: 'Creators' },
+          { to: '/for/festive-and-wedding-outfits', label: 'Festive & wedding' },
+        ],
       },
       {
         q: 'Is FitCheck AI free to use?',
@@ -38,7 +58,7 @@ const faqCategories = [
       },
       {
         q: 'What is the AI Photoshoot Generator?',
-        a: 'The AI Photoshoot Generator creates professional-quality photos from your uploaded selfies. Choose from styles like LinkedIn professional, dating app photos, Instagram lifestyle, or model portfolio shots. Upload 1-4 reference photos, and our AI generates stunning images perfect for your needs.',
+        a: `The AI Photoshoot Generator creates professional-quality photos from your uploaded selfies. Choose from styles like LinkedIn professional, dating app photos, Instagram lifestyle, or model portfolio shots. Upload 1-4 reference photos, and our AI generates stunning images perfect for your needs. Daily limits: ${PLAN_LIMITS.free.dailyPhotoshootImages} photoshoot images on Free, ${PLAN_LIMITS.plus.dailyPhotoshootImages} on Plus, ${PLAN_LIMITS.pro.dailyPhotoshootImages} on Pro. A short demo without an account is on the homepage.`,
       },
       {
         q: 'How do outfit recommendations work?',
@@ -47,6 +67,10 @@ const faqCategories = [
       {
         q: 'What is virtual try-on?',
         a: 'Virtual try-on uses generative AI to visualize how outfit combinations would look when worn. Upload a photo of yourself or use your AI photoshoot avatar, and see realistic renderings of any outfit from your wardrobe before you wear it.',
+      },
+      {
+        q: 'Does virtual try-on use my real clothes?',
+        a: `Yes. Try-on is built around pieces in your wardrobe or photos you provide, so you visualize combinations of clothes you actually own, not only brand catalog garments. Monthly generation limits apply per plan: ${PLAN_LIMITS.free.monthlyGenerations} on Free, ${PLAN_LIMITS.plus.monthlyGenerations} on Plus, ${PLAN_LIMITS.pro.monthlyGenerations.toLocaleString()} on Pro.`,
       },
       {
         q: 'Can the AI extract multiple items from one photo?',
@@ -106,6 +130,11 @@ const faqCategories = [
       {
         q: 'How is FitCheck AI different from Acloset or Whering?',
         a: 'FitCheck AI emphasizes AI photo extraction, generative virtual try-on, AI photoshoot generation, and cost-per-wear style analytics in one product. Acloset and Whering are strong digital wardrobe apps with different feature mixes — see our comparison pages for a side-by-side overview.',
+        links: [
+          { to: '/compare/fitcheck-vs-acloset', label: 'FitCheck vs Acloset' },
+          { to: '/compare/fitcheck-vs-whering', label: 'FitCheck vs Whering' },
+          { to: '/best/virtual-closet-apps', label: 'Best virtual closet apps' },
+        ],
       },
       {
         q: 'Can virtual try-on replace trying clothes in a store?',
@@ -142,10 +171,12 @@ function FAQItem({
   index,
   question,
   answer,
+  links = [],
 }: {
   index: number
   question: string
   answer: string
+  links?: FaqEntry['links']
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const num = String(index + 1).padStart(2, '0')
@@ -181,7 +212,22 @@ function FAQItem({
         }}
       >
         <div>
-          <p className="cp-faq-body">{answer}</p>
+          <div className="cp-faq-body space-y-2">
+            <p>{answer}</p>
+            {links.length > 0 && (
+              <p className="flex flex-wrap gap-x-4 text-sm font-semibold">
+                {links.map((link) => (
+                  <Link
+                    key={link.to}
+                    to={link.to}
+                    className="inline-flex min-h-11 items-center text-[var(--cp-orange-deep)] underline"
+                  >
+                    {link.label}
+                  </Link>
+                ))}
+              </p>
+            )}
+          </div>
         </div>
       </div>
     </li>
@@ -222,7 +268,7 @@ export default function FAQPage() {
               <ol className="cp-faq !mt-4">
                 {category.questions.map((q) => {
                   const idx = counter++
-                  return <FAQItem key={q.q} index={idx} question={q.q} answer={q.a} />
+                  return <FAQItem key={q.q} index={idx} question={q.q} answer={q.a} links={q.links} />
                 })}
               </ol>
             </section>

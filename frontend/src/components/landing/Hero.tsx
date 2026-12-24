@@ -91,9 +91,9 @@ export default function Hero() {
           <span className="count">6 items · 1 outfit ready</span>
         </div>
 
-        <div className="sig-canvas grid gap-5 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.35fr)_minmax(0,0.72fr)] lg:items-stretch">
+        <div className="sig-canvas grid grid-cols-2 gap-2.5 md:gap-5 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.35fr)_minmax(0,0.72fr)] lg:items-stretch">
           {/* Source photo (LCP) */}
-          <PaperCard className="flex flex-col p-2.5">
+          <PaperCard className="col-span-2 flex flex-col p-2.5 lg:col-span-1">
             <div className="overflow-hidden rounded-[10px]">
               <GeneratedImage
                 src="/signature/pile-800.webp"
@@ -116,15 +116,15 @@ export default function Hero() {
 
           {/* 6 real extracted pieces */}
           <ul
-            className="sig-grid grid gap-2.5 sm:grid-cols-2"
+            className="sig-grid grid gap-1.5 sm:gap-2.5 lg:grid-cols-2"
             aria-label="Pieces FitCheck found in the photo"
           >
             {SIGNATURE_ITEMS.map((item) => (
               <li
                 key={item.key}
-                className="sig-cell cp-paper flex items-center gap-3 p-2.5 transition-transform duration-150 hover:-translate-y-0.5"
+                className="sig-cell cp-paper flex items-center gap-2 p-1.5 sm:gap-3 sm:p-2.5 transition-transform duration-150 hover:-translate-y-0.5"
               >
-                <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-[10px] bg-[var(--cp-paper)] p-1 shadow-[0_0_0_2px_var(--cp-ink)]">
+                <div className="grid h-9 w-9 shrink-0 sm:h-14 sm:w-14 place-items-center overflow-hidden rounded-[10px] bg-[var(--cp-paper)] p-1 shadow-[0_0_0_2px_var(--cp-ink)]">
                   <GeneratedImage
                     src={`/signature/${item.key}.webp`}
                     alt={item.name}
@@ -136,13 +136,13 @@ export default function Hero() {
                   />
                 </div>
                 <div className="sig-label min-w-0 flex-1">
-                  <p className="font-mono text-[11px] text-[var(--cp-ink-subtle)] line-through">
+                  <p className="hidden font-mono text-[11px] text-[var(--cp-ink-subtle)] line-through sm:block">
                     {FILE_ORIGINALS[item.key] ?? `${item.key}.jpg`}
                   </p>
-                  <p className="truncate text-[14px] font-bold text-[var(--cp-ink)]">
+                  <p className="truncate text-xs font-bold text-[var(--cp-ink)] sm:text-[14px]">
                     {item.name}
                   </p>
-                  <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--cp-ink-3)]">
+                  <p className="mt-0.5 hidden items-center gap-1.5 text-[11.5px] font-medium text-[var(--cp-ink-3)] sm:flex">
                     <span
                       aria-hidden="true"
                       className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] shadow-[0_0_0_1.5px_var(--cp-ink)]"
@@ -156,7 +156,7 @@ export default function Hero() {
           </ul>
 
           {/* Generated daily outfit */}
-          <PaperCard className="sig-outfit flex flex-col p-2.5">
+          <PaperCard className="sig-outfit flex flex-col p-1.5 sm:p-2.5">
             <div className="flex-1 overflow-hidden rounded-[10px]">
               <GeneratedImage
                 src="/signature/outfit-480.webp"
@@ -171,7 +171,7 @@ export default function Hero() {
                 className="aspect-[3/4] h-full w-full object-cover object-top"
               />
             </div>
-            <div className="mt-2.5 flex items-center justify-between gap-2 px-1 text-xs">
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 whitespace-nowrap px-1 text-xs sm:mt-2.5">
               <span className="font-bold text-[var(--cp-ink)]">Today · Styled</span>
               <span className="font-mono text-[11px] font-semibold text-[var(--cp-orange-deep)]">
                 24° Clear

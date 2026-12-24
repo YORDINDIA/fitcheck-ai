@@ -440,7 +440,7 @@ system (`frontend/src/styles/crayon.css`), while the logged-in app keeps Clay.
 - **Interactive Proof.** Hero extraction window (`Hero.tsx`), clickable
   `ClosetStage`, 1-click batch-extract toggle (`Features.tsx`), occasion/vibe
   switcher with Finder-style blue flash (`StylePreview.tsx`), live API-backed
-  demos (`DemoSection.tsx`), and numbered `01–13` FAQ accordions (`FAQ.tsx`).
+  demos (`DemoSection.tsx`), and numbered FAQ accordions (`FAQ.tsx`: the five first questions, `/faq` has the rest).
 - **Kept from below.** CSS-first motion, zero `opacity: 0` gating, verified facts
   only, and aligned comparison tables.
 
