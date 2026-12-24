@@ -16,7 +16,8 @@ Keeping the grammar in one place means a qualified column
 The grammar (mirrors PostgREST logical operators):
 
     predicate := column "." op "." value
-    column    := segment ("." segment)*     # dotted for embedded resources
+    column    := segment ("." segment)*     # PostgREST refuses a dot inside or=():
+                                            # use or_(..., reference_table=...)
     segment   := [A-Za-z0-9_]+
     op        := [a-z_]+
     value     := '"' anything, with " and \\ escaped by \\ '"' | anything without a

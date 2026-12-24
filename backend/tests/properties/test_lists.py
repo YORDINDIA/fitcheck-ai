@@ -150,6 +150,7 @@ SEARCHES = [
     ("promo_codes", "code", admin(admin_service.list_promo_codes)),
     ("audit_events", "action", admin(admin_service.list_audit_events, "action")),
     ("gift_vouchers", "to_name", admin_gifts),
+    ("user_ai_settings", "users.email", admin(admin_service.list_quota_usage)),
     ("promo_codes", "code", global_search("promo_codes")),
     ("users", "full_name", global_search("users")),
 ]
@@ -160,7 +161,9 @@ typed = st.text(alphabet="aA5%_\\ .,:;()\"'*\n", min_size=1, max_size=4)
 @example(where=SEARCHES[0], name="a55A", term="a*A")
 def test_a_search_finds_the_names_that_contain_the_term(where, name, term):
     table, column, search = where
-    row = {"id": "1", "user_id": "u1", "is_deleted": False, "is_published": True, "category": "tops", column: name}
+    row = {"id": "1", "user_id": "u1", "is_deleted": False, "is_published": True, "category": "tops"}
+    embedded, _, field = column.rpartition(".")
+    row |= {embedded: {field: name}} if embedded else {field: name}
 
     found = asyncio.run(search(FakeDB(rows={table: [row]}), term))
 

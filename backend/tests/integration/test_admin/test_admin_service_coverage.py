@@ -323,12 +323,11 @@ async def test_list_quota_usage_applies_search_or_filter():
     await list_quota_usage(db, q="bob")
 
     or_filters = [
-        expr for table, op, _col, expr in db.filters if table == "user_ai_settings" and op == "or"
+        (col, expr) for table, op, col, expr in db.filters if table == "user_ai_settings" and op == "or"
     ]
     assert or_filters
     assert all(
-        'users.email.ilike."%bob%"' in expr and 'users.full_name.ilike."%bob%"' in expr
-        for expr in or_filters
+        col == "users" and expr == 'email.ilike."%bob%",full_name.ilike."%bob%"' for col, expr in or_filters
     )
 
 

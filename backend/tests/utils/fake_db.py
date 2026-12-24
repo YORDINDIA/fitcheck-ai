@@ -27,7 +27,7 @@ try:
 except ImportError:  # pragma: no cover - postgrest is a backend dependency
     PostgrestAPIError = RuntimeError  # type: ignore[assignment,misc]
 
-from app.core.predicates import evaluate_predicate, like_matches, resolve_dotted, split_or
+from app.core.predicates import evaluate_predicate, like_matches, parse_predicate, resolve_dotted, split_or
 from app.utils.datetime_util import utcnow
 
 
@@ -218,6 +218,7 @@ class FakeBuilder:
         self._db = db
         self._table = table
         self._filters: List[tuple] = []
+        self._select = ""
         self._mode: Optional[str] = None  # None | "insert" | "update" | "delete"
         self._payload: Optional[Dict[str, Any]] = None
         self._on_conflict: Optional[str] = None
@@ -232,6 +233,7 @@ class FakeBuilder:
     # --- query modifiers (recorded; filters also applied on execute) ---------
     def select(self, *args, **kwargs):
         self._db.selects.append((self._table, args))
+        self._select = ",".join(str(arg) for arg in args)
         return self
 
     def _add_filter(self, op: str, col: str, value: Any) -> None:
@@ -279,8 +281,16 @@ class FakeBuilder:
         self._add_filter("is", col, value)
         return self
 
-    def or_(self, expression: str):
-        self._add_filter("or", "", expression)
+    def or_(self, expression: str, reference_table: Optional[str] = None):
+        # PostgREST ends a column name at the first dot inside or=(). Columns of
+        # an embedded table need reference_table, which filters the embedded
+        # rows; only an inner embed then drops the parent rows too.
+        for predicate in _split_predicates(expression):
+            if "." in parse_predicate(predicate)[0]:
+                raise ValueError(f"PostgREST cannot parse a dotted column in or=(): {predicate}")
+        if reference_table and f"{reference_table}!inner(" not in self._select:
+            raise ValueError(f"or=() on {reference_table} keeps every row without {reference_table}!inner(...)")
+        self._add_filter("or", reference_table or "", expression)
         return self
 
     @property
@@ -405,7 +415,8 @@ class FakeBuilder:
                 elif op in ("not_ilike", "not_like"):
                     keep = not like_matches(str(value), str(row_value), ignore_case=op == "not_ilike")
                 elif op == "or":
-                    if not any(evaluate_predicate(row, p) for p in _split_predicates(value)):
+                    target = (row_value or {}) if col else row
+                    if not any(evaluate_predicate(target, p) for p in _split_predicates(value)):
                         keep = False
                 if not keep:
                     break

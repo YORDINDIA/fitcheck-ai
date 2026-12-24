@@ -1622,18 +1622,20 @@ def _quota_usage_builder(
     # `count` reports all plans' users (with subscriptions=null for the
     # non-matching rows). `!inner` on BOTH embed levels turns them into
     # inner joins, so the plan filter restricts the parent rows themselves.
+    #
+    # A search needs `users!inner` for the same reason, and names the embedded
+    # table as reference_table: PostgREST reads "users.email.ilike" inside a
+    # top-level or=() as column "users" with operator "email".
+    users = "users!inner" if q or plan else "users"
+    subscriptions = "subscriptions!inner" if plan else "subscriptions"
     select = (
         "user_id,daily_extraction_count,daily_generation_count,daily_embedding_count,"
         "last_reset_date,total_extractions,total_generations",
-        (
-            "users!inner(email,full_name,custom_daily_quota,subscriptions!inner(plan_type,status))"
-            if plan
-            else "users(email,full_name,custom_daily_quota,subscriptions(plan_type,status))"
-        ),
+        f"{users}(email,full_name,custom_daily_quota,{subscriptions}(plan_type,status))",
     )
     query = d.table("user_ai_settings").select(*select, count="exact")
     if q:
-        query = query.or_(any_contains(("users.email", "users.full_name"), q))
+        query = query.or_(any_contains(("email", "full_name"), q), reference_table="users")
     if plan:
         query = query.eq("users.subscriptions.plan_type", plan)
     return query.order(sort_col, desc=(sort_dir == "desc"))
