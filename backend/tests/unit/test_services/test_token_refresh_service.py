@@ -15,9 +15,16 @@ import asyncio
 import threading
 from unittest.mock import Mock
 
+import httpx
 import pytest
+from supabase_auth.errors import (
+    AuthApiError,
+    AuthRetryableError,
+    AuthSessionMissingError,
+    AuthUnknownError,
+)
 
-from app.core.exceptions import AuthenticationError
+from app.core.exceptions import AuthenticationError, FitCheckException, ServiceError
 from app.services import token_refresh_service as svc
 from app.services.token_refresh_service import (
     _hash_token,
@@ -129,8 +136,8 @@ async def test_sequential_calls_do_not_use_long_lived_cache(
     assert first["access_token"] == "new_access_token_123"
 
     # Simulate upstream refusing reuse of the same refresh token.
-    mock_supabase_client.auth.refresh_session.side_effect = Exception(
-        "Invalid Refresh Token: Already Used"
+    mock_supabase_client.auth.refresh_session.side_effect = AuthApiError(
+        "Invalid Refresh Token: Already Used", 400, "refresh_token_already_used"
     )
 
     with pytest.raises(AuthenticationError) as exc_info:
@@ -173,7 +180,7 @@ async def test_supabase_error_is_shared_for_waiters(mock_supabase_client, monkey
         entered_refresh.set()
         if not release_leader.wait(5):
             raise AssertionError("leader never released")
-        raise Exception("Supabase error")
+        raise AuthApiError("Refresh Token Not Found", 400, "refresh_token_not_found")
 
     original_await_inflight = svc._await_inflight
 
@@ -204,6 +211,74 @@ async def test_supabase_error_is_shared_for_waiters(mock_supabase_client, monkey
 
     assert mock_supabase_client.auth.refresh_session.call_count == 1
     assert all(isinstance(result, AuthenticationError) for result in results)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error, status",
+    [
+        # GoTrue without error codes: only the token in the body can be at fault.
+        *((AuthApiError("rejected", code, None), 401) for code in (400, 403)),
+        *(
+            (AuthApiError("rejected", 400, code), 401)
+            for code in ("refresh_token_not_found", "refresh_token_already_used", "validation_failed", "brand_new")
+        ),
+        *((AuthApiError("rejected", 403, code), 401) for code in ("session_not_found", "user_banned", "brand_new")),
+        (AuthApiError("rejected", 401, "session_expired"), 401),
+        (AuthApiError("rejected", 404, "user_not_found"), 401),
+        # The API gateway refuses our own project key with an uncoded 401.
+        (AuthApiError("Invalid API key", 401, None), 503),
+        *((AuthApiError("our key", 403, code), 503) for code in ("bad_jwt", "no_authorization", "not_admin")),
+        (AuthApiError("contended", 409, "conflict"), 503),
+        (AuthApiError("contended", 409, None), 503),
+        (AuthApiError("timeout", 408, "request_timeout"), 503),
+        (AuthApiError("hook", 400, "hook_payload_invalid_content_type"), 503),
+        *((AuthApiError("not a verdict", code, None), 503) for code in (404, 422, 499)),
+        (AuthSessionMissingError(), 401),
+        *((AuthApiError("not a verdict", code, None), 503) for code in (429, 500, 501, 599)),
+        (AuthRetryableError("bad gateway", 502), 503),
+        (AuthRetryableError("refused", 0), 503),
+        (AuthUnknownError("html body", ValueError("json")), 503),
+        (httpx.ConnectError("refused"), 503),
+        (httpx.ReadTimeout("slow"), 503),
+        (RuntimeError("Cannot send a request, as the client has been closed."), 503),
+    ],
+    ids=lambda value: f"{type(value).__name__}-{getattr(value, 'status', value)}-{getattr(value, 'code', '')}"[:60],
+)
+async def test_only_a_rejected_token_ends_the_session(mock_supabase_client, error, status):
+    """Clients discard the session on 401, so an outage must not answer 401."""
+    mock_supabase_client.auth.refresh_session.side_effect = error
+
+    with pytest.raises(FitCheckException) as exc_info:
+        await refresh_token_with_deduplication(mock_supabase_client, "rt")
+
+    assert exc_info.value.status_code == status
+    assert svc.get_cache_stats()["inflight_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_waiter_is_released_when_the_leader_request_is_cancelled(mock_supabase_client, mock_auth_response):
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_refresh(_token):
+        entered.set()
+        release.wait(5)
+        return mock_auth_response
+
+    mock_supabase_client.auth.refresh_session.side_effect = slow_refresh
+    leader = asyncio.create_task(refresh_token_with_deduplication(mock_supabase_client, "rt"))
+    assert await asyncio.to_thread(entered.wait, 5)
+    follower = asyncio.create_task(refresh_token_with_deduplication(mock_supabase_client, "rt"))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    leader.cancel()
+
+    try:
+        with pytest.raises(ServiceError) as exc_info:
+            await asyncio.wait_for(follower, timeout=2)
+    finally:
+        release.set()
+    assert exc_info.value.error_code == "AUTH_REFRESH_UNAVAILABLE"
 
 
 @pytest.mark.asyncio
@@ -244,9 +319,10 @@ async def test_waiter_timeout(mock_supabase_client, mock_auth_response, monkeypa
     # follower's wait_for hits LOCK_TIMEOUT_SECONDS deterministically.
     assert await asyncio.to_thread(entered_refresh.wait, 5)
 
-    with pytest.raises(AuthenticationError) as exc_info:
+    with pytest.raises(ServiceError) as exc_info:
         await refresh_token_with_deduplication(mock_supabase_client, refresh_token)
 
+    assert exc_info.value.status_code == 503
     assert exc_info.value.error_code == "AUTH_REFRESH_TIMEOUT"
 
     # Leader still completes successfully once released.

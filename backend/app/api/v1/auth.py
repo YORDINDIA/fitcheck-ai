@@ -4,7 +4,6 @@ Handles user registration, login, logout, token refresh, and password reset.
 """
 
 import asyncio
-import hashlib
 import random
 from typing import Optional, Dict, Any
 
@@ -28,7 +27,7 @@ from app.core.exceptions import (
 from app.core.ip_rate_limit import auth_rate_limited_operation
 from app.utils.db import execute_with_reconnect, run_sync_with_reconnect
 from app.utils.datetime_util import utcnow_iso
-from app.services import auth_service
+from app.services import auth_service, token_refresh_service
 from app.services.referral_service import ReferralService
 from app.services.profile_fields import profile_fields_from_metadata
 from app.models.subscription import RedeemReferralResponse
@@ -666,45 +665,21 @@ async def refresh_token(
 
     Uses deduplication to prevent "Invalid Refresh Token: Already Used" errors
     when multiple concurrent requests arrive with the same refresh token.
+
+    401 means the token was rejected: sign in again. 503 means there was no
+    verdict: keep the session and try again later.
     """
-    try:
-        refresh_token = request.refresh_token
+    if not request.refresh_token:
+        raise ValidationError("refresh_token is required", details={"field": "refresh_token"})
 
-        if not refresh_token:
-            raise ValidationError("refresh_token is required", details={"field": "refresh_token"})
-
-        # Refresh session with deduplication (prevents race conditions)
-        from app.services.token_refresh_service import refresh_token_with_deduplication
-
-        response_data = await refresh_token_with_deduplication(
-            supabase_client=anon_db,
-            refresh_token=refresh_token,
-        )
-
-        return {
-            "data": response_data,
-            "message": "OK",
-        }
-
-    except FitCheckException:
-        raise
-    except Exception as e:
-        raw = request.refresh_token or ""
-        token_hash = hashlib.sha256(raw.encode()).hexdigest()[:16] if raw else "empty"
-        lowered = str(e).lower()
-        if "expired" in lowered:
-            reason = "expired"
-        elif "already used" in lowered or "rotated" in lowered:
-            reason = "reused"
-        else:
-            reason = "supabase_down"
-        logger.error(
-            "Token refresh failed",
-            token_hash=token_hash,
-            reason=reason,
-            error=str(e)[:300],
-        )
-        raise AuthenticationError("Failed to refresh token", error_code="AUTH_REFRESH_FAILED")
+    response_data = await token_refresh_service.refresh_token_with_deduplication(
+        supabase_client=anon_db,
+        refresh_token=request.refresh_token,
+    )
+    return {
+        "data": response_data,
+        "message": "OK",
+    }
 
 
 @router.post("/reset-password", response_model=dict)

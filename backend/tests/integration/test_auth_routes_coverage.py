@@ -14,8 +14,10 @@ test via the autouse _clear_ip_rate_limits fixture.
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 import pytest
 from fastapi import Request
+from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError as PostgrestAPIError
 from supabase_auth.errors import AuthApiError
 
@@ -30,6 +32,7 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.security import TokenData
+from app.main import app
 from app.models.subscription import RedeemReferralResponse
 from app.services.referral_service import ReferralService
 from tests.factories.row_factories import user_row
@@ -915,21 +918,20 @@ async def test_refresh_token_propagates_fitcheck_exception(monkeypatch, anon_db)
     assert exc_info.value.error_code == "AUTH_TOKEN_EXPIRED"
 
 
-@pytest.mark.asyncio
-async def test_refresh_token_wraps_generic_errors(monkeypatch, anon_db):
-    from app.services import token_refresh_service
+@pytest.mark.parametrize(
+    "error, status, code",
+    [
+        (AuthApiError("Refresh Token Not Found", 400, "refresh_token_not_found"), 401, "AUTH_REFRESH_FAILED"),
+        (httpx.ConnectError("refused"), 503, "AUTH_REFRESH_UNAVAILABLE"),
+    ],
+)
+def test_refresh_route_separates_a_rejection_from_an_outage(anon_db, error, status, code):
+    anon_db.auth.refresh_session.side_effect = error
+    with patch.dict(app.dependency_overrides, {auth_module.get_anon_db: lambda: anon_db}):
+        response = TestClient(app).post("/api/v1/auth/refresh", json={"refresh_token": "rt-1"})
 
-    monkeypatch.setattr(
-        token_refresh_service,
-        "refresh_token_with_deduplication",
-        AsyncMock(side_effect=RuntimeError("boom")),
-    )
-
-    with pytest.raises(AuthenticationError) as exc_info:
-        await auth_module.refresh_token(
-            auth_module.RefreshTokenRequest(refresh_token="rt-1"), anon_db=anon_db
-        )
-    assert exc_info.value.error_code == "AUTH_REFRESH_FAILED"
+    assert response.status_code == status
+    assert response.json()["code"] == code
 
 
 # ===========================================================================

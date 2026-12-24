@@ -1,6 +1,6 @@
 # Development Setup
 
-Last updated: 2026-12-09
+Last updated: 2026-12-24
 
 ## Overview
 
@@ -279,6 +279,9 @@ networking prerequisites. Fill only public client credentials in this file.
   - `POST /auth/refresh` 401 with `AUTH_REFRESH_FAILED` means the refresh
     token is expired or already rotated. Sign in again; do not retry the
     same refresh token in a loop.
+  - `POST /auth/refresh` 503 (`AUTH_REFRESH_UNAVAILABLE` or
+    `AUTH_REFRESH_TIMEOUT`) means Supabase gave no verdict on the token. The
+    session is still valid; try again.
   - `GET /photoshoot/demo/{id}/status` 404 means the job expired or the
     poll came from a different egress IP (demo ownership is IP-hashed).
     Restart the demo from the same network.

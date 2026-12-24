@@ -491,6 +491,9 @@ Returns new access and refresh tokens.
 Uses deduplication to prevent "Invalid Refresh Token: Already Used" errors
 when multiple concurrent requests arrive with the same refresh token.
 
+401 means the token was rejected: sign in again. 503 means there was no
+verdict: keep the session and try again later.
+
 **Auth:** none (public endpoint)
 
 **Request body** (`application/json`, required):

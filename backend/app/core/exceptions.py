@@ -317,11 +317,12 @@ class ServiceError(FitCheckException):
         message: str = "Service temporarily unavailable",
         service_name: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
+        error_code: Optional[str] = None,
     ):
         _details = details or {}
         if service_name:
             _details["service"] = service_name
-        super().__init__(message, _details)
+        super().__init__(message, _details, error_code)
 
 
 class BillingNotConfiguredError(ServiceError):
