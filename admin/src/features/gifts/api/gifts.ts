@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 
 import { apiGet, apiGetText, apiPatch, apiPost } from '@/shared/api/client'
 import type { components } from '@/shared/api/schema'
@@ -183,15 +183,6 @@ export function exportGifts(params: TableStateParams): Promise<string> {
   const search = giftSearchParams(params, false)
   const query = search.toString()
   return apiGetText(`/api/v1/admin/gifts/export.csv${query ? `?${query}` : ''}`)
-}
-
-export function useGiftsQuery(params: TableStateParams) {
-  return useQuery({
-    queryKey: giftKeys.list(params),
-    queryFn: () => listGifts(params),
-    placeholderData: keepPreviousData,
-    staleTime: QUERY_STALE_TIMES.lists,
-  })
 }
 
 export function getGiftSummary(): Promise<GiftSummary> {

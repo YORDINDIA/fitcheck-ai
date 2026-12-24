@@ -58,11 +58,4 @@ const CardContent = React.forwardRef<HTMLDivElement, CardSectionProps>(
 )
 CardContent.displayName = 'CardContent'
 
-const CardFooter = React.forwardRef<HTMLDivElement, CardSectionProps>(
-  ({ className, dense, ...props }, ref) => (
-    <div ref={ref} className={cn('flex items-center', dense ? 'p-4 pt-0' : 'p-6 pt-0', className)} {...props} />
-  ),
-)
-CardFooter.displayName = 'CardFooter'
-
-export { Card, CardHeader, CardFooter, CardTitle, CardDescription, CardContent }
+export { Card, CardHeader, CardTitle, CardDescription, CardContent }

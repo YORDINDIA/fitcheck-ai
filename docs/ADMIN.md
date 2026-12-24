@@ -21,10 +21,10 @@ file is the docs/-level entry point and intentionally does not duplicate
   `frontend/` (`/admin/blog/*` routes removed; blog editing is now the admin
   app's content feature).
 - A pure HTTP client of the backend: no direct DB access, no backend code
-  imports; the only network entry point is the typed openapi-fetch client.
+  imports; the only network entry point is the typed client in `shared/api/client.ts`.
 - RBAC is server-authoritative: roles → permissions live in
-  `backend/app/core/permissions.py`; the app mirrors the map only to shape UI
-  (`admin/src/shared/lib/permissions.ts`). A non-admin Google account gets 403
+  `backend/app/core/permissions.py`; the app shapes its UI from the permission
+  list in `/api/v1/admin/me` (`admin/src/shared/lib/permissions.ts`). A non-admin Google account gets 403
   from `/api/v1/admin/me` and is bounced.
 
 ## User detail: generations + context
@@ -59,7 +59,7 @@ The user detail page is a full support surface, not just profile + counts:
 | Forms | react-hook-form 7 + zod 4 |
 | Routing | react-router-dom 7 (library mode) |
 | i18n | i18next (`src/shared/i18n/en/*.json`, 20 namespaces) |
-| API types | openapi-typescript + openapi-fetch (codegen from `contracts/openapi.json`) |
+| API types | openapi-typescript (codegen from `contracts/openapi.json`) |
 | Unit tests | Vitest 3 + Testing Library + MSW + vitest-axe |
 | E2E | Playwright (chromium) |
 
@@ -72,7 +72,7 @@ language + OpenAPI codegen, never shared code).
 ```text
 src/
 ├── app/          providers, route manifest + guards, layout (Sidebar/Topbar/UserMenu), 403/404
-├── config/       env.ts (zod-validated), feature flags (build-time)
+├── config/       env.ts (zod-validated, incl. build-time flags)
 ├── features/     auth, dashboard, users, subscriptions, gifts, quotas, content,
 │                 promo, feedback, ops, audit, search, settings
 ├── shared/       api/ (typed client + generated schema), hooks/, i18n/, lib/,
@@ -81,7 +81,7 @@ src/
 ```
 
 - Layer rule: `pages → features/<feature>/{components,hooks,api} →
-  shared/{ui,lib,hooks,api,stores} → openapi-fetch client`.
+  shared/{ui,lib,hooks,api,stores} → shared/api/client.ts`.
 - **Feature isolation is enforced by ESLint** (`admin/eslint.config.js`,
   `import-x/no-restricted-paths`): a feature may import itself, `shared/`,
   `config/`, `app/`, `test/` — never another feature; promote to `shared/`
@@ -138,8 +138,8 @@ rule as `_safe_csv_cell` in the backend's gift export. Numbers stay numeric.
 
 ## RBAC contract
 
-Roles (`backend/app/core/permissions.py` is authoritative; the registry in
-`admin/src/shared/lib/permissions.ts` mirrors it for UI shaping only):
+Roles (`backend/app/core/permissions.py` is authoritative; the app
+reads the resulting list from `/api/v1/admin/me`):
 
 | Permission | super_admin | admin | ops | support | content_editor |
 |------------|:-----------:|:-----:|:---:|:-------:|:--------------:|

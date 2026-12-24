@@ -1,9 +1,9 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { apiGet, apiPatch } from '@/shared/api/client'
 import type { PageResponse_AdminQuotaUsageItem_ } from '@/shared/api/schemaTypes'
 import type { TableStateParams } from '@/shared/hooks/useTableState'
-import { QUERY_RETRY, QUERY_STALE_TIMES } from '@/shared/lib/constants'
+import { QUERY_RETRY } from '@/shared/lib/constants'
 
 /**
  * Quotas API (spec §4):
@@ -35,16 +35,6 @@ export function listQuotas(params: TableStateParams): Promise<PageResponse_Admin
   const plan = params.filters['plan']
   if (plan) search.set('plan', plan)
   return apiGet<PageResponse_AdminQuotaUsageItem_>(`/api/v1/admin/quotas?${search.toString()}`)
-}
-
-export function useQuotasQuery(params: TableStateParams) {
-  return useQuery({
-    queryKey: quotaKeys.list(params),
-    queryFn: () => listQuotas(params),
-    placeholderData: keepPreviousData,
-    staleTime: QUERY_STALE_TIMES.lists,
-    retry: QUERY_RETRY.get,
-  })
 }
 
 export function setQuotaOverride(

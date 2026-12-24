@@ -127,10 +127,9 @@ pages (route components, no logic)
   refresh-stable.
 - **Permission gating (backend authoritative).** `RequirePermission
   perm="users.write"` wraps UI; `usePermission()` for buttons/actions; the
-  registry in `src/shared/lib/permissions.ts` mirrors the backend's
-  role→permission map. UI hiding is UX, **never security** — every endpoint
-  re-checks `require_admin` / `require_permission` server-side, and the
-  `/api/v1/admin/me` response drives what the app trusts.
+  list comes from `/api/v1/admin/me` (`can()` in `src/shared/lib/permissions.ts`),
+  so no role map is copied into the app. UI hiding is UX, **never security** — every endpoint
+  re-checks `require_admin` / `require_permission` server-side.
 - **Error normalization.** Transport/HTTP/zod failures map to a typed
   `ApiError { code, status, message, fieldErrors? }`; features map
   `ApiError.code` → i18n keys → toast/inline/empty state.
@@ -197,9 +196,6 @@ is set). Email domains never grant privileges.
 | `gifts.write` | x | x | | | |
 | `search` | x | x | x | x | x |
 
-Keep `src/shared/lib/permissions.ts` in step with the backend map by hand;
-drift can only hide/show UI, never grant access.
-
 ## Design
 
 Tokens come from the monorepo design language (Pinterest-red brand accent,
@@ -214,7 +210,7 @@ in `index.html`).
 
 ```text
 src/
-  config/            env (zod-validated) + feature flags (build-time)
+  config/            env (zod-validated, incl. build-time flags)
   shared/
     api/             client (fetch wrapper, error envelope, auth events), generated schema + aliases
     hooks/           usePermission, useTableState (URL-synced), useDebounce, useCsvExport
@@ -273,7 +269,6 @@ backend response shapes typed against `schema.d.ts`.
 - **Page titles** — most route titles still use the `placeholder` i18n
   namespace; feature pages should move to their own namespaces as copy is
   finalized (see `docs/exec-plans/tech-debt-tracker.md` TD-079).
-- **Hand-written types** — `src/shared/api/types.ts` predates the codegen
-  contract and is partially superseded by `schema.d.ts`; migrate remaining
-  consumers (TD-078).
+- **Hand-written types** — `src/shared/api/types.ts` holds only the auth
+  envelopes and `/admin/me`, which the generated schema leaves untyped.
 - **Field-level permissions** — RBAC is role-level only by design (TD-081).

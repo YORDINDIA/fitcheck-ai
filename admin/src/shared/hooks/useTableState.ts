@@ -179,5 +179,3 @@ export function useTableState(options: UseTableStateOptions = {}) {
     reset,
   }
 }
-
-export type TableState = ReturnType<typeof useTableState>

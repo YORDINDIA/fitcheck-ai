@@ -4,7 +4,6 @@
     "label": "Main navigation",
     "overview": "Overview",
     "dashboard": "Dashboard",
-    "trends": "Daily trends",
     "customers": "Customers",
     "users": "Users",
     "commerce": "Commerce",
@@ -58,8 +57,5 @@
   "sidebar": {
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar"
-  },
-  "footer": {
-    "version": "Version"
   }
 }

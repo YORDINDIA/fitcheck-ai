@@ -12,7 +12,6 @@
     "category": "Category",
     "status": "Status",
     "date": "Date",
-    "author": "Author",
     "updated": "Updated"
   },
   "filters": {
@@ -26,9 +25,7 @@
     "draft": "Draft"
   },
   "rowActions": {
-    "label": "Actions",
     "edit": "Edit",
-    "preview": "Preview",
     "delete": "Delete"
   },
   "delete": {
@@ -48,8 +45,6 @@
     "close": "Close",
     "preview": "Preview",
     "save": "Save",
-    "saving": "Saving…",
-    "saved": "Post saved.",
     "created": "Post created.",
     "updated": "Post updated.",
     "errorLoad": "Could not load this post.",
@@ -86,8 +81,7 @@
       "keywordsRemove": "Remove keyword {{keyword}}",
       "featuredImage": "Featured image URL",
       "featuredImagePlaceholder": "https://…",
-      "isPublished": "Published",
-      "draft": "Draft"
+      "isPublished": "Published"
     },
     "errors": {
       "titleRequired": "Enter a title.",
@@ -122,7 +116,6 @@
     "header": "All categories",
     "columnCategory": "Category",
     "postCount": "{{count}} posts",
-    "noPosts": "No posts in this category",
     "emptyTitle": "No categories",
     "emptyMessage": "Categories appear here once posts are published.",
     "loadErrorTitle": "Could not load categories",

@@ -12,7 +12,6 @@ import { QUERY_STALE_TIMES } from '@/shared/lib/constants'
  */
 
 export type AdminStorageResponse = components['schemas']['AdminStorageResponse']
-export type AdminStorageTempItem = components['schemas']['AdminStorageTempItem']
 export type AdminStorageCleanupResponse = components['schemas']['AdminStorageCleanupResponse']
 
 export const opsKeys = {

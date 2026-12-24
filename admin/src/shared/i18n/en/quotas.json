@@ -16,10 +16,6 @@
     "override": "Override",
     "pct": "Max burn %"
   },
-  "limit": {
-    "planDefault": "Configured default",
-    "none": "—"
-  },
   "operations": {
     "extractionShort": "Extract",
     "generationShort": "Generate",
@@ -52,7 +48,6 @@
     "description": "Set a custom daily AI limit for {{name}}. Clearing the override restores the configured limits.",
     "fieldLabel": "Daily limit",
     "placeholder": "e.g. 200",
-    "clearLabel": "Clear override (use configured limits)",
     "save": "Save override",
     "required": "Enter a daily limit",
     "min": "The limit must be at least 1",
@@ -65,7 +60,6 @@
     "title": "No quota usage",
     "message": "No AI usage recorded for the current filters."
   },
-  "error": "Couldn't load quota usage.",
   "export": {
     "label": "Export CSV",
     "filename": "quota-usage.csv",

@@ -3,17 +3,12 @@
   "description": "In-app purchase transactions from iOS and Android.",
   "columns": {
     "user": "User",
-    "platform": "Platform",
     "status": "Status",
     "plan": "Plan",
     "amount": "Amount",
-    "transactionId": "Transaction ID",
-    "createdAt": "Created",
-    "subscriptionId": "Subscription ID"
+    "createdAt": "Created"
   },
   "filters": {
-    "platform": "Platform",
-    "platformPlaceholder": "All platforms",
     "status": "Status",
     "statusPlaceholder": "All statuses"
   },
@@ -34,22 +29,16 @@
   "detail": {
     "title": "Transaction detail",
     "description": "Store transaction {{transactionId}}",
-    "close": "Close",
     "markRefunded": "Mark refunded",
     "receipt": "Receipt metadata",
     "noReceipt": "No receipt metadata on this transaction.",
-    "subscriptionId": "Subscription ID",
     "billingProductId": "Billing product",
-    "userId": "User ID",
-    "userEmail": "User email",
     "platform": "Platform",
     "plan": "Plan",
     "amount": "Amount",
     "status": "Status",
     "createdAt": "Created",
-    "notFound": "Transaction not found",
     "noProviderTransactionId": "This row has no provider transaction id (store-billed). Details and refund-marking are unavailable for store-billed transactions.",
-    "providerTransactionId": "Provider transaction ID",
     "appleOriginalTransactionId": "Apple original transaction ID",
     "googleOrderId": "Google order ID",
     "googlePurchaseToken": "Google purchase token"

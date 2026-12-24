@@ -1,9 +1,6 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-
 import { apiGet, apiPatch, apiPost } from '@/shared/api/client'
 import type { components } from '@/shared/api/schema'
 import type { TableStateParams } from '@/shared/hooks/useTableState'
-import { QUERY_STALE_TIMES } from '@/shared/lib/constants'
 
 /**
  * Promo codes feature API.
@@ -28,7 +25,6 @@ export const PROMO_PLAN_TYPES = [
   'pro_monthly',
   'pro_yearly',
 ] as const
-export type PromoPlanType = (typeof PROMO_PLAN_TYPES)[number]
 
 export interface PromoCodeItem {
   id: string
@@ -100,15 +96,6 @@ export function listPromoCodes(params: TableStateParams): Promise<PageResponsePr
       page_size: response.page_size,
     }),
   )
-}
-
-export function usePromoCodesQuery(params: TableStateParams) {
-  return useQuery({
-    queryKey: promoKeys.list(params),
-    queryFn: () => listPromoCodes(params),
-    placeholderData: keepPreviousData,
-    staleTime: QUERY_STALE_TIMES.lists,
-  })
 }
 
 export function createPromoCode(body: AdminPromoCodeCreate): Promise<PromoCodeItem> {

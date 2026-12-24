@@ -98,5 +98,3 @@ export function createFeedbackHandlers(initial?: Partial<FeedbackHandlersState>)
 
   return { handlers, state }
 }
-
-export const feedbackHandlers = createFeedbackHandlers().handlers

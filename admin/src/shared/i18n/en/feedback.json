@@ -6,8 +6,7 @@
     "user": "User",
     "category": "Category",
     "status": "Status",
-    "createdAt": "Created",
-    "updatedAt": "Updated"
+    "createdAt": "Created"
   },
   "filters": {
     "status": "Status",
@@ -31,11 +30,6 @@
   },
   "detail": {
     "title": "Ticket",
-    "subject": "Subject",
-    "description": "Message",
-    "from": "From",
-    "contactEmail": "Contact email",
-    "app": "App",
     "appPlatform": "Platform",
     "appVersion": "Version",
     "attachments": "Attachments",
@@ -47,7 +41,6 @@
     "updatedAt": "Updated",
     "storagePaths": "Storage paths",
     "save": "Save changes",
-    "savePending": "Saving…",
     "saved": "Ticket updated.",
     "errorGeneric": "Could not update the ticket. Try again."
   },

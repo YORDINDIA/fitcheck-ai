@@ -8,8 +8,7 @@
     "active": "Status",
     "redemptions": "Redemptions",
     "createdAt": "Created",
-    "expires": "Expires",
-    "maxUses": "Max uses"
+    "expires": "Expires"
   },
   "filters": {
     "active": "Status",
@@ -28,11 +27,9 @@
     "pro_yearly": "Pro yearly"
   },
   "discount": {
-    "months": "{{months}} mo free",
-    "unlimited": "Unlimited"
+    "months": "{{months}} mo free"
   },
   "rowActions": {
-    "label": "Actions",
     "deactivate": "Deactivate",
     "activate": "Activate"
   },
@@ -40,7 +37,6 @@
     "title": "New promo code",
     "description": "Create a code that grants free months of a plan.",
     "submit": "Create code",
-    "submitPending": "Creating…",
     "cancel": "Cancel",
     "success": "Promo code {{code}} created."
   },

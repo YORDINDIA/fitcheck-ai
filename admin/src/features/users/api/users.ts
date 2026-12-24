@@ -70,16 +70,6 @@ export function listUsers(
   )
 }
 
-export function useUsersQuery(params: TableStateParams) {
-  return useQuery({
-    queryKey: userKeys.list(params),
-    queryFn: () => listUsers(params),
-    placeholderData: keepPreviousData,
-    staleTime: QUERY_STALE_TIMES.lists,
-    retry: QUERY_RETRY.get,
-  })
-}
-
 export function getUserDetail(userId: string): Promise<AdminUserDetail> {
   return apiGet<AdminUserDetail>(`/api/v1/admin/users/${userId}`)
 }

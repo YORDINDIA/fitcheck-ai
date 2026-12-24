@@ -32,11 +32,6 @@ export function pickBoolean(record: JsonRecord | null | undefined, key: string):
   return typeof value === 'boolean' ? value : undefined
 }
 
-/** Human-ish name from a dict that may carry full_name/email. */
-export function displayName(record: JsonRecord | null | undefined): string {
-  return pickString(record, 'full_name') ?? pickString(record, 'email') ?? '—'
-}
-
 /** Extract object entries from an array value, or [] when missing/not an array. */
 export function pickArray(
   record: JsonRecord | null | undefined,

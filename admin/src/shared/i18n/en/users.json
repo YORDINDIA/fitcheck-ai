@@ -22,8 +22,7 @@
     "items": "Items",
     "outfits": "Outfits",
     "status": "Status",
-    "createdAt": "Created",
-    "lastLogin": "Last login"
+    "createdAt": "Created"
   },
   "roles": {
     "user": "User",
@@ -342,7 +341,6 @@
     "filterImports": "Imports",
     "filterTickets": "Tickets"
   },
-  "loadFailed": "Couldn't load this user. Try again.",
   "export": {
     "label": "Export CSV",
     "filename": "users.csv",

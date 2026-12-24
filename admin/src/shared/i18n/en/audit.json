@@ -27,16 +27,11 @@
   "payload": {
     "title": "Audit event payload",
     "payload": "Payload",
-    "userAgent": "User agent",
-    "empty": "No payload"
+    "userAgent": "User agent"
   },
   "export": {
     "label": "Export CSV",
     "filename": "audit-events.csv",
     "toast": "Exported {{count}} audit events"
-  },
-  "empty": {
-    "title": "No audit events",
-    "message": "No audit events match the current filters."
   }
 }

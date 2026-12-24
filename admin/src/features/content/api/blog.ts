@@ -164,17 +164,6 @@ export async function getPostForEdit(slug: string): Promise<BlogPost> {
   return match
 }
 
-/** Public categories endpoint — categories of published posts only. */
-export async function listBlogCategories(): Promise<string[]> {
-  const envelope = await apiGet<unknown>('/api/v1/blog/categories')
-  const data =
-    typeof envelope === 'object' && envelope !== null
-      ? (envelope as BlogEnvelope<Record<string, unknown>>).data
-      : null
-  const categories = data?.['categories']
-  return Array.isArray(categories) ? categories.filter((entry): entry is string => typeof entry === 'string') : []
-}
-
 /**
  * Fetch the whole post catalogue (summaries only — no content bodies) by
  * paging through the admin list at the backend's max page_size (100).

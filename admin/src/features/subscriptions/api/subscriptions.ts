@@ -1,9 +1,6 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-
 import { apiGet, apiPost } from '@/shared/api/client'
 import type { components } from '@/shared/api/schema'
 import type { TableStateParams } from '@/shared/hooks/useTableState'
-import { QUERY_STALE_TIMES } from '@/shared/lib/constants'
 
 /**
  * Subscriptions feature API — built against the generated OpenAPI contract
@@ -55,15 +52,6 @@ export function getSubscriptionDetail(userId: string): Promise<AdminSubscription
   return apiGet<AdminSubscriptionDetail>(
     `/api/v1/admin/subscriptions/user/${encodeURIComponent(userId)}`,
   )
-}
-
-export function useSubscriptionsQuery(params: TableStateParams) {
-  return useQuery({
-    queryKey: subscriptionKeys.list(params),
-    queryFn: () => listSubscriptions(params),
-    placeholderData: keepPreviousData,
-    staleTime: QUERY_STALE_TIMES.lists,
-  })
 }
 
 export function refundSubscription(userId: string): Promise<AdminRefundResponse> {

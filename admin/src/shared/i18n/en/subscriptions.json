@@ -47,7 +47,6 @@
     "no": "Renews"
   },
   "rowActions": {
-    "label": "Actions",
     "refund": "Refund",
     "viewTransaction": "View transaction"
   },
