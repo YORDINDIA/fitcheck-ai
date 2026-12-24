@@ -14,10 +14,10 @@ errors).
 import calendar
 import time
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import stripe
 
 from app.core.config import settings
 from app.core.exceptions import AIServiceError, DatabaseError, RateLimitError
@@ -28,7 +28,9 @@ from app.utils.db import (
     QUOTA_UNAVAILABLE_CLIENT_MESSAGE,
     execute_with_reconnect as real_execute_with_reconnect,
 )
+from app.utils.stripe_payload import stripe_dict
 from tests.utils.fake_db import FakeBuilder, FakeDB, FakeResult
+from tests.utils.fake_stripe import sdk, subscription
 
 USER_ID = "11111111-1111-1111-1111-111111111111"
 SUB_ID = "22222222-2222-2222-2222-222222222222"
@@ -198,18 +200,9 @@ async def test_upgrade_to_pro_wraps_followup_read_errors(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sync_stripe_subscription_reads_object_shaped_payload():
-    now_ts = time.time()
-    stripe_subscription = SimpleNamespace(
-        id="sub_123",
-        status="active",
-        customer="cus_123",
-        current_period_start=str(int(now_ts) - 86400),
-        current_period_end=str(int(now_ts) + 30 * 86400),
-        trial_end=None,
-        cancel_at_period_end=False,
-        items=SimpleNamespace(
-            data=[SimpleNamespace(price=SimpleNamespace(id="price_pro_monthly"))]
-        ),
+    now_ts = int(time.time())
+    stripe_subscription = stripe_dict(
+        sdk(stripe.Subscription, subscription(sub_id="sub_123", start=now_ts - 86400, end=now_ts + 30 * 86400))
     )
 
     with patch.multiple(settings, **_STRIPE_PRICE_IDS):
@@ -222,7 +215,7 @@ async def test_sync_stripe_subscription_reads_object_shaped_payload():
     assert result.status == SubscriptionStatus.ACTIVE
     inserted = db.inserts[0][1]
     assert inserted["stripe_subscription_id"] == "sub_123"
-    assert inserted["stripe_customer_id"] == "cus_123"
+    assert inserted["stripe_customer_id"] == "cus_1"
 
 
 @pytest.mark.asyncio

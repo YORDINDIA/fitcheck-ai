@@ -2,7 +2,6 @@
 Admin commerce tests: subscriptions list/detail/refund, IAP transactions,
 quota override, promo code create/update, feedback update.
 """
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -12,6 +11,7 @@ from fastapi.testclient import TestClient
 import app.main as main_module
 from app.api.v1.deps import get_current_user, get_db
 from tests.utils.fake_db import FakeDB
+from tests.utils.fake_stripe import paid_invoice, payment_intent, refund, sdk, sdk_list
 from app.core.config import settings
 
 ADMIN = {
@@ -165,51 +165,31 @@ def test_subscription_detail_missing_404(client):
     assert response.status_code == 404
 
 
+def _refund(client, db):
+    return _call(client, "POST", "/api/v1/admin/subscriptions/user/user-1/refund", db=db)
+
+
 def test_refund_uses_latest_payment_intent_and_audits(client, monkeypatch):
-    """A4-15: the refund resolves the subscription's own charge via
-    Subscription.latest_invoice.payment_intent (expanded), never the
-    customer's latest unrelated intent."""
+    """A4-15: the refund resolves the newest succeeded payment on the
+    subscription's own invoices, never the customer's latest unrelated
+    intent. The current Stripe API links it through ``invoice.payments``."""
     monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test_dummy")
     db = FakeDB(rows={"subscriptions": [SUB_ROW]})
-    subscription = SimpleNamespace(
-        latest_invoice={
-            "payment_intent": {
-                "id": "pi_123",
-                "status": "succeeded",
-                "amount": 2000,
-                "currency": "usd",
-            }
-        }
-    )
 
-    class _Refund:
-        id = "re_123"
-        amount = 2000
-        currency = "usd"
-        status = "succeeded"
-        charge = "ch_123"
+    with patch("stripe.Invoice.list", return_value=sdk_list(paid_invoice("pi_123"))) as invoice_list, patch(
+        "stripe.PaymentIntent.retrieve", return_value=payment_intent("pi_123", 2000)
+    ), patch("stripe.Refund.list", return_value=sdk_list()), patch(
+        "stripe.Refund.create", return_value=sdk(stripe.Refund, refund("re_123", 2000, "ch_123"))
+    ) as refund_create:
+        response = _refund(client, db)
 
-    with patch("stripe.Subscription.retrieve", return_value=subscription) as sub_retrieve:
-        with patch("stripe.Refund.list", return_value=type("List", (), {"data": []})()):
-            with patch("stripe.Refund.create", return_value=_Refund()) as refund_create:
-                response = _call(
-                    client,
-                    "POST",
-                    "/api/v1/admin/subscriptions/user/user-1/refund",
-                    db=db,
-                )
-
-    sub_retrieve.assert_called_once_with(
-        "sub_stripe_1", expand=["latest_invoice.payment_intent"]
-    )
+    invoice_list.assert_called_once_with(subscription="sub_stripe_1", limit=5, expand=["data.payments"])
     assert response.status_code == 200
     body = response.json()
     assert body["refund_id"] == "re_123"
     assert body["payment_intent"] == "pi_123"
     assert body["amount"] == 2000
-    refund_create.assert_called_once_with(
-        payment_intent="pi_123", amount=2000, currency="usd"
-    )
+    refund_create.assert_called_once_with(payment_intent="pi_123", amount=2000, currency="usd")
     db.assert_insert("audit_events", action="subscription.refunded", entity_id="user-1")
 
 
@@ -220,37 +200,12 @@ def test_refund_reuses_existing_succeeded_refund(client, monkeypatch):
     monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test_dummy")
     db = FakeDB(rows={"subscriptions": [SUB_ROW]})
 
-    class _PI:
-        id = "pi_123"
-        status = "succeeded"
-        amount = 2000
-        currency = "usd"
-
-    class _Invoice:
-        payment_intent = _PI()
-
-    class _Refund:
-        id = "re_123"
-        amount = 2000
-        currency = "usd"
-        status = "succeeded"
-        charge = "ch_123"
-
-    # A4-15: the subscription's own charge is preferred. When the subscription
-    # is gone (deleted after churn) Stripe still retains its historical
-    # invoices, so the subscription-linked Invoice.list recovers the charge
-    # WITHOUT falling back to a customer-wide lookup (which could refund an
-    # unrelated later purchase).
-    with patch("stripe.Subscription.retrieve", side_effect=stripe.error.APIConnectionError("offline")):
-        with patch("stripe.Invoice.list", return_value=type("List", (), {"data": [_Invoice()]})()):
-            with patch("stripe.Refund.list", return_value=type("List", (), {"data": [_Refund()]})()) as refund_list:
-                with patch("stripe.Refund.create") as refund_create:
-                    response = _call(
-                        client,
-                        "POST",
-                        "/api/v1/admin/subscriptions/user/user-1/refund",
-                        db=db,
-                    )
+    with patch("stripe.Invoice.list", return_value=sdk_list(paid_invoice("pi_123"))), patch(
+        "stripe.PaymentIntent.retrieve", return_value=payment_intent("pi_123", 2000)
+    ), patch(
+        "stripe.Refund.list", return_value=sdk_list(refund("re_123", 2000, "ch_123"))
+    ) as refund_list, patch("stripe.Refund.create") as refund_create:
+        response = _refund(client, db)
 
     assert response.status_code == 200
     body = response.json()
@@ -269,35 +224,13 @@ def test_refund_maps_stripe_error_to_4xx(client, monkeypatch):
     monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test_dummy")
     db = FakeDB(rows={"subscriptions": [SUB_ROW]})
 
-    class _PI:
-        id = "pi_123"
-        status = "succeeded"
-        amount = 2000
-        currency = "usd"
-
-    subscription = SimpleNamespace(
-        latest_invoice={
-            "payment_intent": {
-                "id": "pi_123",
-                "status": "succeeded",
-                "amount": 2000,
-                "currency": "usd",
-            }
-        }
-    )
-
-    with patch("stripe.Subscription.retrieve", return_value=subscription):
-        with patch("stripe.Refund.list", return_value=type("List", (), {"data": []})()):
-            with patch(
-                "stripe.Refund.create",
-                side_effect=stripe.error.InvalidRequestError("No such payment_intent: pi_123", "payment_intent"),
-            ):
-                response = _call(
-                    client,
-                    "POST",
-                    "/api/v1/admin/subscriptions/user/user-1/refund",
-                    db=db,
-                )
+    with patch("stripe.Invoice.list", return_value=sdk_list(paid_invoice("pi_123"))), patch(
+        "stripe.PaymentIntent.retrieve", return_value=payment_intent("pi_123", 2000)
+    ), patch("stripe.Refund.list", return_value=sdk_list()), patch(
+        "stripe.Refund.create",
+        side_effect=stripe.error.InvalidRequestError("No such payment_intent: pi_123", "payment_intent"),
+    ):
+        response = _refund(client, db)
 
     assert response.status_code == 422
     body = response.json()
@@ -305,7 +238,12 @@ def test_refund_maps_stripe_error_to_4xx(client, monkeypatch):
     assert body["details"]["service"] == "stripe"
 
 
-def test_refund_fails_closed_when_subscription_charge_unrecoverable(client, monkeypatch):
+@pytest.mark.parametrize(
+    "invoice_list",
+    [{"side_effect": stripe.error.APIConnectionError("offline")}, {"return_value": sdk_list()}],
+    ids=["stripe-unreachable", "no-invoices"],
+)
+def test_refund_fails_closed_when_subscription_charge_unrecoverable(client, monkeypatch, invoice_list):
     """A4-15: when the subscription's own charge cannot be recovered, the
     refund FAILS CLOSED (404) instead of refunding the customer's most recent
     succeeded charge — a deleted/unavailable subscription followed by an
@@ -313,38 +251,54 @@ def test_refund_fails_closed_when_subscription_charge_unrecoverable(client, monk
     monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test_dummy")
     db = FakeDB(rows={"subscriptions": [SUB_ROW]})
 
-    class _UnrelatedCharge:
-        id = "ch_999"
-        amount = 1000
-        currency = "usd"
-
-    class _Refund:
-        id = "re_999"
-        amount = 1000
-        currency = "usd"
-        status = "succeeded"
-        charge = "ch_999"
-
-    # Subscription gone AND no subscription-linked invoices remain: the old
-    # code fell through to a customer-wide Charge.list and refunded ch_999 —
-    # the exact hazard (refunding an unrelated purchase). The corrected code
-    # must 404 and never consult the customer-wide lists.
-    with patch("stripe.Subscription.retrieve", side_effect=stripe.error.APIConnectionError("offline")):
-        with patch("stripe.Invoice.list", side_effect=stripe.error.APIConnectionError("offline")):
-            with patch("stripe.PaymentIntent.list", return_value=type("List", (), {"data": []})()) as pi_list:
-                with patch("stripe.Charge.list", return_value=type("List", (), {"data": [_UnrelatedCharge()]})()) as charge_list:
-                    with patch("stripe.Refund.list", return_value=type("List", (), {"data": []})()):
-                        with patch("stripe.Refund.create", return_value=_Refund()) as refund_create:
-                            response = _call(
-                                client,
-                                "POST",
-                                "/api/v1/admin/subscriptions/user/user-1/refund",
-                                db=db,
-                            )
+    with patch("stripe.Invoice.list", **invoice_list), patch("stripe.PaymentIntent.list") as pi_list, patch(
+        "stripe.Charge.list"
+    ) as charge_list, patch("stripe.Refund.create") as refund_create:
+        response = _refund(client, db)
 
     assert response.status_code == 404
     pi_list.assert_not_called()
     charge_list.assert_not_called()
+    refund_create.assert_not_called()
+
+
+def _refund_two_invoices(client, monkeypatch, newest):
+    """Refund a subscription whose newest invoice's intent reads as ``newest``."""
+    monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test_dummy")
+    db = FakeDB(rows={"subscriptions": [SUB_ROW]})
+    intents = {"pi_new": newest, "pi_old": payment_intent("pi_old", 2000)}
+
+    def retrieve(intent_id):
+        if isinstance(intents[intent_id], Exception):
+            raise intents[intent_id]
+        return intents[intent_id]
+
+    with patch(
+        "stripe.Invoice.list", return_value=sdk_list(paid_invoice("pi_new"), paid_invoice("pi_old"))
+    ), patch("stripe.PaymentIntent.retrieve", side_effect=retrieve), patch(
+        "stripe.Refund.list", return_value=sdk_list()
+    ), patch(
+        "stripe.Refund.create", return_value=sdk(stripe.Refund, refund("re_1", 2000, "ch_1"))
+    ) as refund_create:
+        return _refund(client, db), refund_create
+
+
+def test_refund_skips_an_unpaid_newest_invoice(client, monkeypatch):
+    unpaid = payment_intent("pi_new", 2000, status="requires_payment_method")
+
+    response, refund_create = _refund_two_invoices(client, monkeypatch, unpaid)
+
+    assert response.json()["payment_intent"] == "pi_old"
+    refund_create.assert_called_once_with(payment_intent="pi_old", amount=2000, currency="usd")
+
+
+def test_refund_does_not_fall_back_when_the_newest_payment_cannot_be_read(client, monkeypatch):
+    """Refunding the older period instead would leave a retry to refund both."""
+    offline = stripe.error.APIConnectionError("offline")
+
+    response, refund_create = _refund_two_invoices(client, monkeypatch, offline)
+
+    assert response.status_code == 422
     refund_create.assert_not_called()
 
 
@@ -359,20 +313,6 @@ def test_refund_billing_not_configured(client, monkeypatch):
     )
     assert response.status_code == 503
     assert response.json()["code"] == "BILLING_NOT_CONFIGURED"
-
-
-def test_refund_no_charge_found_404(client, monkeypatch):
-    monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test_dummy")
-    db = FakeDB(rows={"subscriptions": [SUB_ROW]})
-    with patch("stripe.Subscription.retrieve", side_effect=stripe.error.APIConnectionError("offline")):
-        with patch("stripe.Invoice.list", return_value=type("List", (), {"data": []})()):
-            response = _call(
-                client,
-                "POST",
-                "/api/v1/admin/subscriptions/user/user-1/refund",
-                db=db,
-            )
-    assert response.status_code == 404
 
 
 # =============================================================================

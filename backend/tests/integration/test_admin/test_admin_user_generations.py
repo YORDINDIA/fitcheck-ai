@@ -2,9 +2,8 @@
 
 Direct service-layer tests (no routes) against ``tests.utils.fake_db.FakeDB``,
 per the house convention in this directory. ``StorageService.get_public_url``
-is faked so URL re-minting is asserted without a storage backend; stripe is
-faked via ``sys.modules`` like the refund tests in
-``test_admin_service_coverage.py``.
+is faked so URL re-minting is asserted without a storage backend; Stripe
+results are real SDK objects from ``tests.utils.fake_stripe``.
 
 Pinned contracts:
 
@@ -17,9 +16,6 @@ Pinned contracts:
   column set instead of blanking the section.
 - ``body_profiles.encrypted_data`` is never returned.
 """
-
-import sys
-from types import SimpleNamespace
 
 import pytest
 
@@ -35,6 +31,7 @@ from app.services.admin_user_generations_service import (
 )
 from app.services.storage_service import StorageService
 from tests.utils.fake_db import FakeBuilder, FakeDB, FakeResult
+from tests.utils.fake_stripe import sdk_list
 
 USER = "11111111-1111-1111-1111-111111111111"
 
@@ -568,26 +565,20 @@ async def test_billing_without_stripe_configured_returns_subscription_only():
 
 @pytest.mark.asyncio
 async def test_billing_lists_stripe_invoices_when_configured(monkeypatch):
-    class _FakeStripe(SimpleNamespace):
-        pass
-
-    invoice = SimpleNamespace(
-        id="in_1",
-        number="ABCD-0001",
-        created=1727000000,
-        period_start=1726000000,
-        period_end=1727000000,
-        amount_paid=2900,
-        currency="usd",
-        status="paid",
-        hosted_invoice_url="https://invoice.test/in_1",
-        invoice_pdf="https://invoice.test/in_1/pdf",
-    )
-    fake = _FakeStripe(
-        api_key=None,
-        Invoice=SimpleNamespace(list=lambda **kwargs: SimpleNamespace(data=[invoice])),
-    )
-    monkeypatch.setitem(sys.modules, "stripe", fake)
+    invoice = {
+        "id": "in_1",
+        "object": "invoice",
+        "number": "ABCD-0001",
+        "created": 1727000000,
+        "period_start": 1726000000,
+        "period_end": 1727000000,
+        "amount_paid": 2900,
+        "currency": "usd",
+        "status": "paid",
+        "hosted_invoice_url": "https://invoice.test/in_1",
+        "invoice_pdf": "https://invoice.test/in_1/pdf",
+    }
+    monkeypatch.setattr("stripe.Invoice.list", lambda **kwargs: sdk_list(invoice))
     monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test")
 
     db = FakeDB(

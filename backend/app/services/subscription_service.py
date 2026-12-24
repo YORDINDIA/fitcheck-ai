@@ -29,6 +29,7 @@ from app.utils.db import (
     missing_rpc_log_hint,
     unwrap_rpc_bool,
 )
+from app.utils.stripe_payload import stripe_subscription_item, stripe_subscription_price_id
 from app.utils import maybe_single_data
 
 logger = get_context_logger(__name__)
@@ -459,7 +460,7 @@ class SubscriptionService:
     async def sync_stripe_subscription(
         cls,
         user_id: str,
-        stripe_subscription: object,
+        stripe_subscription: Dict[str, Any],
         db: Client,
         *,
         plan_type_hint: Optional[PlanType] = None,
@@ -467,15 +468,8 @@ class SubscriptionService:
         """Synchronize the local subscription from one Stripe subscription.
 
         Stripe is the source of truth for the price, status, period dates, and
-        cancellation flag. Webhooks can deliver either StripeObject instances
-        or plain dictionaries, so this deliberately uses the common mapping /
-        attribute surface.
+        cancellation flag. Takes the plain payload (``stripe_dict``).
         """
-        def value(obj: object, key: str, default=None):
-            if isinstance(obj, dict):
-                return obj.get(key, default)
-            return getattr(obj, key, default)
-
         def timestamp(value_to_parse) -> Optional[str]:
             if value_to_parse is None:
                 return None
@@ -484,21 +478,26 @@ class SubscriptionService:
             except (TypeError, ValueError, OSError):
                 return None
 
-        items = value(value(stripe_subscription, "items", {}), "data", []) or []
-        first_item = items[0] if items else None
-        price = value(first_item, "price", {}) if first_item else {}
-        price_id = price if isinstance(price, str) else value(price, "id")
+        def period(key: str) -> Optional[str]:
+            # API versions before 2025-03-31 report the period on the
+            # subscription, later ones on its items. API calls use the SDK's
+            # pinned version, webhooks the version set on the endpoint.
+            return timestamp(
+                stripe_subscription.get(key)
+                or stripe_subscription_item(stripe_subscription).get(key)
+            )
+
         # Stripe is authoritative: accept a plan only from the configured
         # price map. A changed/stale price must fail closed (raise below)
         # instead of granting a metadata-based entitlement. The minimal-payload
         # path (upgrade_to_pro) does not pass a hint.
-        plan_type = cls.stripe_price_plan_map().get(price_id)
+        plan_type = cls.stripe_price_plan_map().get(stripe_subscription_price_id(stripe_subscription))
         if plan_type is None:
             raise DatabaseError(
-                f"Stripe subscription {value(stripe_subscription, 'id', 'unknown')} has an unknown price; billing sync requires a configured price ID"
+                f"Stripe subscription {stripe_subscription.get('id', 'unknown')} has an unknown price; billing sync requires a configured price ID"
             )
 
-        stripe_status = str(value(stripe_subscription, "status", "active")).lower()
+        stripe_status = str(stripe_subscription.get("status", "active")).lower()
         status_map = {
             "active": SubscriptionStatus.ACTIVE,
             "trialing": SubscriptionStatus.TRIAL,
@@ -511,10 +510,8 @@ class SubscriptionService:
         }
         status = status_map.get(stripe_status, SubscriptionStatus.PAST_DUE)
         now = utcnow()
-        incoming_id = value(stripe_subscription, "id")
-        incoming_period_end = cls._parse_datetime(
-            timestamp(value(stripe_subscription, "current_period_end"))
-        )
+        incoming_id = stripe_subscription.get("id")
+        incoming_period_end = cls._parse_datetime(period("current_period_end"))
 
         # Stripe retries deliveries and does not guarantee ordering, so a
         # delayed snapshot can arrive after a newer one was already applied.
@@ -577,15 +574,15 @@ class SubscriptionService:
             # identities so a lapsed store marker can never lock the user out
             # of web checkout or let a stale store refund downgrade the row.
             "billing_provider": "stripe",
-            "stripe_customer_id": value(stripe_subscription, "customer"),
-            "stripe_subscription_id": value(stripe_subscription, "id"),
+            "stripe_customer_id": stripe_subscription.get("customer"),
+            "stripe_subscription_id": stripe_subscription.get("id"),
             "apple_original_transaction_id": None,
             "google_purchase_token": None,
             "google_order_id": None,
-            "current_period_start": timestamp(value(stripe_subscription, "current_period_start")) or now.isoformat(),
-            "current_period_end": timestamp(value(stripe_subscription, "current_period_end")),
-            "trial_end": timestamp(value(stripe_subscription, "trial_end")),
-            "cancel_at_period_end": bool(value(stripe_subscription, "cancel_at_period_end", False)),
+            "current_period_start": period("current_period_start") or now.isoformat(),
+            "current_period_end": period("current_period_end"),
+            "trial_end": timestamp(stripe_subscription.get("trial_end")),
+            "cancel_at_period_end": bool(stripe_subscription.get("cancel_at_period_end", False)),
             "updated_at": now.isoformat(),
         }
         # Write-time current-rail guard (A1-05): the read above is a snapshot,

@@ -394,8 +394,7 @@ async def test_checkout_reuses_an_existing_stripe_customer():
 
 @pytest.mark.asyncio
 async def test_checkout_reads_item_id_from_object_shaped_subscription():
-    """Stripe may return the retrieved subscription as a StripeObject rather
-    than a dict; the item-id extraction must handle both shapes."""
+    """The SDK returns the subscription as a StripeObject, which is not a dict."""
     db = _db_with_subscription(
         {
             "plan_type": "plus_monthly",
@@ -405,10 +404,8 @@ async def test_checkout_reads_item_id_from_object_shaped_subscription():
         }
     )
     request = CreateCheckoutRequest(plan_type=PlanType.PRO_MONTHLY)
-    from types import SimpleNamespace
-
-    retrieved = SimpleNamespace(
-        items=SimpleNamespace(data=[SimpleNamespace(id="si_obj")])
+    retrieved = stripe.Subscription.construct_from(
+        {"id": "sub_obj", "items": {"object": "list", "data": [{"id": "si_obj"}]}}, "sk_test"
     )
 
     with patch.multiple(settings, **_stripe_settings()), patch.object(

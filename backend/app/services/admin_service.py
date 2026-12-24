@@ -51,7 +51,7 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from app.core.config import settings
 from app.core.exceptions import (
@@ -66,6 +66,7 @@ from app.core.predicates import build_predicate
 from app.core import user_profile_cache
 from app.utils.db import execute_with_reconnect, maybe_single_data, safe_search_term
 from app.utils.datetime_util import parse_utc_datetime, utc_today, utcnow
+from app.utils.stripe_payload import stripe_dict, stripe_id
 
 # =============================================================================
 # Small shared helpers
@@ -1342,11 +1343,10 @@ async def refund_subscription(db: Any, user_id: str) -> Dict[str, Any]:
     A4-15/M3: the old implementation refunded the customer's MOST RECENT
     PaymentIntent with no subscription/date/amount filter, so a later
     unrelated purchase could be refunded instead of the subscription's own
-    charge. The charge is now resolved as: subscription latest_invoice ->
-    payment_intent (preferred), then the customer's most recent succeeded
-    intent/charge created within the subscription's lifetime window. The
-    refund amount/currency are taken from the resolved charge (refund <=
-    charged amount, no currency mixing, enforced by Stripe server-side too).
+    charge. The charge is now the newest succeeded payment on the
+    subscription's own invoices. The refund amount/currency are taken from
+    that payment (refund <= charged amount, no currency mixing, enforced by
+    Stripe server-side too).
 
     Raises ``BillingNotConfiguredError`` when Stripe is not configured and
     ``ValidationError`` when the subscription has no Stripe customer (e.g.
@@ -1370,8 +1370,7 @@ async def refund_subscription(db: Any, user_id: str) -> Dict[str, Any]:
             resource_type="subscription",
             resource_id=user_id,
         )
-    customer_id = sub_row.get("stripe_customer_id")
-    if not customer_id:
+    if not sub_row.get("stripe_customer_id"):
         raise ValidationError(
             message="Subscription has no Stripe customer; only Stripe-billed rows are refundable here",
             details={"user_id": user_id, "billing_provider": sub_row.get("billing_provider")},
@@ -1382,61 +1381,36 @@ async def refund_subscription(db: Any, user_id: str) -> Dict[str, Any]:
 
         stripe.api_key = settings.STRIPE_SECRET_KEY
 
-        def _create_refund(
-            *,
-            payment_intent: Optional[str] = None,
-            charge: Optional[str] = None,
-            amount: Optional[int] = None,
-            currency: Optional[str] = None,
-        ) -> Dict[str, Any]:
+        def _create_refund(intent: Dict[str, Any]) -> Dict[str, Any]:
             """Create a refund, idempotently.
 
-            Reuses an existing succeeded/pending refund for the same intent or
-            charge instead of calling Refund.create again — Stripe rejects the
+            Reuses an existing succeeded/pending refund for the same intent
+            instead of calling Refund.create again — Stripe rejects the
             duplicate with InvalidRequestError, which used to surface as a 500.
             """
-            list_kwargs: Dict[str, Any] = {"limit": 1}
-            if payment_intent:
-                list_kwargs["payment_intent"] = payment_intent
-            if charge:
-                list_kwargs["charge"] = charge
-            existing = stripe.Refund.list(**list_kwargs)
-            if existing and existing.data:
-                refund = existing.data[0]
-                if refund.status in ("succeeded", "pending"):
-                    return {
-                        "refund_id": refund.id,
-                        "payment_intent": payment_intent,
-                        "charge_id": charge or getattr(refund, "charge", None),
-                        "amount": refund.amount,
-                        "currency": refund.currency,
-                        "status": refund.status,
-                    }
-            refund_kwargs: Dict[str, Any] = {}
-            if payment_intent:
-                refund_kwargs["payment_intent"] = payment_intent
-            if charge:
-                refund_kwargs["charge"] = charge
-            # Amount/currency sanity: refund exactly the resolved charge's
-            # amount and currency (refund <= charged, no currency mixing).
-            if amount is not None:
-                refund_kwargs["amount"] = amount
-            if currency:
-                refund_kwargs["currency"] = currency
-            refund = stripe.Refund.create(**refund_kwargs)
+            existing = stripe_dict(stripe.Refund.list(payment_intent=intent["id"], limit=1))
+            refund = next(iter(existing["data"]), None)
+            if refund is None or refund["status"] not in ("succeeded", "pending"):
+                # Amount/currency sanity: refund exactly the resolved payment's
+                # amount and currency (refund <= charged, no currency mixing).
+                refund = stripe_dict(
+                    stripe.Refund.create(
+                        payment_intent=intent["id"],
+                        amount=intent["amount"],
+                        currency=intent["currency"],
+                    )
+                )
             return {
-                "refund_id": refund.id,
-                "payment_intent": payment_intent,
-                "charge_id": charge or getattr(refund, "charge", None),
-                "amount": refund.amount,
-                "currency": refund.currency,
-                "status": refund.status,
+                "refund_id": refund["id"],
+                "payment_intent": intent["id"],
+                "charge_id": refund.get("charge"),
+                "amount": refund["amount"],
+                "currency": refund["currency"],
+                "status": refund["status"],
             }
 
-        def _resolve_charge() -> Tuple[Optional[str], Optional[str], Optional[int], Optional[str]]:
-            """Resolve the subscription's own charge.
-
-            Returns (payment_intent_id, charge_id, amount, currency).
+        def _resolve_payment_intent() -> Dict[str, Any]:
+            """The newest succeeded payment on the subscription's own invoices.
 
             The subscription's own Stripe association is the ONLY thing that
             may be refunded here: a customer-level "most recent succeeded
@@ -1447,122 +1421,52 @@ async def refund_subscription(db: Any, user_id: str) -> Dict[str, Any]:
             function fails closed (raises) instead of refunding anything.
             """
             subscription_id = sub_row.get("stripe_subscription_id")
-            if subscription_id:
-                try:
-                    subscription = stripe.Subscription.retrieve(
-                        subscription_id,
-                        expand=["latest_invoice.payment_intent"],
-                    )
-                    latest_invoice = getattr(subscription, "latest_invoice", None)
-                    if isinstance(latest_invoice, dict):
-                        intent = latest_invoice.get("payment_intent")
-                        if isinstance(intent, dict) and intent.get("id"):
-                            if intent.get("status") == "succeeded":
-                                return (
-                                    intent["id"],
-                                    None,
-                                    intent.get("amount"),
-                                    intent.get("currency"),
-                                )
-                except stripe.error.StripeError:
-                    # The subscription may be gone (deleted after churn);
-                    # recover its own charge through the invoice list before
-                    # giving up — never fall through to a customer-wide lookup.
-                    pass
-                try:
-                    invoices = stripe.Invoice.list(
-                        subscription=subscription_id,
-                        limit=5,
-                    )
-                    for invoice in invoices.data:
-                        intent = getattr(invoice, "payment_intent", None)
-                        # Stripe objects are attribute-access; plain dicts
-                        # appear when the list came from a cached/JSON shape.
-                        if isinstance(intent, str) and intent:
-                            # Payment intent expanded on a previous fetch may
-                            # come back as a plain id on this one; resolve it.
-                            try:
-                                resolved = stripe.PaymentIntent.retrieve(intent)
-                            except stripe.error.StripeError:
-                                continue
-                            if resolved.get("status") == "succeeded":
-                                return (
-                                    resolved.get("id"),
-                                    None,
-                                    resolved.get("amount"),
-                                    resolved.get("currency"),
-                                )
-                            continue
-                        if isinstance(intent, dict):
-                            intent_id = intent.get("id")
-                            intent_status = intent.get("status")
-                            intent_amount = intent.get("amount")
-                            intent_currency = intent.get("currency")
-                        else:
-                            intent_id = getattr(intent, "id", None)
-                            intent_status = getattr(intent, "status", None)
-                            intent_amount = getattr(intent, "amount", None)
-                            intent_currency = getattr(intent, "currency", None)
-                        if intent_id and intent_status == "succeeded":
-                            return (
-                                intent_id,
-                                None,
-                                intent_amount,
-                                intent_currency,
-                            )
-                except stripe.error.StripeError as exc:
-                    raise NotFoundError(
-                        message="Could not recover the Stripe subscription's own "
-                        "charge to refund; refusing to guess at a customer-level "
-                        "charge (a later unrelated purchase could be refunded "
-                        "instead)",
-                        resource_type="stripe_subscription",
-                        resource_id=subscription_id,
-                    ) from exc
-
-                # Subscription exists but no succeeded charge was recoverable.
+            if not subscription_id:
                 raise NotFoundError(
-                    message="No succeeded charge found for this Stripe "
-                    "subscription to refund; refusing to refund an unrelated "
-                    "customer charge instead",
+                    message="This subscription has no Stripe subscription link, so "
+                    "its own charge cannot be identified for a refund; refusing "
+                    "to refund a customer-level charge that may be unrelated",
+                    resource_type="subscription",
+                    resource_id=user_id,
+                )
+            try:
+                # Newest first, and still available after the subscription is
+                # gone. The SDK's pinned API version (2025-03-31 and later)
+                # links payments through `payments`, not `payment_intent`.
+                invoices = stripe_dict(
+                    stripe.Invoice.list(
+                        subscription=subscription_id, limit=5, expand=["data.payments"]
+                    )
+                )
+            except stripe.error.StripeError as exc:
+                raise NotFoundError(
+                    message="Could not recover the Stripe subscription's own "
+                    "charge to refund; refusing to guess at a customer-level "
+                    "charge (a later unrelated purchase could be refunded "
+                    "instead)",
                     resource_type="stripe_subscription",
                     resource_id=subscription_id,
-                )
-
-            # No Stripe association on the row: the subscription's own charge
-            # cannot be identified, so fail closed. The old behavior refunded
-            # the customer's most recent succeeded charge, which could be a
-            # purchase unrelated to this subscription.
+                ) from exc
+            for invoice in invoices["data"]:
+                for invoice_payment in (invoice.get("payments") or {}).get("data") or []:
+                    intent_id = stripe_id(invoice_payment["payment"].get("payment_intent"))
+                    if not intent_id:
+                        continue
+                    # An unreadable payment is not an unpaid one: moving on to
+                    # an older invoice would refund the wrong period.
+                    intent = stripe_dict(stripe.PaymentIntent.retrieve(intent_id))
+                    if intent["status"] == "succeeded" and intent["amount"]:
+                        return intent
             raise NotFoundError(
-                message="This subscription has no Stripe subscription link, so "
-                "its own charge cannot be identified for a refund; refusing "
-                "to refund a customer-level charge that may be unrelated",
-                resource_type="subscription",
-                resource_id=user_id,
+                message="No succeeded charge found for this Stripe "
+                "subscription to refund; refusing to refund an unrelated "
+                "customer charge instead",
+                resource_type="stripe_subscription",
+                resource_id=subscription_id,
             )
 
         try:
-            payment_intent, charge, amount, currency = _resolve_charge()
-            if not payment_intent and not charge:
-                raise NotFoundError(
-                    message="No charge found for this Stripe customer to refund",
-                    resource_type="stripe_customer",
-                    resource_id=customer_id,
-                )
-            # Amount sanity check: a zero/absent amount means nothing was
-            # ever charged (uncaptured/voided) and there is nothing to refund.
-            if amount is None or amount <= 0:
-                raise NotFoundError(
-                    message="No payable charge found for this Stripe customer to refund",
-                    resource_type="stripe_customer",
-                    resource_id=customer_id,
-                )
-            return _create_refund(
-                payment_intent=payment_intent,
-                charge=charge,
-                amount=amount,
-                currency=currency,
-            )
+            return _create_refund(_resolve_payment_intent())
         except stripe.error.StripeError as exc:
             # StripeError is not a FitCheckException; without this mapping the
             # catch-all handler turns e.g. an already-refunded InvalidRequestError

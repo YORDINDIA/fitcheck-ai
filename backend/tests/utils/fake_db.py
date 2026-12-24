@@ -55,6 +55,10 @@ UNIQUE_KEYS: Dict[str, Tuple[str, ...]] = {
     "referral_redemptions": ("referred_user_id",),
     # 005_waitlist.sql: waitlist_email_unique UNIQUE (email)
     "waitlist": ("email",),
+    # 022 / 030: webhook ledgers, keyed by the provider's own event ID
+    "stripe_webhook_events": ("event_id",),
+    "apple_iap_events": ("notification_id",),
+    "google_rtdn_events": ("message_id",),
 }
 
 

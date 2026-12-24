@@ -45,6 +45,7 @@ from app.services.admin_service import _iap_item, _page_range, plan_display_amou
 from app.services.storage_service import StorageService
 from app.utils.datetime_util import parse_utc_datetime
 from app.utils.db import execute_with_reconnect, maybe_single_data
+from app.utils.stripe_payload import stripe_dict
 
 logger = logging.getLogger(__name__)
 
@@ -996,24 +997,19 @@ async def get_user_generation(
 # ---------------------------------------------------------------------------
 
 
-def _invoice_item(invoice: Any) -> Dict[str, Any]:
-    """Attribute- or dict-access one Stripe invoice into a stable dict."""
-    def _get(name: str) -> Any:
-        if isinstance(invoice, dict):
-            return invoice.get(name)
-        return getattr(invoice, name, None)
-
+def _invoice_item(invoice: Dict[str, Any]) -> Dict[str, Any]:
+    """The invoice fields the console shows."""
     return {
-        "id": _get("id"),
-        "number": _get("number"),
-        "created": _stripe_ts(_get("created")),
-        "period_start": _stripe_ts(_get("period_start")),
-        "period_end": _stripe_ts(_get("period_end")),
-        "amount_paid": _get("amount_paid"),
-        "currency": _get("currency"),
-        "status": _get("status"),
-        "hosted_invoice_url": _get("hosted_invoice_url"),
-        "invoice_pdf": _get("invoice_pdf"),
+        "id": invoice.get("id"),
+        "number": invoice.get("number"),
+        "created": _stripe_ts(invoice.get("created")),
+        "period_start": _stripe_ts(invoice.get("period_start")),
+        "period_end": _stripe_ts(invoice.get("period_end")),
+        "amount_paid": invoice.get("amount_paid"),
+        "currency": invoice.get("currency"),
+        "status": invoice.get("status"),
+        "hosted_invoice_url": invoice.get("hosted_invoice_url"),
+        "invoice_pdf": invoice.get("invoice_pdf"),
     }
 
 
@@ -1065,11 +1061,11 @@ async def get_user_billing(
             import stripe  # local import: stripe is only needed on this path
 
             stripe.api_key = settings.STRIPE_SECRET_KEY
-            return stripe.Invoice.list(customer=customer_id, limit=12)
+            return stripe_dict(stripe.Invoice.list(customer=customer_id, limit=12))
 
         try:
             result = await asyncio.to_thread(_list_invoices)
-            invoices = [_invoice_item(invoice) for invoice in getattr(result, "data", []) or []]
+            invoices = [_invoice_item(invoice) for invoice in result["data"]]
         except Exception as exc:
             _swallow("admin.user_billing.invoices", exc)
             invoices = []
