@@ -1,6 +1,6 @@
 # Admin console
 
-Last updated: 2026-09-18
+Last updated: 2026-12-24
 
 Internal admin console for FitCheck AI founder + ops/content/support staff,
 under `admin/`. A React 19 SPA deployed to `admin.fitcheckaiapp.com`, separate
@@ -113,9 +113,28 @@ from `GET /api/v1/admin/me`.
 - Tokens: bearer JWT from Supabase; 401 → silent refresh → retry once →
   logout with `returnTo` (session store). End-to-end refresh verification is
   still pending the hardening wave (see `../admin/README.md`).
+- Tokens are dropped only when the server refuses the session (401/403). When
+  `/admin/me` or the refresh call fails for another reason (network, 5xx, 429),
+  the tokens stay, and the route guard shows an error with "Try again" and
+  "Sign in again". A failed sign-in clears the pair it stored itself, never one
+  from another tab.
+- Tabs share the stored tokens. A refusal only ends the session it was given to:
+  when another tab has stored a new pair meanwhile, the page checks that pair.
+  A sign-out or another admin's sign-in in one tab makes the others check the
+  session again at once (`storage` event). The query cache is emptied whenever
+  the signed-in admin changes or signs out.
+- Idle: a warning toast at 25 minutes of each idle period, sign-out at 30
+  minutes. The session store owns the sign-out.
 - CORS: `https://admin.fitcheckaiapp.com` + `http://localhost:5173` are in the
   backend's `BACKEND_CORS_ORIGINS` defaults (`backend/app/core/config.py`);
   no wildcard.
+
+## CSV exports
+
+`shared/lib/csv.ts` builds every client-side export. Text that a spreadsheet
+would run as a formula (it starts with `=`, `+`, `-` or `@` after optional
+whitespace, or with a tab or line break) gets a leading apostrophe, the same
+rule as `_safe_csv_cell` in the backend's gift export. Numbers stay numeric.
 
 ## RBAC contract
 

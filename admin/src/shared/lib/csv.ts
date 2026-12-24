@@ -1,7 +1,8 @@
 /**
  * Client-side CSV export (spec §4: audit log, tables). Emits a UTF-8 BOM so
- * Excel opens accented characters correctly, quotes every cell per RFC 4180,
- * and escapes embedded quotes by doubling them.
+ * Excel opens accented characters correctly, and quotes cells per RFC 4180
+ * where they hold a quote, comma or line break. Text that a spreadsheet would
+ * run as a formula is prefixed with an apostrophe.
  */
 
 export interface CsvColumn<T> {
@@ -11,11 +12,12 @@ export interface CsvColumn<T> {
   value: (row: T) => string | number | boolean | null | undefined
 }
 
+/** Same rule as `_safe_csv_cell` in backend/app/services/admin_gift_service.py. */
+const FORMULA_START = /^(?:[ \t\r\n]*[=+\-@]|[\t\r\n])/
+
 function escapeCell(value: string): string {
-  if (/[",\n\r]/.test(value)) {
-    return `"${value.replaceAll('"', '""')}"`
-  }
-  return value
+  const safe = FORMULA_START.test(value) ? `'${value}` : value
+  return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
 }
 
 /** Build a CSV document string from rows + column definitions. */
@@ -27,7 +29,7 @@ export function buildCsv<T>(rows: readonly T[], columns: readonly CsvColumn<T>[]
         .map((c) => {
           const value = c.value(row)
           if (value === null || value === undefined) return ''
-          return escapeCell(String(value))
+          return typeof value === 'string' ? escapeCell(value) : String(value)
         })
         .join(','),
     )

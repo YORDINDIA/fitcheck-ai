@@ -42,6 +42,14 @@ export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError
 }
 
+/**
+ * True when the server refused the session itself. Everything else (network
+ * failure, 5xx, 429) says nothing about the tokens, so they must be kept.
+ */
+export function isSessionRejected(error: ApiError): boolean {
+  return error.status === 401 || error.status === 403
+}
+
 export const NETWORK_ERROR_CODE = 'NETWORK_ERROR'
 export const PARSE_ERROR_CODE = 'PARSE_ERROR'
 export const PERMISSION_DENIED_CODE = 'PERMISSION_DENIED'

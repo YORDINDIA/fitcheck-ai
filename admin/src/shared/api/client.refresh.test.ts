@@ -172,14 +172,67 @@ describe('client silent token refresh', () => {
     window.removeEventListener('session:unauthorized', unauthorizedSpy)
   })
 
-  it('refreshAccessToken resolves false for a malformed refresh envelope', async () => {
+  it.each([0, 429, 500, 503])(
+    'a refresh that fails with %s keeps the session and can be tried again',
+    async (status) => {
+      let refreshCalls = 0
+      server.use(
+        http.get('*/api/v1/admin/me', ({ request }) =>
+          request.headers.get('authorization') === 'Bearer refreshed-access-token'
+            ? HttpResponse.json(mePayload)
+            : unauthorized(),
+        ),
+        http.post('*/api/v1/auth/refresh', () => {
+          refreshCalls += 1
+          if (refreshCalls > 1) return refreshOk()
+          return status === 0
+            ? HttpResponse.error()
+            : HttpResponse.json({ error: 'Down', code: 'INTERNAL_ERROR' }, { status })
+        }),
+      )
+      const unauthorizedSpy = vi.fn()
+      window.addEventListener('session:unauthorized', unauthorizedSpy)
+      const tokens = { access_token: 'stale', refresh_token: `transient-${status}` }
+      setTokens(tokens)
+
+      await expect(apiGet<MeResponse>('/api/v1/admin/me')).rejects.toMatchObject({ status })
+      expect(unauthorizedSpy).not.toHaveBeenCalled()
+      expect(getTokens()).toEqual(tokens)
+
+      await expect(apiGet<MeResponse>('/api/v1/admin/me')).resolves.toMatchObject({
+        role: 'super_admin',
+      })
+      window.removeEventListener('session:unauthorized', unauthorizedSpy)
+    },
+  )
+
+  it('a 401 without tokens does not stop later refreshes', async () => {
+    server.use(
+      http.get('*/api/v1/admin/me', ({ request }) =>
+        request.headers.get('authorization') === 'Bearer refreshed-access-token'
+          ? HttpResponse.json(mePayload)
+          : unauthorized(),
+      ),
+      http.post('*/api/v1/auth/refresh', () => refreshOk()),
+    )
+    // E.g. a request still in flight when the user signs out…
+    await expect(apiGet<MeResponse>('/api/v1/admin/me')).rejects.toMatchObject({ status: 401 })
+
+    // …then the same page signs in again and that access token expires.
+    setTokens({ access_token: 'expired', refresh_token: 'second-login-refresh-token' })
+    await expect(apiGet<MeResponse>('/api/v1/admin/me')).resolves.toMatchObject({
+      role: 'super_admin',
+    })
+  })
+
+  it('refreshAccessToken rejects a malformed envelope without touching the tokens', async () => {
     server.use(
       http.post('*/api/v1/auth/refresh', () =>
         HttpResponse.json({ data: { access_token: 'only-access' }, message: 'OK' }),
       ),
     )
     setTokens({ access_token: 'stale', refresh_token: 'valid-refresh-token' })
-    await expect(refreshAccessToken()).resolves.toBe(false)
+    await expect(refreshAccessToken()).rejects.toMatchObject({ code: 'PARSE_ERROR' })
     // Tokens must NOT be overwritten with a partial envelope.
     expect(getTokens()?.access_token).toBe('stale')
   })

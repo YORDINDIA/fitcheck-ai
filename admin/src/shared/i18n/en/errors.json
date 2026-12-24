@@ -27,6 +27,11 @@
     "title": "Page not found",
     "message": "The page you're looking for doesn't exist or has moved."
   },
+  "sessionUnavailable": {
+    "title": "Could not check your session",
+    "message": "The server could not confirm your session. You have not been signed out. Try again in a moment.",
+    "signInAgain": "Sign in again"
+  },
   "sessionExpired": "Your session has expired. Please sign in again.",
   "retry": "Try again",
   "correlationId": "Reference",
