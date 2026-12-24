@@ -408,7 +408,7 @@ async def register(
                     "avatar_url": None,
                     "gender": None,
                     "is_active": True,
-                    "email_verified": False,
+                    "email_verified": email_verified,
                     "created_at": profile_payload.get("created_at"),
                 },
                 "access_token": session.access_token if session else "",
@@ -617,9 +617,8 @@ async def _revoke_supabase_session(access_token: str) -> None:
 
     Supabase's logout endpoint invalidates the session (and therefore its
     refresh token) for the Bearer access token. This is the only way a
-    stateless backend — whose anon client holds no stored session — can
-    revoke the refresh token; ``anon_db.auth.sign_out()`` alone is a no-op
-    on such a client.
+    stateless backend, which keeps no Supabase session between requests, can
+    revoke the refresh token.
     """
     async with httpx.AsyncClient(timeout=10) as client:
         await client.post(
@@ -635,24 +634,18 @@ async def _revoke_supabase_session(access_token: str) -> None:
 async def logout(
     request: Optional[LogoutRequest] = None,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    anon_db: Client = Depends(get_anon_db),
 ):
     """
     Logout user by invalidating the session.
 
     With a Bearer access token, POSTs to Supabase /auth/v1/logout so the
-    session's refresh token is revoked server-side. Without one, falls back
-    to the legacy best-effort sign_out() on the anon client. Always
-    best-effort: a failure is logged and 204 is still returned — the client
-    discards its tokens regardless.
+    session's refresh token is revoked server-side. Without one there is
+    nothing to revoke. Always best-effort: a failure is logged and 204 is
+    still returned — the client discards its tokens regardless.
     """
     try:
-        access_token = credentials.credentials if credentials else None
-        if access_token:
-            await _revoke_supabase_session(access_token)
-        else:
-            # Legacy best-effort path for callers that send no token.
-            anon_db.auth.sign_out()
+        if credentials:
+            await _revoke_supabase_session(credentials.credentials)
     except Exception as e:
         logger.warning("Logout error (best-effort)", error=str(e))
         # Best-effort: client should still discard tokens.
@@ -732,7 +725,7 @@ async def reset_password(
             anon_db.auth.reset_password_for_email(
                 reset_request.email,
                 {
-                    "redirectUrl": f"{settings.FRONTEND_URL.rstrip('/')}/auth/reset-password"
+                    "redirect_to": f"{settings.FRONTEND_URL.rstrip('/')}/auth/reset-password"
                 }
             )
             logger.info("Password reset email requested", email=reset_request.email)
@@ -759,10 +752,10 @@ async def confirm_reset_password(
     try:
         if request.access_token and request.refresh_token:
             # Set a temporary session from the recovery link.
-            anon_db.auth.set_session(request.access_token, request.refresh_token)
+            recovery = anon_db.auth.set_session(request.access_token, request.refresh_token)
         elif request.token:
             # OTP-based verification (if using token-based recovery flows)
-            anon_db.auth.verify_otp({"token": request.token, "type": "recovery"})
+            recovery = anon_db.auth.verify_otp({"token": request.token, "type": "recovery"})
         else:
             raise ValidationError(
                 "Missing recovery session. Provide access_token + refresh_token from the reset link.",
@@ -771,17 +764,11 @@ async def confirm_reset_password(
 
         anon_db.auth.update_user({"password": request.new_password})
         # A password change must invalidate EVERY session the user holds, not
-        # just the recovery one (A1-15). The anon client has no stored
-        # session, so the legacy sign_out() is a no-op; the service-role
-        # admin API revokes the user's session globally using the recovery
-        # access token. Best-effort: the reset itself already succeeded.
+        # just the recovery one (A1-15). The token comes from the session
+        # Supabase returned, because an expired link was refreshed above.
+        # Best-effort: the reset itself already succeeded.
         try:
-            client = SupabaseDB.get_service_client()
-            if request.access_token:
-                client.auth.admin.sign_out(jwt=request.access_token, scope="global")
-            else:
-                # OTP variant has no user JWT; fall back to the legacy call.
-                anon_db.auth.sign_out()
+            anon_db.auth.admin.sign_out(jwt=recovery.session.access_token, scope="global")
         except Exception:
             logger.warning(
                 "Could not revoke sessions after password reset (best-effort)",

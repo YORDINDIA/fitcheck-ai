@@ -833,12 +833,12 @@ async def test_login_rate_limited():
 
 
 @pytest.mark.asyncio
-async def test_logout_revokes_session_via_supabase(monkeypatch, anon_db):
+async def test_logout_revokes_session_via_supabase(monkeypatch):
     client = _FakeAsyncClient()
     monkeypatch.setattr(auth_module.httpx, "AsyncClient", lambda *a, **k: client)
 
     result = await auth_module.logout(
-        credentials=bearer_credentials("tok-123"), anon_db=anon_db
+        credentials=bearer_credentials("tok-123")
     )
 
     assert result is None
@@ -849,30 +849,13 @@ async def test_logout_revokes_session_via_supabase(monkeypatch, anon_db):
 
 
 @pytest.mark.asyncio
-async def test_logout_without_token_signs_out(anon_db):
-    result = await auth_module.logout(request=None, credentials=None, anon_db=anon_db)
-
-    assert result is None
-    anon_db.auth.sign_out.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_logout_revocation_failure_is_best_effort(monkeypatch, anon_db):
+async def test_logout_revocation_failure_is_best_effort(monkeypatch):
     client = _FakeAsyncClient(error=RuntimeError("network down"))
     monkeypatch.setattr(auth_module.httpx, "AsyncClient", lambda *a, **k: client)
 
     result = await auth_module.logout(
-        credentials=bearer_credentials("tok-123"), anon_db=anon_db
+        credentials=bearer_credentials("tok-123")
     )
-
-    assert result is None
-
-
-@pytest.mark.asyncio
-async def test_logout_sign_out_failure_is_best_effort(anon_db):
-    anon_db.auth.sign_out.side_effect = RuntimeError("no session")
-
-    result = await auth_module.logout(request=None, credentials=None, anon_db=anon_db)
 
     assert result is None
 
@@ -984,11 +967,10 @@ async def test_reset_password_failure_still_hides_enumeration(anon_db):
 
 
 @pytest.mark.asyncio
-async def test_confirm_reset_password_with_session_tokens(anon_db, monkeypatch):
-    """A1-15: after the reset, ALL sessions are revoked globally via the
-    service-role admin API using the recovery access token."""
-    admin_client = Mock()
-    monkeypatch.setattr(auth_module.SupabaseDB, "get_service_client", staticmethod(lambda: admin_client))
+async def test_confirm_reset_password_with_session_tokens(anon_db):
+    """A1-15: after the reset, ALL sessions are revoked globally with the
+    access token of the recovery session."""
+    anon_db.auth.set_session.return_value.session.access_token = "at"
     result = await auth_module.confirm_reset_password(
         auth_module.ConfirmResetRequest(access_token="at", refresh_token="rt", new_password="Str0ng!Pass"),
         anon_db=anon_db,
@@ -997,7 +979,7 @@ async def test_confirm_reset_password_with_session_tokens(anon_db, monkeypatch):
     assert result["message"] == "Password has been reset successfully"
     anon_db.auth.set_session.assert_called_once_with("at", "rt")
     anon_db.auth.update_user.assert_called_once_with({"password": "Str0ng!Pass"})
-    admin_client.auth.admin.sign_out.assert_called_once_with(jwt="at", scope="global")
+    anon_db.auth.admin.sign_out.assert_called_once_with(jwt="at", scope="global")
 
 
 @pytest.mark.asyncio
@@ -1022,12 +1004,10 @@ async def test_confirm_reset_password_missing_recovery_session():
 
 
 @pytest.mark.asyncio
-async def test_confirm_reset_password_sign_out_failure_is_best_effort(anon_db, monkeypatch):
+async def test_confirm_reset_password_sign_out_failure_is_best_effort(anon_db):
     """A1-15: session revocation is best-effort — the reset itself succeeds
     even when the admin sign-out call fails."""
-    admin_client = Mock()
-    admin_client.auth.admin.sign_out.side_effect = RuntimeError("admin down")
-    monkeypatch.setattr(auth_module.SupabaseDB, "get_service_client", staticmethod(lambda: admin_client))
+    anon_db.auth.admin.sign_out.side_effect = RuntimeError("admin down")
 
     result = await auth_module.confirm_reset_password(
         auth_module.ConfirmResetRequest(access_token="at", refresh_token="rt", new_password="Str0ng!Pass"),

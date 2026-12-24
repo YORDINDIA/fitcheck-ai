@@ -72,9 +72,9 @@ reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
   one connection and that race cannot happen; the 15 s read timeout stops a
   stalled request from pinning a worker for two minutes. `rebuild_service_client`
   closes the superseded **service** transport and coalesces rebuilds within 2 s
-  (a failure wave used to stampede `create_client`); the anon singleton is reset
-  but its pool is left open, because anon auth calls are not retried and closing
-  under them would turn a recoverable blip into a sign-in 500. A **pool timeout**
+  (a failure wave used to stampede `create_client`); the auth pool is dropped too
+  but closed only after in-flight calls drain, because auth calls are not retried
+  and closing under them would turn a recoverable blip into a sign-in 500. A **pool timeout**
   retries on the same client, since a busy pool is not a dead pool. Write
   contract: anything wrapped
   in `execute_with_reconnect` must be read-only, an upsert-on-PK (client-minted
@@ -123,7 +123,10 @@ reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
   or preference goes back to its default. Send `[]` to clear item tags. Reads
   replace a stored NULL with the default of the read model; a required field has
   none and stays NULL (`fill_nulls`).
-- `get_service_client()` for elevated route work; `get_client()` for some auth flows.
+- `get_service_client()` for elevated route work. `get_auth_client()` (dependency
+  `get_anon_db`) builds a **new** publishable-key client for each auth request,
+  because the SDK keeps the signed-in session on the client object; only the httpx
+  pool is shared. Never sign a user in on a client that outlives the request.
 - Migrations: `backend/db/supabase/migrations/` (baseline `001_full_schema.sql`).
 - Generated overview: `docs/generated/db-schema.md`.
 - Model notes: `docs/references/data-models.md`.

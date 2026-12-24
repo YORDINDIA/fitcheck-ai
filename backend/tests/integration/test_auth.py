@@ -551,7 +551,7 @@ async def test_unknown_kid_retries_jwks_exactly_once():
 async def test_logout_with_access_token_posts_to_supabase_logout(monkeypatch):
     """With a Bearer access token the backend must POST to Supabase
     /auth/v1/logout so the session's refresh token is revoked server-side
-    (regression: sign_out() on the session-less anon client revoked nothing)."""
+    (regression: sign_out() on a client without a session revoked nothing)."""
     calls: list[dict] = []
 
     async def mock_post(self, url, headers=None, **kwargs):
@@ -559,28 +559,14 @@ async def test_logout_with_access_token_posts_to_supabase_logout(monkeypatch):
         return httpx.Response(204)
 
     monkeypatch.setattr(httpx.AsyncClient, "post", mock_post, raising=True)
-    anon_db = Mock()
 
-    result = await logout(request=None, credentials=_credentials("access-tok"), anon_db=anon_db)
+    result = await logout(request=None, credentials=_credentials("access-tok"))
 
     assert result is None
     assert len(calls) == 1
     assert calls[0]["url"].rstrip("/").endswith("/auth/v1/logout")
     assert calls[0]["headers"]["Authorization"] == "Bearer access-tok"
     assert calls[0]["headers"]["apikey"] == settings.SUPABASE_PUBLISHABLE_KEY
-    # The token path must not fall back to the (no-op) anon sign_out.
-    anon_db.auth.sign_out.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_logout_without_access_token_keeps_legacy_sign_out():
-    """No Bearer token: keep the existing best-effort sign_out() behavior."""
-    anon_db = Mock()
-
-    result = await logout(request=None, credentials=None, anon_db=anon_db)
-
-    assert result is None
-    anon_db.auth.sign_out.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -592,6 +578,6 @@ async def test_logout_is_best_effort_when_supabase_call_fails(monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "post", mock_post, raising=True)
 
-    result = await logout(request=None, credentials=_credentials("access-tok"), anon_db=Mock())
+    result = await logout(request=None, credentials=_credentials("access-tok"))
 
     assert result is None

@@ -591,7 +591,6 @@ def test_rebuild_service_client_shares_one_client_across_a_failure_wave(monkeypa
     monkeypatch.setattr("app.db.connection.settings.SUPABASE_URL", "https://x.supabase.co")
     monkeypatch.setattr("app.db.connection.settings.SUPABASE_SECRET_KEY", "secret")
     monkeypatch.setattr(SupabaseDB, "_service_instance", None)
-    monkeypatch.setattr(SupabaseDB, "_instance", None)
 
     dead = SupabaseDB.get_service_client()
     assert len(created) == 1
@@ -617,7 +616,6 @@ def test_rebuild_service_client_without_stale_always_rebuilds(monkeypatch):
     monkeypatch.setattr("app.db.connection.settings.SUPABASE_URL", "https://x.supabase.co")
     monkeypatch.setattr("app.db.connection.settings.SUPABASE_SECRET_KEY", "secret")
     monkeypatch.setattr(SupabaseDB, "_service_instance", None)
-    monkeypatch.setattr(SupabaseDB, "_instance", None)
 
     SupabaseDB.rebuild_service_client()
     SupabaseDB.rebuild_service_client()

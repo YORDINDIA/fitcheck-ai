@@ -1,7 +1,7 @@
 """Residual branch coverage for app.db.connection.
 
 Sibling test_db_connection_retry.py exercises the reconnect wrappers; this
-file covers the singleton client creation branches (including the missing-
+file covers the client creation branches (including the missing-
 credentials guards), reset, the already-rebuilt path of
 rebuild_service_client, and the three async dependency helpers.
 """
@@ -27,25 +27,22 @@ def _env(monkeypatch):
     monkeypatch.setattr(connection.settings, "SUPABASE_SECRET_KEY", "service-key")
 
 
-def test_get_client_creates_singleton(monkeypatch):
+def test_auth_clients_are_separate_but_share_one_transport(monkeypatch):
     _env(monkeypatch)
-    client = Mock()
-    monkeypatch.setattr(connection, "create_client", Mock(return_value=client))
-    assert SupabaseDB.get_client() is client
-    assert SupabaseDB.get_client() is client  # cached
-    connection.create_client.assert_called_once()
-    args, kwargs = connection.create_client.call_args
-    assert args == ("https://proj.supabase.co", "anon-key")
-    # The transport is injected through SyncClientOptions (the HTTP/1.1 fix
-    # for the 2026-09-17 h2 state race - see test_db_client_transport.py).
-    assert kwargs["options"].httpx_client is not None
+    monkeypatch.setattr(connection, "create_client", Mock(side_effect=lambda *a, **k: Mock()))
+    assert SupabaseDB.get_auth_client() is not SupabaseDB.get_auth_client()
+    first, second = connection.create_client.call_args_list
+    assert first.args == second.args == ("https://proj.supabase.co", "anon-key")
+    transport = first.kwargs["options"].httpx_client
+    assert transport is not None
+    assert second.kwargs["options"].httpx_client is transport
 
 
-def test_get_client_missing_credentials_raises(monkeypatch):
+def test_get_auth_client_missing_credentials_raises(monkeypatch):
     monkeypatch.setattr(connection.settings, "SUPABASE_URL", "")
     monkeypatch.setattr(connection.settings, "SUPABASE_PUBLISHABLE_KEY", "")
     with pytest.raises(ValueError, match="must be set"):
-        SupabaseDB.get_client()
+        SupabaseDB.get_auth_client()
 
 
 def test_get_service_client_creates_singleton(monkeypatch):
@@ -85,8 +82,7 @@ def test_rebuild_service_client_recreates(monkeypatch):
     rebuilt = SupabaseDB.rebuild_service_client(stale=None)
     assert rebuilt is fresh
     assert SupabaseDB._service_instance is fresh
-    # Both singletons were dropped by the rebuild.
-    assert SupabaseDB._instance is None
+    assert SupabaseDB._auth_http is None
 
 
 def test_rebuild_service_client_missing_credentials_raises(monkeypatch):

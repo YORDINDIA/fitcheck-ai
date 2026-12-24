@@ -447,10 +447,9 @@ Returns JWT tokens and user data.
 Logout user by invalidating the session.
 
 With a Bearer access token, POSTs to Supabase /auth/v1/logout so the
-session's refresh token is revoked server-side. Without one, falls back
-to the legacy best-effort sign_out() on the anon client. Always
-best-effort: a failure is logged and 204 is still returned — the client
-discards its tokens regardless.
+session's refresh token is revoked server-side. Without one there is
+nothing to revoke. Always best-effort: a failure is logged and 204 is
+still returned — the client discards its tokens regardless.
 
 **Auth:** required — `Authorization: Bearer <jwt>`
 
