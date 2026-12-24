@@ -3,7 +3,7 @@ Shared response envelope used across the API: {"data": ..., "message": "OK"},
 and the one rule for a null in a field whose model forbids it.
 """
 
-from typing import Annotated, Any, Collection, Dict, Generic, Iterable, Type, TypeVar
+from typing import Annotated, Any, Collection, Dict, Generic, Type, TypeVar
 
 from pydantic import AfterValidator, BaseModel, Field
 

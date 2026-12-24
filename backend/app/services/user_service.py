@@ -345,10 +345,6 @@ async def fetch_default_body_profile(db: Any, *, user_id: str) -> Optional[Dict[
     return _first_row(await list_body_profile_rows(db, user_id=user_id))
 
 
-async def fetch_default_body_profile(db: Any, *, user_id: str) -> Optional[Dict[str, Any]]:
-    return _first_row(await list_body_profile_rows(db, user_id=user_id))
-
-
 # Every function below that writes a profile must run under PER_USER_LOCK: the
 # "exactly one default" rule spans several rows and no constraint enforces it.
 
