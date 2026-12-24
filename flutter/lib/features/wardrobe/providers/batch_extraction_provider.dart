@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/exceptions/app_exceptions.dart';
 import '../../../core/services/ai_consent_service.dart';
 import '../../../core/services/job_notifications.dart';
 import '../../../core/services/persistence_service.dart';
@@ -1466,6 +1467,10 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
         _subscribeToSocialEvents(id, lastEventId: _lastEventIdOrNull);
       }
     } catch (e) {
+      // 409: the photo is no longer up for review (the import was cancelled or
+      // the photo was reviewed elsewhere), so the page must not keep offering
+      // it. The refresh comes first: it overwrites the error text.
+      if (e is AppException && e.statusCode == 409) await refreshSocialStatus();
       if (_alive) {
         state = state.copyWith(socialError: ErrorHandler.extractMessage(e));
       }

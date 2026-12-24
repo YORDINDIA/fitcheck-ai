@@ -8,7 +8,9 @@ import 'package:fitcheck_ai/core/services/sse_service.dart';
 import 'package:fitcheck_ai/features/photoshoot/models/photoshoot_models.dart';
 import 'package:fitcheck_ai/features/photoshoot/providers/photoshoot_provider.dart';
 import 'package:fitcheck_ai/features/photoshoot/repositories/photoshoot_repository.dart';
+import 'package:fitcheck_ai/features/photoshoot/views/photoshoot_generating_step.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fitcheck_ai/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -438,5 +440,36 @@ void main() {
 
     expect(state().step, PhotoshootStep.configure);
     expect(state().error, isNull);
+  });
+
+  testWidgets('a failed run shows the whole message', (tester) async {
+    const message =
+        'This photoshoot was interrupted by a server restart and cannot '
+        'resume. Please start a new one.';
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await startJob();
+      repo.events.add(
+        const ServerSentEvent(type: 'job_failed', data: {'error': message}),
+      );
+      await _settle();
+    });
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SingleChildScrollView(child: PhotoshootGeneratingStep()),
+          ),
+        ),
+      ),
+    );
+
+    final paragraph = tester.renderObject<RenderParagraph>(find.text(message));
+    expect(paragraph.didExceedMaxLines, isFalse);
   });
 }

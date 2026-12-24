@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fitcheck_ai/core/exceptions/app_exceptions.dart';
 import 'package:fitcheck_ai/core/providers.dart' show noRetry;
 import 'package:fitcheck_ai/core/services/persistence_service.dart';
 import 'package:fitcheck_ai/core/utils/error_handler.dart';
@@ -31,6 +32,7 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 class FakeBatchExtractionRepository extends BatchExtractionRepository {
   int getJobStatusCalls = 0;
   int startCalls = 0;
+  Object? startError;
   Future<BatchJobStatusResponse> Function(String jobId)? onGetJobStatus;
   Stream<SSEEvent> Function(String jobId)? onSubscribeToEvents;
 
@@ -41,6 +43,7 @@ class FakeBatchExtractionRepository extends BatchExtractionRepository {
     int generationBatchSize = 5,
   }) async {
     startCalls++;
+    if (startError != null) throw startError!;
     return BatchExtractionResponse(
       jobId: 'job-$startCalls',
       status: 'pending',
@@ -116,6 +119,13 @@ class FakeSocialImportRepository extends SocialImportRepository {
     String jobId, {
     int? lastEventId,
   }) => events.stream;
+
+  Object? reviewError;
+
+  @override
+  Future<void> approvePhoto(String jobId, String photoId) async {
+    if (reviewError != null) throw reviewError!;
+  }
 
   @override
   Future<void> submitScraperLogin(
@@ -650,6 +660,23 @@ void main() {
       expect(h.notifier.claimReviewNavigation(), isTrue);
     });
 
+    test('a full server ends the start with the server\'s message', () async {
+      final repo = FakeBatchExtractionRepository()
+        ..startError = const RateLimitException(
+          message: 'Please try again in a minute.',
+          errorCode: 'SERVER_BUSY',
+        );
+      final h = host(batch: repo);
+      h.notifier.debugSetState(
+        const BatchState(images: [BatchImage(id: 'a', filePath: '/tmp/a.jpg')]),
+      );
+
+      await h.notifier.startExtraction();
+
+      expect(read(h.container).isFailed, isTrue);
+      expect(read(h.container).error, 'Please try again in a minute.');
+    });
+
     test('a job event from an earlier job is ignored', () async {
       final events = StreamController<SSEEvent>.broadcast();
       addTearDown(events.close);
@@ -718,6 +745,38 @@ void main() {
         read(h.container).socialJob?.status,
         SocialImportJobStatus.completed,
       );
+    });
+
+    test('a refused review (409) shows why and leaves the stale photo',
+        () async {
+      final repo = FakeSocialImportRepository()
+        ..reviewError = const NetworkException(
+          message: 'This import was cancelled',
+          statusCode: 409,
+          errorCode: 'SOCIAL_IMPORT_PHOTO_STATE',
+        )
+        ..onGetStatus = (id) async =>
+            socialJob(id, SocialImportJobStatus.cancelled);
+      final h = host(social: repo);
+      h.notifier.debugSetState(
+        BatchState(
+          socialJobId: 'social-1',
+          socialJob: SocialImportJobData.fromJson(const {
+            'id': 'social-1',
+            'status': 'processing',
+            'awaiting_review_photo': {'id': 'photo-1', 'ordinal': 1},
+          }),
+        ),
+      );
+      expect(read(h.container).socialJob!.awaitingReviewPhoto, isNotNull);
+
+      await h.notifier.approveAwaitingSocialPhoto();
+
+      final after = read(h.container);
+      expect(after.socialJob!.status, SocialImportJobStatus.cancelled);
+      expect(after.socialJob!.awaitingReviewPhoto, isNull);
+      expect(after.socialError, 'This import was cancelled');
+      expect(after.socialLoading, isFalse);
     });
 
     test('the password is held only until the 2FA code is sent', () async {
