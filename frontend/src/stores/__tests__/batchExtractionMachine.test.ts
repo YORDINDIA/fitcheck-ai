@@ -49,7 +49,6 @@ const LEGAL_ITEM_MOVES = new Set([
   key('generating', 'generated'),
   key('generating', 'failed'),
   key('generating', 'deleted'),
-  key('generated', 'failed'),
   key('generated', 'deleted'),
   key('failed', 'generated'),
   key('failed', 'deleted'),

@@ -34,12 +34,14 @@ export const BATCH_IMAGE_TRANSITIONS: Readonly<Record<BatchImageStatus, readonly
 
 /**
  * Allowed per-item status moves. Never back to `detected` once generation has
- * started. `deleted` is a user action and is terminal.
+ * started. An item that has its photo keeps it: a failure reported after that
+ * is older than the photo the user regenerated. `deleted` is a user action and
+ * is terminal.
  */
 export const BATCH_ITEM_TRANSITIONS: Readonly<Record<DetectedItemStatus, readonly DetectedItemStatus[]>> = {
   detected: ['generating', 'generated', 'failed', 'deleted'],
   generating: ['generated', 'failed', 'deleted'],
-  generated: ['failed', 'deleted'],
+  generated: ['deleted'],
   failed: ['generated', 'deleted'],
   deleted: [],
 }

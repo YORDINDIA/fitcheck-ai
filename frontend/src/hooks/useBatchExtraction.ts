@@ -243,6 +243,34 @@ function convertToDetectedItem(
   };
 }
 
+type StudioPhoto = Pick<DetectedItem, 'generatedImageUrl' | 'generatedImageStoragePath'>;
+
+/**
+ * The photo to keep when the job reports one, together with its storage path.
+ * An item's own photo stays, because the user may have regenerated it. Only for
+ * the same stored file the job's answer is taken: its link is the fresher one.
+ */
+function choosePhoto(local: StudioPhoto, job: StudioPhoto): StudioPhoto {
+  const isSameFile =
+    local.generatedImageStoragePath !== undefined &&
+    local.generatedImageStoragePath === job.generatedImageStoragePath;
+  const { generatedImageUrl, generatedImageStoragePath } =
+    local.generatedImageUrl && !(isSameFile && job.generatedImageUrl) ? local : job;
+  return { generatedImageUrl, generatedImageStoragePath };
+}
+
+/** The job is over: a photo that has not arrived by now will not come. */
+function settleItems(items: DetectedItem[]): DetectedItem[] {
+  return items.map((item) =>
+    item.status === 'generating'
+      ? {
+          ...withItemStatus(item, 'failed'),
+          generationError: 'No studio photo was made for this item. You can generate it again.',
+        }
+      : item
+  );
+}
+
 /**
  * Overlay a server row onto a local row, preserving user edits and local-only
  * fields (deletes, name, toggles, source preview, in-flight generating).
@@ -252,6 +280,14 @@ function overlayServerItem(local: DetectedItem, server: DetectedItem): DetectedI
     local.status === 'generating' &&
     !server.generatedImageUrl &&
     !server.generationError;
+  // Any other server status is a move, checked against the item table so a
+  // stale snapshot cannot move an item back. Two are decided here: a deleted
+  // item stays deleted so save skips it, and "generating" stays while the
+  // status API has no image yet.
+  const status =
+    local.status === 'deleted' || preserveGenerating
+      ? local.status
+      : advanceItemStatus(local.status, server.status);
 
   return {
     ...server,
@@ -261,17 +297,9 @@ function overlayServerItem(local: DetectedItem, server: DetectedItem): DetectedI
     occasion_tags: local.occasion_tags ?? server.occasion_tags,
     sourcePreviewUrl: local.sourcePreviewUrl ?? server.sourcePreviewUrl,
     sourceImageId: local.sourceImageId ?? server.sourceImageId,
-    generatedImageUrl: server.generatedImageUrl ?? local.generatedImageUrl,
-    // A user-deleted item stays deleted so save skips it.
-    // Keep local "generating" when the status API has no image yet.
-    // Any other server status is a move, checked against the item table so a
-    // stale snapshot cannot move generating/generated/failed back to detected.
-    status:
-      local.status === 'deleted'
-        ? 'deleted'
-        : preserveGenerating
-          ? 'generating'
-          : advanceItemStatus(local.status, server.status),
+    ...choosePhoto(local, server),
+    generationError: status === 'failed' ? (server.generationError ?? local.generationError) : undefined,
+    status,
   };
 }
 
@@ -386,7 +414,7 @@ function upsertDetectedItems(
         tags: prev.tags ?? item.tags,
         occasion_tags: prev.occasion_tags ?? item.occasion_tags,
         sourcePreviewUrl: item.sourcePreviewUrl ?? prev.sourcePreviewUrl,
-        generatedImageUrl: prev.generatedImageUrl ?? item.generatedImageUrl,
+        ...choosePhoto(prev, item),
         status: advanceItemStatus(prev.status, item.status),
         generationError: prev.generationError ?? item.generationError,
       });
@@ -727,11 +755,13 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
                   ? {
                       ...item,
                       status: advanceItemStatus(item.status, 'generated'),
-                      generatedImageUrl: data.generated_image_base64
-                        ? `data:image/png;base64,${data.generated_image_base64}`
-                        : data.generated_image_url,
-                      generatedImageStoragePath:
-                        data.generated_image_storage_path ?? item.generatedImageStoragePath,
+                      generationError: undefined,
+                      ...choosePhoto(item, {
+                        generatedImageUrl: data.generated_image_base64
+                          ? `data:image/png;base64,${data.generated_image_base64}`
+                          : data.generated_image_url,
+                        generatedImageStoragePath: data.generated_image_storage_path,
+                      }),
                     }
                   : item
               ),
@@ -779,15 +809,11 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
             );
             return {
               ...prev,
-              allDetectedItems: prev.allDetectedItems.map((item) =>
-                item.tempId === data.temp_id && item.status !== 'deleted'
-                  ? {
-                      ...item,
-                      status: advanceItemStatus(item.status, 'failed'),
-                      generationError: data.error,
-                    }
-                  : item
-              ),
+              allDetectedItems: prev.allDetectedItems.map((item) => {
+                if (item.tempId !== data.temp_id || item.status === 'deleted') return item;
+                const status = advanceItemStatus(item.status, 'failed');
+                return status === 'failed' ? { ...item, status, generationError: data.error } : item;
+              }),
               itemsFailed: failed,
               generationProgress:
                 total > 0
@@ -822,7 +848,7 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
           useBatchExtractionStore.setState((prev) => {
             // Merge over local items so edits/toggles/deletes made during the
             // (now-decoupled) review survive the terminal event.
-            const merged = mergeServerItems(prev.allDetectedItems, finalItems);
+            const merged = settleItems(mergeServerItems(prev.allDetectedItems, finalItems));
 
             const itemsByImage = merged.reduce<Record<string, DetectedItem[]>>(
               (acc, item) => {
@@ -869,6 +895,7 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
               prev.allDetectedItems.length > 0,
               'terminal'
             ),
+            allDetectedItems: settleItems(prev.allDetectedItems),
             isGenerationRunning: false,
             error: data.error || 'Job failed',
           }));
@@ -880,6 +907,7 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
           useBatchExtractionStore.setState((prev) => ({
             ...prev,
             step: advanceStep(prev.step, 'select'),
+            allDetectedItems: settleItems(prev.allDetectedItems),
             isGenerationRunning: false,
             generationEtaSeconds: null,
             error: 'Job was cancelled',
@@ -926,7 +954,8 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
         terminal = TERMINAL.has(status.status);
 
         useBatchExtractionStore.setState((prev) => {
-          const merged = mergeServerItems(prev.allDetectedItems, serverItems);
+          const union = mergeServerItems(prev.allDetectedItems, serverItems);
+          const merged = terminal ? settleItems(union) : union;
           const hasItems = merged.length > 0;
           const nextStep = resolveStepWithItems(
             prev.step,
@@ -987,6 +1016,7 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
             return {
               ...prev,
               step: resolveStepWithItems(prev.step, hasItems, 'terminal'),
+              allDetectedItems: settleItems(prev.allDetectedItems),
               isGenerationRunning: false,
               generationEtaSeconds: hasItems ? 0 : null,
               error: hasItems ? null : 'Connection was lost. Try again.',
@@ -1007,6 +1037,7 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
           return {
             ...prev,
             step: resolveStepWithItems(prev.step, hasItems, 'terminal'),
+            allDetectedItems: settleItems(prev.allDetectedItems),
             isGenerationRunning: false,
             generationEtaSeconds: hasItems ? 0 : null,
             error: hasItems ? prev.error : 'Connection lost while processing.',
