@@ -15,15 +15,11 @@ export 'skeletons.dart';
 /// Colour shortcuts for feature code. Reads [PaperTokens] for the current
 /// paper stock, so the same call site follows the stock of its screen.
 class AppUiTokens {
-  AppUiTokens._(this.paper, this.isDarkMode);
+  AppUiTokens._(this.paper);
 
-  factory AppUiTokens.of(BuildContext context) => AppUiTokens._(
-    PaperTokens.of(context),
-    Theme.of(context).brightness == Brightness.dark,
-  );
+  factory AppUiTokens.of(BuildContext context) => AppUiTokens._(PaperTokens.of(context));
 
   final PaperTokens paper;
-  final bool isDarkMode;
 
   PaperStock get stock => paper.stock;
 
@@ -33,28 +29,15 @@ class AppUiTokens {
 
   /// Raised surface.
   Color get cardColor => stock.card;
-  Color get cardBorderColor => stock.edge;
 
-  /// Kept for old call sites; surfaces use a solid slab, not a blur.
-  Color get cardShadowColor => Colors.transparent;
-  Color get navBackground => stock.card;
-  Color get navBorder => stock.edge;
 
   /// Tonal accent of the current stock. Brand red is [brand].
   Color get brandColor => stock.accent;
-  Color get accent => stock.accent;
-  Color get onAccent => stock.onAccent;
-  Color get tint => stock.tint;
   Color get sunk => stock.sunk;
-  Color get page => stock.page;
 
   /// Primary-action red.
   Color get brand => paper.brand;
-  Color get onBrand => paper.onBrand;
 
-  Color get success => paper.success;
-  Color get warning => paper.warning;
-  Color get error => paper.error;
 }
 
 /// Page background in the current stock with paper grain, content capped at
@@ -98,53 +81,3 @@ class AppPageBackground extends StatelessWidget {
   );
 }
 
-/// Former name of [PaperSurface]; same constructor.
-typedef AppGlassCard = PaperSurface;
-
-class AppSectionHeader extends StatelessWidget {
-  const AppSectionHeader({
-    super.key,
-    required this.title,
-    this.subtitle,
-    this.trailing,
-  });
-
-  final String title;
-  final String? subtitle;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = AppUiTokens.of(context);
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: tokens.textPrimary,
-                ),
-              ),
-              if (subtitle != null) ...[
-                const SizedBox(height: AppConstants.spacing4),
-                Text(
-                  subtitle!,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
-                ),
-              ],
-            ],
-          ),
-        ),
-        if (trailing != null) trailing!,
-      ],
-    );
-  }
-}

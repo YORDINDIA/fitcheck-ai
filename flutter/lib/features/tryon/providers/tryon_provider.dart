@@ -35,7 +35,6 @@ class TryOnAvatar {
   final String? pendingPath;
 
   bool get isUploading => pendingPath != null;
-  bool get isReady => url != null && pendingPath == null;
 }
 
 /// The user's avatar for the try-on page.

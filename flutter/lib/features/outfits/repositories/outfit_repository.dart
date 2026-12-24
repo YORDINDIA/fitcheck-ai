@@ -508,18 +508,6 @@ class OutfitRepository {
     }
   }
 
-  /// Remove outfit from collection
-  Future<void> removeOutfitFromCollection(
-    String collectionId,
-    String outfitId,
-  ) async {
-    await runDioRequest(() async {
-      await _apiClient.delete(
-        '${ApiConstants.outfits}/collections/$collectionId/outfits/$outfitId',
-      );
-    });
-  }
-
   /// Re-mint a fresh client-fetchable URL for a durable storage key.
   ///
   /// The API serves short-lived presigned URLs materialized from

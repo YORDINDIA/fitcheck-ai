@@ -52,12 +52,6 @@ void main() {
       expect(e.message, contains('10'));
     });
 
-    test('CacheException is an AppException', () {
-      final e = CacheException.corrupted();
-      expect(e, isA<AppException>());
-      expect(e, isA<CacheException>());
-    });
-
     test('toString returns the message', () {
       final e = NetworkException.timeout();
       expect(e.toString(), e.message);

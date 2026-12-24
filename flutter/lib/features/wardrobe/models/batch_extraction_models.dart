@@ -47,27 +47,6 @@ abstract class BatchImage with _$BatchImage {
       _$BatchImageFromJson(json);
 }
 
-/// Batch extraction job state
-@freezed
-abstract class BatchExtractionJob with _$BatchExtractionJob {
-  const factory BatchExtractionJob({
-    required String jobId,
-    required BatchJobStatus status,
-    required int totalImages,
-    @Default(0) int extractedCount,
-    @Default(0) int generatedCount,
-    @Default(0) int failedCount,
-    @Default(0) int currentBatch,
-    @Default(0) int totalBatches,
-    String? error,
-    DateTime? startedAt,
-    DateTime? completedAt,
-  }) = _BatchExtractionJob;
-
-  factory BatchExtractionJob.fromJson(Map<String, dynamic> json) =>
-      _$BatchExtractionJobFromJson(json);
-}
-
 /// Extracted item from batch processing with source reference
 @freezed
 abstract class BatchExtractedItem with _$BatchExtractedItem {
@@ -115,19 +94,6 @@ abstract class SSEEvent with _$SSEEvent {
 
   factory SSEEvent.fromJson(Map<String, dynamic> json) =>
       _$SSEEventFromJson(json);
-}
-
-/// Request to start batch extraction
-@freezed
-abstract class BatchExtractionRequest with _$BatchExtractionRequest {
-  const factory BatchExtractionRequest({
-    required List<BatchImageInput> images,
-    @JsonKey(name: 'auto_generate') @Default(true) bool autoGenerate,
-    @JsonKey(name: 'generation_batch_size') @Default(5) int generationBatchSize,
-  }) = _BatchExtractionRequest;
-
-  factory BatchExtractionRequest.fromJson(Map<String, dynamic> json) =>
-      _$BatchExtractionRequestFromJson(json);
 }
 
 /// Input image for batch extraction request

@@ -161,8 +161,6 @@ class BusyIds extends Notifier<Set<String>> {
   @override
   Set<String> build() => const {};
 
-  bool contains(String id) => state.contains(id);
-
   /// Runs [action] with [id] marked busy. Returns null when [id] is already
   /// busy, so a double tap never sends two requests.
   Future<R?> run<R>(String id, Future<R> Function() action) async {

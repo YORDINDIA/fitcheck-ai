@@ -59,7 +59,7 @@ wells), `tint` (selected), `edge` (hairline), `shadow` (the slab) and
 
 ## 03 — Surfaces and components
 
-- **PaperSurface** (`AppGlassCard` is an alias): a sheet in the stock's card
+- **PaperSurface**: a sheet in the stock's card
   colour over a solid slab offset (1.5, 3). No blur. With `onTap` it presses
   down onto its slab. `grain: false` when a photo covers it; `deckle:` tears
   one edge for signature pieces (banners, collections, empty states).

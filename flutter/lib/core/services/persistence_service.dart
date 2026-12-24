@@ -9,9 +9,6 @@ class PersistenceService {
 
   SharedPreferences? _prefs;
 
-  /// Whether the backing [SharedPreferences] instance is ready.
-  bool get isReady => _prefs != null;
-
   /// Ensure the backing store is initialised.
   Future<void> ensureReady() async {
     _prefs ??= await SharedPreferences.getInstance();
@@ -63,16 +60,6 @@ class PersistenceService {
   // double
   // ------------------------------------------------------------------
 
-  Future<double?> getDouble(String key) async {
-    await ensureReady();
-    return _prefs!.getDouble(key);
-  }
-
-  Future<bool> setDouble(String key, double value) async {
-    await ensureReady();
-    return _prefs!.setDouble(key, value);
-  }
-
   // ------------------------------------------------------------------
   // String list
   // ------------------------------------------------------------------
@@ -91,22 +78,9 @@ class PersistenceService {
   // Generic contains / remove
   // ------------------------------------------------------------------
 
-  Future<bool> containsKey(String key) async {
-    await ensureReady();
-    return _prefs!.containsKey(key);
-  }
-
   Future<bool> remove(String key) async {
     await ensureReady();
     return _prefs!.remove(key);
   }
 
-  /// Read a value, decode it as the given type, and return null on mismatch
-  /// or absence. Convenience for optional scalar reads.
-  Future<T?> getValue<T>(String key) async {
-    await ensureReady();
-    final raw = _prefs!.get(key);
-    if (raw is T) return raw;
-    return null;
-  }
 }

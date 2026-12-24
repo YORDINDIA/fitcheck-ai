@@ -195,6 +195,4 @@ class AuthService {
     );
   }
 
-  /// Get the current access token for API calls.
-  String? get accessToken => _supabase.currentAccessToken;
 }

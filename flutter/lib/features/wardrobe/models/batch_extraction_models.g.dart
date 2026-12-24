@@ -43,50 +43,6 @@ const _$BatchImageStatusEnumMap = {
   BatchImageStatus.failed: 'failed',
 };
 
-_BatchExtractionJob _$BatchExtractionJobFromJson(Map<String, dynamic> json) =>
-    _BatchExtractionJob(
-      jobId: json['jobId'] as String,
-      status: $enumDecode(_$BatchJobStatusEnumMap, json['status']),
-      totalImages: (json['totalImages'] as num).toInt(),
-      extractedCount: (json['extractedCount'] as num?)?.toInt() ?? 0,
-      generatedCount: (json['generatedCount'] as num?)?.toInt() ?? 0,
-      failedCount: (json['failedCount'] as num?)?.toInt() ?? 0,
-      currentBatch: (json['currentBatch'] as num?)?.toInt() ?? 0,
-      totalBatches: (json['totalBatches'] as num?)?.toInt() ?? 0,
-      error: json['error'] as String?,
-      startedAt: json['startedAt'] == null
-          ? null
-          : DateTime.parse(json['startedAt'] as String),
-      completedAt: json['completedAt'] == null
-          ? null
-          : DateTime.parse(json['completedAt'] as String),
-    );
-
-Map<String, dynamic> _$BatchExtractionJobToJson(_BatchExtractionJob instance) =>
-    <String, dynamic>{
-      'jobId': instance.jobId,
-      'status': _$BatchJobStatusEnumMap[instance.status]!,
-      'totalImages': instance.totalImages,
-      'extractedCount': instance.extractedCount,
-      'generatedCount': instance.generatedCount,
-      'failedCount': instance.failedCount,
-      'currentBatch': instance.currentBatch,
-      'totalBatches': instance.totalBatches,
-      'error': instance.error,
-      'startedAt': instance.startedAt?.toIso8601String(),
-      'completedAt': instance.completedAt?.toIso8601String(),
-    };
-
-const _$BatchJobStatusEnumMap = {
-  BatchJobStatus.idle: 'idle',
-  BatchJobStatus.uploading: 'uploading',
-  BatchJobStatus.extracting: 'extracting',
-  BatchJobStatus.generating: 'generating',
-  BatchJobStatus.complete: 'complete',
-  BatchJobStatus.failed: 'failed',
-  BatchJobStatus.cancelled: 'cancelled',
-};
-
 _BatchExtractedItem _$BatchExtractedItemFromJson(Map<String, dynamic> json) =>
     _BatchExtractedItem(
       id: json['temp_id'] as String,
@@ -176,24 +132,6 @@ _SSEEvent _$SSEEventFromJson(Map<String, dynamic> json) => _SSEEvent(
 Map<String, dynamic> _$SSEEventToJson(_SSEEvent instance) => <String, dynamic>{
   'type': instance.type,
   'data': instance.data,
-};
-
-_BatchExtractionRequest _$BatchExtractionRequestFromJson(
-  Map<String, dynamic> json,
-) => _BatchExtractionRequest(
-  images: (json['images'] as List<dynamic>)
-      .map((e) => BatchImageInput.fromJson(e as Map<String, dynamic>))
-      .toList(),
-  autoGenerate: json['auto_generate'] as bool? ?? true,
-  generationBatchSize: (json['generation_batch_size'] as num?)?.toInt() ?? 5,
-);
-
-Map<String, dynamic> _$BatchExtractionRequestToJson(
-  _BatchExtractionRequest instance,
-) => <String, dynamic>{
-  'images': instance.images,
-  'auto_generate': instance.autoGenerate,
-  'generation_batch_size': instance.generationBatchSize,
 };
 
 _BatchImageInput _$BatchImageInputFromJson(Map<String, dynamic> json) =>

@@ -159,9 +159,6 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> updateTemperatureUnit(TemperatureUnit unit) =>
       _update((p) => p.copyWith(temperatureUnit: unit));
 
-  Future<void> toggleNotifications(bool enabled) =>
-      _update((p) => p.copyWith(notificationsEnabled: enabled));
-
   Future<void> toggleEmailNotifications(bool enabled) =>
       _update((p) => p.copyWith(emailNotificationsEnabled: enabled));
 

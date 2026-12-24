@@ -405,14 +405,14 @@ void main() {
     testWidgets('rolls back a rejected latest non-theme preference', (
       tester,
     ) async {
-      repo.onGet = () async => UserPreferencesModel(notificationsEnabled: true);
+      repo.onGet = () async => UserPreferencesModel(emailNotificationsEnabled: true);
       repo.onUpdate = (_) async => throw StateError('write rejected');
       final c = await start(tester);
 
-      await notifier(c).toggleNotifications(false);
+      await notifier(c).toggleEmailNotifications(false);
 
       expect(
-        c.read(settingsProvider).preferences?.notificationsEnabled,
+        c.read(settingsProvider).preferences?.emailNotificationsEnabled,
         isTrue,
       );
       await tester.pumpAndSettle(const Duration(seconds: 5));

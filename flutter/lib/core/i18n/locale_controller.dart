@@ -27,11 +27,6 @@ class LocaleSelection {
   Locale resolve(List<Locale> deviceLocales) =>
       LocaleRegistry.resolve(preferredAsc: asc, deviceLocales: deviceLocales);
 
-  LocaleSelection copyWith({String? asc, bool clearAsc = false, bool? loaded}) =>
-      LocaleSelection(
-        asc: clearAsc ? null : (asc ?? this.asc),
-        loaded: loaded ?? this.loaded,
-      );
 }
 
 /// Reads, applies and persists the app language.

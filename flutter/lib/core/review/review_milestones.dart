@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'review_prompt.dart';
@@ -74,12 +73,6 @@ class ReviewMilestones {
     return _prompt.maybeRequest(milestone, onErrorPath: onErrorPath);
   }
 
-  /// Clears the process-level guard. Tests only: a widget test that pumps the
-  /// same milestone twice needs the second call to reach the prompt.
-  @visibleForTesting
-  void debugResetProcessGuard() => clearProcessGuard();
-
-  void clearProcessGuard() => _attemptedThisProcess.clear();
 }
 
 /// The milestone API the feature owners call. See [ReviewMilestones].

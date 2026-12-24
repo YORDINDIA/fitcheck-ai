@@ -88,12 +88,10 @@ class ApiConstants {
   static const String outfits = '$apiVersion/outfits';
   static const String recommendations = '$apiVersion/recommendations';
   static const String calendar = '$apiVersion/calendar';
-  static const String weather = '$apiVersion/weather';
   static const String gamification = '$apiVersion/gamification';
   static const String ai = '$apiVersion/ai';
   static const String aiSettings = '$apiVersion/ai/settings';
   static const String users = '$apiVersion/users';
-  static const String waitlist = '$apiVersion/waitlist';
   static const String subscription = '$apiVersion/subscription';
   static const String referral = '$apiVersion/referral';
   static const String feedback = '$apiVersion/feedback';
@@ -127,8 +125,6 @@ class ApiConstants {
       '$aiSocialImportJobs/$jobId/events';
   static String aiSocialImportOAuthConnect(String jobId) =>
       '$aiSocialImportJobs/$jobId/auth/oauth/connect';
-  static String aiSocialImportOAuthSubmit(String jobId) =>
-      '$aiSocialImportJobs/$jobId/auth/oauth';
   static String aiSocialImportScraperLogin(String jobId) =>
       '$aiSocialImportJobs/$jobId/auth/scraper-login';
   static String aiSocialImportPatchItem(
@@ -143,26 +139,9 @@ class ApiConstants {
   static String aiSocialImportCancel(String jobId) =>
       '$aiSocialImportJobs/$jobId/cancel';
 
-  // AI Extraction Endpoints
-  static const String aiExtractItems = '$ai/extract-items';
-  static const String aiExtractSingleItem = '$ai/extract-single-item';
-  static const String aiGenerateOutfit = '$ai/generate-outfit';
-  static const String aiGenerateProductImage = '$ai/generate-product-image';
   static const String aiTryOn = '$ai/try-on';
-  static const String aiEmbeddings = '$ai/embeddings';
-  static const String aiEmbeddingsBatch = '$ai/embeddings/batch';
-  static const String aiEmbeddingsSearch = '$ai/embeddings/search';
-  static const String aiModels = '$ai/models';
 
-  // Auth Endpoints
-  static const String login = '/login';
-  static const String register = '/register';
-  static const String logout = '/logout';
-  static const String refresh = '/refresh';
   static const String oauthSync = '/oauth/sync';
-  static const String resetPassword = '/reset-password';
-  static const String resetPasswordConfirm = '/reset-password/confirm';
-  static const String verifyEmail = '/verify-email';
 
   // Timeout durations
   // Base timeouts for standard CRUD/auth endpoints. Anything that generates

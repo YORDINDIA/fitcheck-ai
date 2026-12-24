@@ -131,11 +131,6 @@ class PhotoshootState {
     PhotoshootNotifier.maxImages,
   );
 
-  bool get canGenerate =>
-      photos.isNotEmpty &&
-      numImages <= remainingToday &&
-      (useCase != PhotoshootUseCase.custom || customPrompt.trim().isNotEmpty);
-
   PhotoshootState copyWith({
     PhotoshootStep? step,
     List<File>? photos,

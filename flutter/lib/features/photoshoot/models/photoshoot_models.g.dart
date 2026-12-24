@@ -42,33 +42,6 @@ Map<String, dynamic> _$PhotoshootUsageToJson(_PhotoshootUsage instance) =>
       'resets_at': instance.resetsAt?.toIso8601String(),
     };
 
-_PhotoshootRequest _$PhotoshootRequestFromJson(Map<String, dynamic> json) =>
-    _PhotoshootRequest(
-      photos: (json['photos'] as List<dynamic>)
-          .map((e) => e as String)
-          .toList(),
-      useCase: $enumDecode(_$PhotoshootUseCaseEnumMap, json['use_case']),
-      customPrompt: json['custom_prompt'] as String?,
-      numImages: (json['num_images'] as num?)?.toInt() ?? 10,
-    );
-
-Map<String, dynamic> _$PhotoshootRequestToJson(_PhotoshootRequest instance) =>
-    <String, dynamic>{
-      'photos': instance.photos,
-      'use_case': _$PhotoshootUseCaseEnumMap[instance.useCase]!,
-      'custom_prompt': instance.customPrompt,
-      'num_images': instance.numImages,
-    };
-
-const _$PhotoshootUseCaseEnumMap = {
-  PhotoshootUseCase.linkedin: 'linkedin',
-  PhotoshootUseCase.datingApp: 'dating_app',
-  PhotoshootUseCase.modelPortfolio: 'model_portfolio',
-  PhotoshootUseCase.instagram: 'instagram',
-  PhotoshootUseCase.aesthetic: 'aesthetic',
-  PhotoshootUseCase.custom: 'custom',
-};
-
 _PhotoshootResult _$PhotoshootResultFromJson(Map<String, dynamic> json) =>
     _PhotoshootResult(
       sessionId: json['session_id'] as String,
@@ -112,25 +85,6 @@ const _$PhotoshootStatusEnumMap = {
   PhotoshootStatus.completed: 'completed',
   PhotoshootStatus.failed: 'failed',
 };
-
-_UseCaseInfo _$UseCaseInfoFromJson(Map<String, dynamic> json) => _UseCaseInfo(
-  id: json['id'] as String,
-  name: json['name'] as String,
-  description: json['description'] as String,
-  examplePrompts:
-      (json['example_prompts'] as List<dynamic>?)
-          ?.map((e) => e as String)
-          .toList() ??
-      const [],
-);
-
-Map<String, dynamic> _$UseCaseInfoToJson(_UseCaseInfo instance) =>
-    <String, dynamic>{
-      'id': instance.id,
-      'name': instance.name,
-      'description': instance.description,
-      'example_prompts': instance.examplePrompts,
-    };
 
 _PhotoshootJobResponse _$PhotoshootJobResponseFromJson(
   Map<String, dynamic> json,

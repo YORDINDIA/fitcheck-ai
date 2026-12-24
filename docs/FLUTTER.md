@@ -86,7 +86,7 @@ lib/
 
 ## Screen states
 
-Every screen follows the same order (`AsyncValueView` in `lib/core/widgets/app_states.dart` implements it):
+Every screen follows the same order:
 
 1. Loading with no data: a skeleton (`Skeleton*` widgets), never a bare spinner.
 2. Error with no data: `AppErrorState(error:, onRetry:)`; copy and scene follow the error type (offline, server, not found, auth).
@@ -98,8 +98,8 @@ Paged lists end with `SliverLoadingMoreIndicator(isLoading:, error:, onRetry:)` 
 ## Design system (paper-cut diorama)
 
 - **Stocks**: five paper stocks (`PaperStockId`: ink = Home, clay = Photoshoot, moss = Closet, marigold = Outfits, stone = More, sheets, dialogs). Each screen is wrapped in the `PaperStockScope` of its feature; the whole Material `ColorScheme` follows the stock. `test/core/theme/paper_tokens_test.dart` enforces WCAG AA for every stock in both modes.
-- **Colour roles**: read `PaperTokens.of(context)` (or `AppUiTokens.of(context)`): `textPrimary/Secondary/Muted`, `stock.page/card/sunk/tint/edge/shadow/accent/onAccent`, `success/warning/error`. Brand red (`tokens.brand`) is only for filled buttons and the FAB, which the theme already styles. Do not use `Colors.*` except white or black over photos.
-- **Surfaces**: `PaperSurface` (alias `AppGlassCard`) is a sheet of paper over a solid offset slab; `onTap` makes it press down. Set `grain: false` when a photo covers it. No blurred shadows, glows or gradients.
+- **Colour roles**: read `PaperTokens.of(context)`: `textPrimary/Secondary/Muted`, `stock.page/card/sunk/tint/edge/shadow/accent/onAccent`, `success/warning/error`. Brand red (`tokens.brand`) is only for filled buttons and the FAB, which the theme already styles. Do not use `Colors.*` except white or black over photos.
+- **Surfaces**: `PaperSurface` is a sheet of paper over a solid offset slab; `onTap` makes it press down. Set `grain: false` when a photo covers it. No blurred shadows, glows or gradients.
 - **Page and bars**: wrap a page body in `AppPageBackground`; its grain runs up under the transparent app bar, so there is no seam. A pinned `SliverAppBar` uses `flexibleSpace: const PaperGrainFill()`. A pinned bottom action goes in `PaperActionBar` (torn top edge), never a bare `SafeArea`.
 - **Type**: display and headline styles use Basteleur (Velvetyne, SIL OFL; `assets/fonts/`). Body text uses the platform font. Use `textTheme.displaySmall` for big figures and tab titles, `headlineSmall` for section titles.
 - **Scenes**: `PaperScene(preset:)` draws layered cut paper with scroll parallax and a slow garment sway. Presets live in `PaperScenes` (`home`, `closet`, `outfits`, `studio`, `offline`, `oops`, `auth`). Pass `grain: false` and a transparent `background` only when an ancestor paints grain in the foreground over the scene. Grain behind the scene cannot texture solid garment shapes. Use scenes only at signature moments: tab headers, empty and error states, auth, splash.
@@ -320,8 +320,8 @@ counts calendar days, not 24-hour periods. Many server timestamps are Postgres
 `TIMESTAMP` values: UTC, sent without a `Z`. Parse every one with
 `serverTimestamp` (`lib/core/utils/server_timestamp.dart`), in models through
 `@JsonKey(fromJson: ...)`, never with a bare `DateTime.parse`. `DATE` values such as
-`purchase_date` are calendar days and must not go through it. There is no helper for numbers or money:
-format them with `intl`'s `NumberFormat`.
+`purchase_date` are calendar days and must not go through it. There is no helper
+for numbers or money: format them with `intl`'s `NumberFormat`.
 Never concatenate a number with a unit: plurals and word order differ.
 
 **Language sent to the backend.** Every `ApiClient` request carries
@@ -331,8 +331,8 @@ sends `language: null`, which clears that choice so the header decides again.
 
 **RTL.** Use `EdgeInsetsDirectional`, `AlignmentDirectional`,
 `PositionedDirectional` and `TextAlign.start/end`. The three RTL locales (Arabic,
-Hebrew, Urdu) mirror through `Directionality`; `context.isRtl` is for the few
-places that draw by hand.
+Hebrew, Urdu) mirror through `Directionality`; the few places that
+draw by hand read `Directionality.of(context)`.
 
 **No `BuildContext`** (a service, a model, notification text): take
 `AppLocalizations` as a parameter or return a key. Do not import the generated

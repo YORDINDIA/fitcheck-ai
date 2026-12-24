@@ -52,9 +52,6 @@ class _FakeAuthService extends AuthService {
 
   @override
   void trackLogin(String method) {}
-
-  @override
-  String? get accessToken => 'test-access-token';
 }
 
 class _FakeRedemptionRepo implements ReferralRedemptionService {

@@ -371,7 +371,6 @@ class ItemRepository {
         StagedImage(
           sourcePath: file.path,
           storagePath: raw['storage_path']?.toString(),
-          imageUrl: raw['image_url']?.toString(),
         ),
       );
     }
@@ -625,81 +624,12 @@ class ItemRepository {
     });
   }
 
-  /// Check for duplicates
-  Future<List<ItemModel>> checkDuplicates(CreateItemRequest request) async {
-    return runDioRequest(() async {
-      final payload = _normalizeCreateItemPayload(request.toJson());
-      final response = await _apiClient.post(
-        '${ApiConstants.items}/check-duplicates',
-        data: payload,
-      );
-      final data = _extractDataMap(response.data);
-      final duplicates = data['duplicates'];
-      if (duplicates is! List) {
-        return [];
-      }
-      final ids = duplicates
-          .whereType<Map<String, dynamic>>()
-          .map((item) => item['id']?.toString())
-          .whereType<String>()
-          .toList();
-      final results = <ItemModel>[];
-      for (final id in ids) {
-        results.add(await getItem(id));
-      }
-      return results;
-    });
-  }
-
-  /// Find similar items
-  Future<List<ItemModel>> findSimilarItems(String itemId) async {
-    return runDioRequest(() async {
-      final response = await _apiClient.get(
-        '${ApiConstants.items}/$itemId/similar',
-      );
-      final data = _extractDataMap(response.data);
-      final items = data['items'];
-      if (items is! List) {
-        return [];
-      }
-      return items
-          .whereType<Map<String, dynamic>>()
-          .map(_normalizeItemJson)
-          .map(ItemModel.fromJson)
-          .toList();
-    });
-  }
-
   /// Get item statistics
   Future<Map<String, dynamic>> getStatistics() async {
     return runDioRequest(() async {
       final response = await _apiClient.get('${ApiConstants.items}/stats');
       return _extractDataMap(response.data);
     });
-  }
-
-  /// Extract items from image using AI (SYNCHRONOUS)
-  /// Backend returns items immediately - no polling needed for single item extraction
-  /// Use batch extraction endpoints for async processing with multiple images
-  Future<SyncExtractionResponse> extractItemsFromImage(File image) async {
-    try {
-      final bytes = await image.readAsBytes();
-      final imageBase64 = base64Encode(bytes);
-
-      final response = await _apiClient.postWithExtendedTimeout(
-        ApiConstants.aiExtractItems,
-        data: {'image': imageBase64},
-      );
-
-      // Backend returns { "data": { "items": [...], "overall_confidence": 0.8, ... }, "message": "..." }
-      final data = _extractDataMap(response.data);
-
-      return SyncExtractionResponse.fromJson(data);
-    } on DioException catch (e) {
-      throw handleDioException(e);
-    } catch (e) {
-      rethrow;
-    }
   }
 
   /// Start async extraction for a single image (with SSE progress updates)
@@ -751,123 +681,6 @@ class ItemRepository {
       );
       return (response.data as Map).cast<String, dynamic>();
     });
-  }
-
-  /// Generate a product image for a detected clothing item
-  /// This creates an isolated product-style image of just the clothing item
-  /// without the person/background, suitable for catalog display
-  Future<ProductImageGenerationResponse> generateProductImage({
-    required String itemDescription,
-    required String category,
-    String? subCategory,
-    List<String>? colors,
-    String? material,
-    String? pattern,
-    String background = 'white',
-    String viewAngle = 'front',
-    bool includeShadows = false,
-    // URL-first by default: the backend persists the render and returns
-    // image_url; the inline base64 fallback only appears on storage failure.
-    bool saveToStorage = true,
-  }) async {
-    try {
-      final response = await _apiClient.postWithExtendedTimeout(
-        ApiConstants.aiGenerateProductImage,
-        data: {
-          'item_description': itemDescription,
-          'category': category,
-          if (subCategory != null) 'sub_category': subCategory,
-          'colors': colors ?? [],
-          if (material != null) 'material': material,
-          if (pattern != null) 'pattern': pattern,
-          'background': background,
-          'view_angle': viewAngle,
-          'include_shadows': includeShadows,
-          'save_to_storage': saveToStorage,
-        },
-      );
-
-      final data = _extractDataMap(response.data);
-      final result = ProductImageGenerationResponse.fromJson(data);
-
-      return result;
-    } on DioException catch (e) {
-      throw handleDioException(e);
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  /// Generate product images for all detected items sequentially
-  /// Returns a list of DetectedItemDataWithImage with generated images
-  Future<List<DetectedItemDataWithImage>> generateProductImagesForItems(
-    List<DetectedItemData> items,
-  ) async {
-    final results = <DetectedItemDataWithImage>[];
-
-    // Process items sequentially to avoid overwhelming the API
-    // (parallel processing could be added later with rate limiting)
-    for (final item in items) {
-      try {
-        final response = await generateProductImage(
-          itemDescription:
-              item.detailedDescription ?? item.subCategory ?? item.category,
-          category: item.category,
-          subCategory: item.subCategory,
-          colors: item.colors,
-          material: item.material,
-          pattern: item.pattern,
-        );
-
-        // Convert base64 to data URL for display
-        final dataUrl = 'data:image/png;base64,${response.imageBase64}';
-
-        results.add(
-          DetectedItemDataWithImage(
-            tempId: item.tempId,
-            category: item.category,
-            subCategory: item.subCategory,
-            colors: item.colors,
-            material: item.material,
-            pattern: item.pattern,
-            brand: item.brand,
-            confidence: item.confidence,
-            detailedDescription: item.detailedDescription,
-            personId: item.personId,
-            personLabel: item.personLabel,
-            isCurrentUserPerson: item.isCurrentUserPerson,
-            includeInWardrobe: item.includeInWardrobe,
-            status: 'generated',
-            generatedImageUrl: dataUrl,
-            name: item.subCategory ?? item.category,
-          ),
-        );
-      } catch (e) {
-        // Add item with error status
-        results.add(
-          DetectedItemDataWithImage(
-            tempId: item.tempId,
-            category: item.category,
-            subCategory: item.subCategory,
-            colors: item.colors,
-            material: item.material,
-            pattern: item.pattern,
-            brand: item.brand,
-            confidence: item.confidence,
-            detailedDescription: item.detailedDescription,
-            personId: item.personId,
-            personLabel: item.personLabel,
-            isCurrentUserPerson: item.isCurrentUserPerson,
-            includeInWardrobe: item.includeInWardrobe,
-            status: 'generation_failed',
-            generationError: ErrorHandler.extractMessage(e),
-            name: item.subCategory ?? item.category,
-          ),
-        );
-      }
-    }
-
-    return results;
   }
 
   Map<String, dynamic> _extractDataMap(dynamic payload) {
@@ -1093,12 +906,10 @@ class StagedImage {
   const StagedImage({
     required this.sourcePath,
     this.storagePath,
-    this.imageUrl,
   });
 
   final String sourcePath;
   final String? storagePath;
-  final String? imageUrl;
 }
 
 /// One entry the batch route could not save.

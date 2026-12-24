@@ -14,8 +14,6 @@ enum SocialPlatform {
     }
   }
 
-  String get value => name;
-
   String get label =>
       this == SocialPlatform.instagram ? 'Instagram' : 'Facebook';
 }
@@ -53,16 +51,6 @@ enum SocialImportJobStatus {
     }
   }
 
-  String get value {
-    switch (this) {
-      case SocialImportJobStatus.awaitingAuth:
-        return 'awaiting_auth';
-      case SocialImportJobStatus.pausedRateLimited:
-        return 'paused_rate_limited';
-      default:
-        return name;
-    }
-  }
 }
 
 enum SocialImportPhotoStatus {

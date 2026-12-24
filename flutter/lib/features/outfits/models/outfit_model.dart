@@ -144,20 +144,6 @@ abstract class OutfitsListResponse with _$OutfitsListResponse {
       _$OutfitsListResponseFromJson(json);
 }
 
-/// AI generation request model
-@freezed
-abstract class AIGenerationRequest with _$AIGenerationRequest {
-  const factory AIGenerationRequest({
-    @JsonKey(name: 'outfit_id') required String outfitId,
-    String? pose,
-    String? lighting,
-    @JsonKey(name: 'body_profile_id') String? bodyProfileId,
-  }) = _AIGenerationRequest;
-
-  factory AIGenerationRequest.fromJson(Map<String, dynamic> json) =>
-      _$AIGenerationRequestFromJson(json);
-}
-
 /// Shared outfit model
 @freezed
 abstract class SharedOutfitModel with _$SharedOutfitModel {

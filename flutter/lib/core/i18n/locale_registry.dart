@@ -26,8 +26,6 @@ class AppLocale {
   final int tier;
   final bool rtl;
 
-  String get tag => locale.toLanguageTag();
-
   @override
   String toString() => '$asc ($nativeName)';
 }
@@ -42,7 +40,6 @@ class AppLocale {
 class LocaleRegistry {
   LocaleRegistry._();
 
-  static const String defaultAsc = 'en-US';
   static const String defaultLanguageCode = 'en';
 
   static const List<AppLocale> all = [
@@ -143,23 +140,6 @@ class LocaleRegistry {
   static bool shipsCatalog(AppLocale entry) =>
       AppLocalizations.delegate.isSupported(entry.locale);
 
-  static AppLocale? byTag(String? tag) {
-    if (tag == null || tag.isEmpty) return null;
-    final normalized = tag.replaceAll('-', '_');
-    for (final entry in all) {
-      if (entry.locale.toLanguageTag().replaceAll('-', '_') == normalized) return entry;
-      if (entry.asc.replaceAll('-', '_') == normalized) return entry;
-    }
-    // A language-only tag ("hi") still has an unambiguous match for most
-    // languages. Where several countries share it, the first entry wins, and
-    // the table is ordered so that first entry is the primary variant.
-    final language = normalized.split('_').first;
-    for (final entry in all) {
-      if (entry.locale.languageCode == language) return entry;
-    }
-    return null;
-  }
-
   static AppLocale? forLocale(Locale? locale) {
     if (locale == null) return null;
     for (final entry in all) {
@@ -177,9 +157,6 @@ class LocaleRegistry {
     }
     return null;
   }
-
-  static bool isRtl(Locale locale) =>
-      forLocale(locale)?.rtl ?? const {'ar', 'he', 'ur', 'fa', 'ps'}.contains(locale.languageCode);
 
   /// Resolves the app locale from the stored preference and the device list.
   ///

@@ -39,11 +39,6 @@ abstract class AuthState with _$AuthState {
     String? unverifiedEmail,
   }) = _AuthState;
 
-  /// A form submit (email sign-in, register, reset, password change) runs.
-  bool get isSubmitting =>
-      busy == AuthBusy.email ||
-      busy == AuthBusy.reset ||
-      busy == AuthBusy.password;
 }
 
 final authServiceProvider = Provider<AuthService>((ref) => AuthService());
@@ -84,10 +79,6 @@ class AuthNotifier extends Notifier<AuthState> {
     return const AuthState();
   }
 
-  /// True when the profile is loaded for a live session.
-  bool get isAuthenticated =>
-      _supabase.isAuthenticated.value && state.user != null;
-
   /// True when a session exists even if the profile has not loaded (for
   /// example an offline start). The shell tolerates a late profile load.
   bool get hasSession => _supabase.currentSession != null;
@@ -101,8 +92,6 @@ class AuthNotifier extends Notifier<AuthState> {
 
   /// Raw session user (carries the auth `provider` in `appMetadata`).
   User? get currentUser => _supabase.currentUser.value;
-
-  String? get accessToken => _authService.accessToken;
 
   Future<void> _onSessionChanged(bool signedIn) async {
     if (!signedIn) {

@@ -17,14 +17,13 @@ final itemRepositoryProvider = Provider<ItemRepository>(
 );
 
 enum WardrobeSort {
-  newest('Newest first', 'created_at', 'desc'),
-  oldest('Oldest first', 'created_at', 'asc'),
-  name('Name (A–Z)', 'name', 'asc'),
-  mostWorn('Most worn', 'worn_count', 'desc');
+  newest('created_at', 'desc'),
+  oldest('created_at', 'asc'),
+  name('name', 'asc'),
+  mostWorn('worn_count', 'desc');
 
-  const WardrobeSort(this.label, this.apiField, this.apiOrder);
+  const WardrobeSort(this.apiField, this.apiOrder);
 
-  final String label;
   final String apiField;
   final String apiOrder;
 }

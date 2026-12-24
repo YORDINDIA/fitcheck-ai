@@ -145,7 +145,6 @@ class BatchState {
   bool get isFailed => status == BatchJobStatus.failed;
   bool get isCancelled => status == BatchJobStatus.cancelled;
   bool get isProcessing => isUploading || isExtracting || isGenerating;
-  bool get hasError => error.isNotEmpty;
   bool get isSocialMode => mode == BatchInputMode.social;
   int get remainingSlots => BatchExtractionNotifier.maxImages - images.length;
 
@@ -983,12 +982,6 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
     final next = {...state.useCases};
     if (!next.remove(value)) next.add(value);
     state = state.copyWith(useCases: next);
-  }
-
-  void addUseCase(String useCase) {
-    final value = UseCases.normalize(useCase);
-    if (value.isEmpty) return;
-    state = state.copyWith(useCases: {...state.useCases, value});
   }
 
   /// Saves the selected pieces in ONE batch call: studio URLs promote

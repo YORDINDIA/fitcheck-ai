@@ -38,21 +38,6 @@ class NetworkService {
         status.isNotEmpty && !status.contains(ConnectivityResult.none);
   }
 
-  /// Check if device is currently connected to internet
-  bool get hasConnection => isConnected.value;
-
-  /// Check if connection is via WiFi
-  bool get isOnWifi => connectionStatus.contains(ConnectivityResult.wifi);
-
-  /// Check if connection is via Mobile
-  bool get isOnMobile => connectionStatus.contains(ConnectivityResult.mobile);
-
-  /// Check if connection is via Ethernet
-  bool get isOnEthernet =>
-      connectionStatus.contains(ConnectivityResult.ethernet);
-
-  /// Get current connectivity result list
-  List<ConnectivityResult> get currentStatus => connectionStatus;
 }
 
 /// Retry logic for API requests with exponential backoff

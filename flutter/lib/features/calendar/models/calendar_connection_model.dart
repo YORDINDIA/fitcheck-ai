@@ -38,25 +38,4 @@ class CalendarConnectionModel {
 
   Map<String, dynamic> toJson() => _$CalendarConnectionModelToJson(this);
 
-  CalendarConnectionModel copyWith({
-    String? id,
-    CalendarProvider? provider,
-    String? email,
-    String? displayName,
-    bool? isConnected,
-    bool? isSyncEnabled,
-    DateTime? lastSyncAt,
-    DateTime? createdAt,
-  }) {
-    return CalendarConnectionModel(
-      id: id ?? this.id,
-      provider: provider ?? this.provider,
-      email: email ?? this.email,
-      displayName: displayName ?? this.displayName,
-      isConnected: isConnected ?? this.isConnected,
-      isSyncEnabled: isSyncEnabled ?? this.isSyncEnabled,
-      lastSyncAt: lastSyncAt ?? this.lastSyncAt,
-      createdAt: createdAt ?? this.createdAt,
-    );
-  }
 }

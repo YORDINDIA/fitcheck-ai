@@ -2,14 +2,12 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/app_constants.dart';
 import '../exceptions/app_exceptions.dart';
 import '../utils/error_handler.dart';
 import 'paper.dart';
 import 'paper_scene.dart';
-import 'skeletons.dart';
 
 /// A scene, a title, one line of help and at most one action.
 ///
@@ -193,52 +191,6 @@ class AppErrorState extends StatelessWidget {
       actionLabel: kind == AppErrorKind.notFound ? null : 'Try again',
       actionIcon: Icons.refresh_rounded,
       onAction: onRetry,
-    );
-  }
-}
-
-/// Renders an [AsyncValue] with the app's state rule:
-///
-/// 1. Loading with no data: [loading] (a skeleton).
-/// 2. Error with no data: [AppErrorState] with retry.
-/// 3. Data that is empty: [empty].
-/// 4. Data: [data], with an [AppErrorBanner] on top if a refresh failed.
-class AsyncValueView<T> extends StatelessWidget {
-  const AsyncValueView({
-    super.key,
-    required this.value,
-    required this.data,
-    this.loading,
-    this.isEmpty,
-    this.empty,
-    this.onRetry,
-  });
-
-  final AsyncValue<T> value;
-  final Widget Function(T data) data;
-  final Widget? loading;
-  final bool Function(T data)? isEmpty;
-  final Widget? empty;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!value.hasValue) {
-      if (value.hasError) {
-        return AppErrorState(error: value.error, onRetry: onRetry);
-      }
-      return loading ?? const SkeletonListLoaderBox();
-    }
-    final v = value.requireValue;
-    final content = (empty != null && (isEmpty?.call(v) ?? false))
-        ? empty!
-        : data(v);
-    if (!value.hasError) return content;
-    return Column(
-      children: [
-        AppErrorBanner(error: value.error, onRetry: onRetry),
-        Expanded(child: content),
-      ],
     );
   }
 }

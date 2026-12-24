@@ -159,23 +159,6 @@ Map<String, dynamic> _$OutfitsListResponseToJson(
   'has_more': instance.hasMore,
 };
 
-_AIGenerationRequest _$AIGenerationRequestFromJson(Map<String, dynamic> json) =>
-    _AIGenerationRequest(
-      outfitId: json['outfit_id'] as String,
-      pose: json['pose'] as String?,
-      lighting: json['lighting'] as String?,
-      bodyProfileId: json['body_profile_id'] as String?,
-    );
-
-Map<String, dynamic> _$AIGenerationRequestToJson(
-  _AIGenerationRequest instance,
-) => <String, dynamic>{
-  'outfit_id': instance.outfitId,
-  'pose': instance.pose,
-  'lighting': instance.lighting,
-  'body_profile_id': instance.bodyProfileId,
-};
-
 _SharedOutfitModel _$SharedOutfitModelFromJson(Map<String, dynamic> json) =>
     _SharedOutfitModel(
       id: json['id'] as String,

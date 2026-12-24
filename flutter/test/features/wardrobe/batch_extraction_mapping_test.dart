@@ -60,47 +60,19 @@ void main() {
   });
 
   group('Single-flow extraction mapping', () {
-    test('SyncExtractionResponse carries person/include and profile flags', () {
-      final response = SyncExtractionResponse.fromJson(<String, dynamic>{
-        'items': [
-          {
+    test('DetectedItemData carries person and include flags', () {
+      DetectedItemData piece({required bool own}) =>
+          DetectedItemData.fromJson(<String, dynamic>{
             'temp_id': 'tmp_1',
             'category': 'tops',
-            'sub_category': 'hoodie',
-            'colors': ['black'],
-            'confidence': 0.9,
-            'person_id': 'person_1',
-            'person_label': 'You',
-            'is_current_user_person': true,
-            'include_in_wardrobe': true,
-          },
-          {
-            'temp_id': 'tmp_2',
-            'category': 'tops',
-            'sub_category': 'shirt',
-            'colors': ['white'],
-            'confidence': 0.82,
-            'person_id': 'person_2',
-            'person_label': 'Friend',
-            'is_current_user_person': false,
-            'include_in_wardrobe': false,
-          },
-        ],
-        'overall_confidence': 0.86,
-        'image_description': 'Two people wearing tops',
-        'item_count': 2,
-        'requires_review': false,
-        'has_profile_reference': true,
-        'profile_match_found': true,
-      });
+            'is_current_user_person': own,
+            'include_in_wardrobe': own,
+          });
 
-      expect(response.items, hasLength(2));
-      expect(response.hasProfileReference, isTrue);
-      expect(response.profileMatchFound, isTrue);
-      expect(response.items.first.isCurrentUserPerson, isTrue);
-      expect(response.items.first.includeInWardrobe, isTrue);
-      expect(response.items.last.isCurrentUserPerson, isFalse);
-      expect(response.items.last.includeInWardrobe, isFalse);
+      expect(piece(own: true).isCurrentUserPerson, isTrue);
+      expect(piece(own: true).includeInWardrobe, isTrue);
+      expect(piece(own: false).isCurrentUserPerson, isFalse);
+      expect(piece(own: false).includeInWardrobe, isFalse);
     });
   });
 }

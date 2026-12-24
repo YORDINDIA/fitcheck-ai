@@ -65,14 +65,6 @@ class AuthException extends AppException {
     );
   }
 
-  factory AuthException.invalidCredentials() {
-    return const AuthException(
-      message: 'Invalid email or password',
-      statusCode: 401,
-      errorCode: 'INVALID_CREDENTIALS',
-    );
-  }
-
   factory AuthException.sessionExpired() {
     return const AuthException(
       message: 'Your session has expired. Please login again.',
@@ -81,12 +73,6 @@ class AuthException extends AppException {
     );
   }
 
-  factory AuthException.tokenRefreshFailed() {
-    return const AuthException(
-      message: 'Failed to refresh session. Please login again.',
-      errorCode: 'TOKEN_REFRESH_FAILED',
-    );
-  }
 }
 
 /// Validation exceptions
@@ -129,19 +115,6 @@ class NotFoundException extends AppException {
     );
   }
 
-  factory NotFoundException.outfit(String outfitId) {
-    return NotFoundException(
-      message: 'Outfit not found',
-      errorCode: 'OUTFIT_NOT_FOUND',
-    );
-  }
-
-  factory NotFoundException.user() {
-    return const NotFoundException(
-      message: 'User not found',
-      errorCode: 'USER_NOT_FOUND',
-    );
-  }
 }
 
 /// Rate limit exception
@@ -183,14 +156,6 @@ class ServerException extends AppException {
     );
   }
 
-  factory ServerException.badGateway() {
-    return const ServerException(
-      message: 'Bad gateway. Please try again later.',
-      statusCode: 502,
-      errorCode: 'BAD_GATEWAY',
-    );
-  }
-
   factory ServerException.serviceUnavailable() {
     return const ServerException(
       message: 'Service temporarily unavailable. Please try again later.',
@@ -216,43 +181,6 @@ class FileUploadException extends AppException {
     );
   }
 
-  factory FileUploadException.invalidFormat() {
-    return const FileUploadException(
-      message: 'Invalid file format. Please upload a valid image.',
-      errorCode: 'INVALID_FORMAT',
-    );
-  }
-
-  factory FileUploadException.uploadFailed() {
-    return const FileUploadException(
-      message: 'Failed to upload file. Please try again.',
-      errorCode: 'UPLOAD_FAILED',
-    );
-  }
-}
-
-/// Cache exceptions
-class CacheException extends AppException {
-  const CacheException({
-    required super.message,
-    String? errorCode,
-  }) : super(
-          errorCode: errorCode ?? 'CACHE_ERROR',
-        );
-
-  factory CacheException.notFound() {
-    return const CacheException(
-      message: 'Cached data not found',
-      errorCode: 'CACHE_NOT_FOUND',
-    );
-  }
-
-  factory CacheException.corrupted() {
-    return const CacheException(
-      message: 'Cached data is corrupted',
-      errorCode: 'CACHE_CORRUPTED',
-    );
-  }
 }
 
 /// Utility function to convert DioException to AppException

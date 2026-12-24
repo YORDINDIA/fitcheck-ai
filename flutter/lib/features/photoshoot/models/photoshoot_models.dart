@@ -43,39 +43,6 @@ extension PhotoshootUseCaseExtension on PhotoshootUseCase {
     }
   }
 
-  String get label {
-    switch (this) {
-      case PhotoshootUseCase.linkedin:
-        return 'LinkedIn';
-      case PhotoshootUseCase.datingApp:
-        return 'Dating app';
-      case PhotoshootUseCase.modelPortfolio:
-        return 'Portfolio';
-      case PhotoshootUseCase.instagram:
-        return 'Instagram';
-      case PhotoshootUseCase.aesthetic:
-        return 'Aesthetic';
-      case PhotoshootUseCase.custom:
-        return 'Your own prompt';
-    }
-  }
-
-  String get description {
-    switch (this) {
-      case PhotoshootUseCase.linkedin:
-        return 'Sharp headshots for work';
-      case PhotoshootUseCase.datingApp:
-        return 'Relaxed, warm and natural';
-      case PhotoshootUseCase.modelPortfolio:
-        return 'Editorial, high-fashion looks';
-      case PhotoshootUseCase.instagram:
-        return 'Lifestyle shots for your feed';
-      case PhotoshootUseCase.aesthetic:
-        return 'Moody, artistic frames';
-      case PhotoshootUseCase.custom:
-        return 'Describe the look you want';
-    }
-  }
 }
 
 /// Available aspect ratios for generated images
@@ -203,20 +170,6 @@ abstract class PhotoshootUsage with _$PhotoshootUsage {
       _$PhotoshootUsageFromJson(json);
 }
 
-/// Photoshoot generation request
-@freezed
-abstract class PhotoshootRequest with _$PhotoshootRequest {
-  const factory PhotoshootRequest({
-    required List<String> photos,
-    @JsonKey(name: 'use_case') required PhotoshootUseCase useCase,
-    @JsonKey(name: 'custom_prompt') String? customPrompt,
-    @JsonKey(name: 'num_images') @Default(10) int numImages,
-  }) = _PhotoshootRequest;
-
-  factory PhotoshootRequest.fromJson(Map<String, dynamic> json) =>
-      _$PhotoshootRequestFromJson(json);
-}
-
 /// Photoshoot result response
 @freezed
 abstract class PhotoshootResult with _$PhotoshootResult {
@@ -234,20 +187,6 @@ abstract class PhotoshootResult with _$PhotoshootResult {
 
   factory PhotoshootResult.fromJson(Map<String, dynamic> json) =>
       _$PhotoshootResultFromJson(json);
-}
-
-/// Use case info from API
-@freezed
-abstract class UseCaseInfo with _$UseCaseInfo {
-  const factory UseCaseInfo({
-    required String id,
-    required String name,
-    required String description,
-    @JsonKey(name: 'example_prompts') @Default([]) List<String> examplePrompts,
-  }) = _UseCaseInfo;
-
-  factory UseCaseInfo.fromJson(Map<String, dynamic> json) =>
-      _$UseCaseInfoFromJson(json);
 }
 
 /// Initial response from startGeneration

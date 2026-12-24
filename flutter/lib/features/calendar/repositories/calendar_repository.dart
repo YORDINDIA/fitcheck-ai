@@ -76,22 +76,6 @@ class CalendarRepository {
     });
   }
 
-  /// Connect calendar provider (OAuth / local)
-  Future<CalendarConnectionModel> connectCalendar({
-    required CalendarProvider provider,
-    required String authCode,
-  }) async {
-    return runDioRequest(() async {
-      final response = await _apiClient.post(
-        '${ApiConstants.calendar}/connect',
-        data: {'provider': provider.name, 'auth_code': authCode},
-      );
-      // API: { data: { id, provider, email, connected_at }, message }
-      final data = _extractDataMap(response.data);
-      return _parseConnection(data);
-    });
-  }
-
   /// Disconnect calendar
   Future<void> disconnectCalendar(String connectionId) async {
     await runDioRequest(() async {
