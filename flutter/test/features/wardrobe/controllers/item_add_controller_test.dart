@@ -39,6 +39,9 @@ class FakeItemRepository extends ItemRepository {
 
   /// Holds a start request "on the wire" until completed.
   Completer<void>? startGate;
+
+  /// The start response's message.
+  String? startMessage;
   final cancelled = <String>[];
 
   /// Idempotency keys sent, in call order (TD-109).
@@ -90,6 +93,7 @@ class FakeItemRepository extends ItemRepository {
       status: 'pending',
       totalImages: 1,
       sseUrl: '/events/$id',
+      message: startMessage,
     );
   }
 
@@ -830,6 +834,29 @@ void main() {
       expect(button, findsOneWidget);
       h.container.dispose();
       await tester.pump(const Duration(seconds: 3));
+    });
+
+    testWidgets('a known photo finishes without a live stream', (tester) async {
+      final repo = FakeItemRepository()
+        ..startMessage = 'Items detected (cached)'
+        ..onStatus = (_) async => {
+          'status': 'completed',
+          'items': [
+            {'temp_id': 't1', 'category': 'tops', 'confidence': 0.9},
+          ],
+        };
+      final h = host(repo);
+      await h.notifier.processImage(File('/tmp/photo.jpg'));
+      ItemAddState state() => h.container.read(itemAddProvider(session));
+      expect(state().phase, isNot('complete'), reason: 'no piece arrived yet');
+
+      repo.streams['job-1']!.addError(Exception('blocked'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+
+      expect(state().phase, 'complete');
+      expect(state().processing, isFalse);
+      expect(state().items.single.tempId, 't1');
     });
 
     test('connection messages are matched case-insensitively', () {

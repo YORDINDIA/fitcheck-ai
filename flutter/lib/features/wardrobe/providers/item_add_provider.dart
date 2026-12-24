@@ -91,7 +91,6 @@ class ItemAddState {
     this.useCases = const {},
     this.manualEntry = false,
     this.failure,
-    this.cached = false,
     this.itemBoxes = const {},
   });
 
@@ -120,7 +119,6 @@ class ItemAddState {
   final Set<String> useCases;
   final bool manualEntry;
   final ItemAddFailure? failure;
-  final bool cached;
 
   /// temp id to the detected bounding box (+ label) for the source-photo
   /// overlay. Present as soon as pieces are detected, long before the
@@ -147,7 +145,6 @@ class ItemAddState {
     Set<String>? useCases,
     bool? manualEntry,
     ItemAddFailure? Function()? failure,
-    bool? cached,
     Map<String, Map<String, dynamic>>? itemBoxes,
   }) => ItemAddState(
     image: image == null ? this.image : image(),
@@ -165,7 +162,6 @@ class ItemAddState {
     useCases: useCases ?? this.useCases,
     manualEntry: manualEntry ?? this.manualEntry,
     failure: failure == null ? this.failure : failure(),
-    cached: cached ?? this.cached,
     itemBoxes: itemBoxes ?? this.itemBoxes,
   );
 }
@@ -282,19 +278,10 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
       final jobId = _jobId = job.jobId;
       // Asked in context: the job may finish while the user is away.
       unawaited(JobNotifications.instance.requestPermissions());
-      if (job.message?.contains('cached') ?? false) {
-        state = state.copyWith(
-          cached: true,
-          phase: 'complete',
-          progress: 100,
-          statusText:
-              ErrorHandler.l10n?.itemAddFoundEarlierBody ??
-              'Found in an earlier scan',
-        );
-      } else {
-        // The server has the photo. The stream may never say so.
-        state = state.copyWith(phase: 'connected');
-      }
+      // The server has the photo. The stream may never say so. A photo it
+      // already knows takes the same path: its pieces are not here yet, and
+      // 'complete' would stop the polling that fetches them.
+      state = state.copyWith(phase: 'connected');
       _listenToJob(jobId);
       _armWatchdog(jobId);
     } catch (e) {
