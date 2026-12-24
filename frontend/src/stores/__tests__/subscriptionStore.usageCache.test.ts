@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/auth', () => ({
-  getAccessToken: () => 'user-1',
+  getTokenUserId: () => 'user-1',
 }))
 
 import { request, clearRequestCache } from '@/lib/requestCache'

@@ -106,13 +106,25 @@ export function getAccessToken(): string | null {
 
 export { hasForcedLogout };
 
+function tokenPayload(jwt: string): { exp?: unknown; sub?: unknown } {
+  const b64 = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  return JSON.parse(atob(b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), '=')));
+}
+
 export function isTokenExpired(jwt: string): boolean {
   try {
-    const b64 = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), '=');
-    const payload = JSON.parse(atob(padded));
-    return typeof payload.exp === 'number' && payload.exp * 1000 < Date.now() + 30_000;
+    const { exp } = tokenPayload(jwt);
+    return typeof exp === 'number' && exp * 1000 < Date.now() + 30_000;
   } catch {
     return false;
+  }
+}
+
+/** Whose answers the next request gets: the scope of a request cache key. */
+export function getTokenUserId(): string {
+  try {
+    return String(tokenPayload(getAccessToken() ?? '').sub ?? 'anon');
+  } catch {
+    return 'anon';
   }
 }

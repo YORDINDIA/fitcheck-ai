@@ -20,7 +20,7 @@ import {
   invalidateRequestsByPrefix,
   trackSaves,
 } from '../lib/requestCache';
-import { getAccessToken } from '../lib/auth';
+import { getTokenUserId } from '../lib/auth';
 
 // ============================================================================
 // REQUEST CACHE KEYS
@@ -33,7 +33,7 @@ const outfitSaves = trackSaves();
  * covering every server-filter dimension that changes the result set.
  */
 function outfitListKey(filters: OutfitState['filters'], page: number, pageSize: number): string {
-  const userId = getAccessToken() || 'anon'
+  const userId = getTokenUserId()
   return [
     `outfits:list:${userId}`,
     `page=${page}`,
@@ -46,7 +46,7 @@ function outfitListKey(filters: OutfitState['filters'], page: number, pageSize: 
 }
 
 export function outfitDetailKey(id: string): string {
-  return `outfits:detail:${getAccessToken() || 'anon'}:${id}`
+  return `outfits:detail:${getTokenUserId()}:${id}`
 }
 
 /**
@@ -56,7 +56,7 @@ export function outfitDetailKey(id: string): string {
  */
 export function invalidateOutfitList(): void {
   outfitSaves.saved();
-  invalidateRequestsByPrefix(`outfits:list:${getAccessToken() || 'anon'}|`)
+  invalidateRequestsByPrefix(`outfits:list:${getTokenUserId()}|`)
 }
 
 // ============================================================================
@@ -105,7 +105,6 @@ interface OutfitState {
 
   // Generation state. `generatingOutfits` is the only record: the pane status
   // and the "any job in flight" flag are read from that map.
-  generationId: string | null;
   generatedImageUrl: string | null;
 
   // Per-outfit jobs: pane generate and auto-generate after create
@@ -134,7 +133,6 @@ interface OutfitState {
    */
   isDetailLoading: boolean;
   isGridView: boolean;
-  viewMode: 'all' | 'favorites' | 'recent';
   sortBy: 'name' | 'date_added' | 'times_worn';
   sortOrder: 'asc' | 'desc';
 
@@ -173,7 +171,6 @@ interface OutfitState {
   clearSelectedOutfits: () => void;
   setFilter: <K extends keyof OutfitState['filters']>(filter: K, value: OutfitState['filters'][K]) => void;
   resetFilters: () => void;
-  setViewMode: (mode: 'all' | 'favorites' | 'recent') => void;
   setSortBy: (sortBy: OutfitState['sortBy']) => void;
   setSortOrder: (order: 'asc' | 'desc') => void;
   setGridView: (isGrid: boolean) => void;
@@ -182,7 +179,6 @@ interface OutfitState {
   duplicateOutfit: (outfitId: string) => Promise<Outfit>;
   deleteOutfit: (outfitId: string) => Promise<void>;
   deleteSelectedOutfits: () => Promise<void>;
-  setPage: (page: number) => void;
   /** Reset all in-memory outfit state (logout / user switch). */
   reset: () => void;
 
@@ -562,7 +558,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
   outfits: [],
   selectedOutfit: null,
   selectedOutfits: new Set(),
-  generationId: null,
   generatedImageUrl: null,
   generatingOutfits: new Map(),
   ...initialCreationState,
@@ -572,7 +567,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
   isLoadingMore: false,
   isDetailLoading: false,
   isGridView: true,
-  viewMode: 'all',
   sortBy: 'date_added',
   sortOrder: 'desc',
   error: null,
@@ -592,7 +586,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       outfits: [],
       selectedOutfit: null,
       selectedOutfits: new Set(),
-      generationId: null,
       generatedImageUrl: null,
       generatingOutfits: new Map(),
       ...initialCreationState,
@@ -602,7 +595,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       isLoadingMore: false,
       isDetailLoading: false,
       isGridView: true,
-      viewMode: 'all',
       sortBy: 'date_added',
       sortOrder: 'desc',
       error: null,
@@ -820,11 +812,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     set({ filters: initialFilters, page: 1 });
   },
 
-  // Set view mode
-  setViewMode: (mode: 'all' | 'favorites' | 'recent') => {
-    set({ viewMode: mode, page: 1, filters: { ...get().filters, isFavorite: mode === 'favorites' } });
-  },
-
   // Set sort by
   setSortBy: (sortBy: OutfitState['sortBy']) => {
     set({ sortBy });
@@ -938,11 +925,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       set({ error: apiError });
       throw error;
     }
-  },
-
-  // Set page
-  setPage: (page: number) => {
-    set({ page });
   },
 
   /**
@@ -1213,7 +1195,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       if (isSignedOut()) return;
 
       set({
-        generationId: response.generation_id,
         // Client still does the heavy AI call next — treat as processing
         generatingOutfits: withGenerationEntry(get().generatingOutfits, outfitId, { status: 'processing' }),
       });
@@ -1250,7 +1231,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
   // Reset generation state
   resetGeneration: () => {
     set({
-      generationId: null,
       generatedImageUrl: null,
     });
   },
@@ -1297,34 +1277,18 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
 // SELECTORS
 // ============================================================================
 
-export const selectOutfits = (state: OutfitState) => state.outfits;
 export const selectFilteredOutfits = (state: OutfitState) =>
   applyFiltersAndSort(state.outfits, state.filters, state.sortBy, state.sortOrder);
-export const selectSelectedOutfit = (state: OutfitState) => state.selectedOutfit;
 
 // ============================================================================
 // HOOKS
 // ============================================================================
 
 /**
- * Hook to get all outfits
- */
-export function useOutfits(): Outfit[] {
-  return useOutfitStore(selectOutfits);
-}
-
-/**
  * Hook to get filtered outfits
  */
 export function useFilteredOutfits(): Outfit[] {
   return useOutfitStore(useShallow(selectFilteredOutfits));
-}
-
-/**
- * Hook to get selected outfit
- */
-export function useSelectedOutfit(): Outfit | null {
-  return useOutfitStore(selectSelectedOutfit);
 }
 
 /**

@@ -19,7 +19,7 @@ import {
   invalidateRequestsByPrefix,
   trackSaves,
 } from '../lib/requestCache';
-import { getAccessToken } from '../lib/auth';
+import { getTokenUserId } from '../lib/auth';
 
 // ============================================================================
 // REQUEST CACHE KEYS
@@ -33,7 +33,7 @@ const closetSaves = trackSaves();
  * cover every server-filter dimension that changes the result set.
  */
 function closetListKey(filters: ClosetState['filters'], page: number, pageSize: number): string {
-  const userId = getAccessToken() || 'anon'
+  const userId = getTokenUserId()
   const parts = [
     `items:list:${userId}`,
     `page=${page}`,
@@ -49,7 +49,7 @@ function closetListKey(filters: ClosetState['filters'], page: number, pageSize: 
 }
 
 function closetDetailKey(id: string): string {
-  return `items:detail:${getAccessToken() || 'anon'}:${id}`
+  return `items:detail:${getTokenUserId()}:${id}`
 }
 
 /**
@@ -59,7 +59,7 @@ function closetDetailKey(id: string): string {
  */
 function invalidateClosetList(): void {
   closetSaves.saved();
-  invalidateRequestsByPrefix(`items:list:${getAccessToken() || 'anon'}|`)
+  invalidateRequestsByPrefix(`items:list:${getTokenUserId()}|`)
 }
 
 // ============================================================================
@@ -106,7 +106,6 @@ interface ClosetState {
    */
   isDetailLoading: boolean;
   isGridView: boolean;
-  viewMode: 'all' | 'favorites' | 'recent';
   sortBy: 'name' | 'category' | 'date_added' | 'times_worn' | 'cost_per_wear';
   sortOrder: 'asc' | 'desc';
 
@@ -152,7 +151,6 @@ interface ClosetState {
    * so filters end here and a narrowed list is dropped for the next page to load.
    */
   leaveClosetPage: () => void;
-  setViewMode: (mode: 'all' | 'favorites' | 'recent') => void;
   setSortBy: (sortBy: ClosetState['sortBy']) => void;
   setSortOrder: (order: 'asc' | 'desc') => void;
   setGridView: (isGrid: boolean) => void;
@@ -164,7 +162,6 @@ interface ClosetState {
   markItemAsWorn: (itemId: string) => Promise<Item>;
   deleteItem: (itemId: string) => Promise<void>;
   deleteSelectedItems: () => Promise<void>;
-  setPage: (page: number) => void;
   clearError: () => void;
 }
 
@@ -312,7 +309,6 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
   isLoadingMore: false,
   isDetailLoading: false,
   isGridView: true,
-  viewMode: 'all',
   sortBy: 'date_added',
   sortOrder: 'desc',
   error: null,
@@ -340,7 +336,6 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
       isLoadingMore: false,
       isDetailLoading: false,
       isGridView: true,
-      viewMode: 'all',
       sortBy: 'date_added',
       sortOrder: 'desc',
       error: null,
@@ -596,11 +591,6 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
     });
   },
 
-  // Set view mode
-  setViewMode: (mode: 'all' | 'favorites' | 'recent') => {
-    set({ viewMode: mode, page: 1, filters: { ...get().filters, isFavorite: mode === 'favorites' } });
-  },
-
   // Set sort by
   setSortBy: (sortBy: ClosetState['sortBy']) => {
     set({ sortBy });
@@ -763,63 +753,6 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
     }
   },
 
-  // Set page
-  setPage: (page: number) => {
-    set({ page });
-  },
-
   // Clear error
   clearError: () => set({ error: null }),
 }));
-
-// ============================================================================
-// SELECTORS
-// ============================================================================
-
-export const selectItems = (state: ClosetState) => state.items;
-export const selectFilteredItems = (state: ClosetState) => state.filteredItems;
-export const selectSelectedItem = (state: ClosetState) => state.selectedItem;
-export const selectSelectedItems = (state: ClosetState) => state.selectedItems;
-export const selectFilters = (state: ClosetState) => state.filters;
-export const selectIsLoading = (state: ClosetState) => state.isLoading;
-export const selectError = (state: ClosetState) => state.error;
-export const selectHasMore = (state: ClosetState) => state.hasMore;
-
-// ============================================================================
-// HOOKS
-// ============================================================================
-
-/**
- * Hook to get all items
- */
-export function useItems(): Item[] {
-  return useClosetStore(selectItems);
-}
-
-/**
- * Hook to get filtered items
- */
-export function useFilteredItems(): Item[] {
-  return useClosetStore(selectFilteredItems);
-}
-
-/**
- * Hook to get selected item
- */
-export function useSelectedItem(): Item | null {
-  return useClosetStore(selectSelectedItem);
-}
-
-/**
- * Hook to get selected items count
- */
-export function useSelectedItemsCount(): number {
-  return useClosetStore((state) => state.selectedItems.size);
-}
-
-/**
- * Hook to check if item is selected
- */
-export function useIsItemSelected(itemId: string): boolean {
-  return useClosetStore((state) => state.selectedItems.has(itemId));
-}

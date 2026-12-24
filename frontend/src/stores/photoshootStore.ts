@@ -916,7 +916,3 @@ export const selectEffectiveMaxImages = (state: PhotoshootState) =>
 export function usePhotoshoot() {
   return usePhotoshootStore();
 }
-
-export function useCanGenerate() {
-  return usePhotoshootStore(selectCanGenerate);
-}

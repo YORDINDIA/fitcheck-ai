@@ -13,6 +13,7 @@ import { apiClient, refreshTokens } from '@/api/client'
 import { getTokens, resetForcedLogoutFlag, setTokens } from '@/lib/auth'
 import { clearRequestCache } from '@/lib/requestCache'
 import { useAuthStore } from '@/stores/authStore'
+import { useClosetStore } from '@/stores/wardrobeStore'
 import type { User } from '@/types'
 
 const PERSIST_KEY = 'fitcheck-auth-storage'
@@ -262,6 +263,29 @@ describe('auth token ownership', () => {
     await pending
 
     expect(getTokens()).toBeNull()
+  })
+
+  it('scopes the request cache by person, not by token', async () => {
+    const tokenOf = (sub: string) => {
+      const token = pair()
+      return { ...token, access_token: `h.${btoa(JSON.stringify({ sub, n: issued }))}.s` }
+    }
+    api.onGet(/items/).reply(200, { data: { items: [], total: 0 } })
+    const reads = () => api.history.get.filter((r) => r.url?.includes('/items')).length
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {})
+    useClosetStore.getState().reset()
+
+    setTokens(tokenOf('user-1'))
+    await useClosetStore.getState().fetchItems()
+    const rotated = tokenOf('user-1')
+    setTokens(rotated)
+    await useClosetStore.getState().fetchItems()
+    expect(reads()).toBe(1)
+
+    setTokens(tokenOf('user-2'))
+    await useClosetStore.getState().fetchItems()
+    expect(reads()).toBe(2)
+    expect(JSON.stringify(log.mock.calls)).not.toContain(rotated.access_token)
   })
 
   it('property: any order of rotate, persist, refresh, reload and logout keeps the newest pair', async () => {

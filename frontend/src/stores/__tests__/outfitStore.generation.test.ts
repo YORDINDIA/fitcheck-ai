@@ -222,7 +222,6 @@ describe('outfitStore.startGeneration (pane generate)', () => {
     await vi.waitFor(() => {
       expect(generationStatusOf(useOutfitStore.getState().generatingOutfits, OUTFIT_ID)).toBe('processing')
     })
-    expect(useOutfitStore.getState().generationId).toBe('gen-1')
 
     resolveItems([])
     await run

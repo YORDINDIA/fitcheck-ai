@@ -22,7 +22,7 @@ import {
   invalidateRequest,
   clearRequestCache,
 } from '../lib/requestCache';
-import { getAccessToken } from '../lib/auth';
+import { getTokenUserId } from '../lib/auth';
 
 // ============================================================================
 // REQUEST CACHE KEYS
@@ -33,8 +33,8 @@ import { getAccessToken } from '../lib/auth';
  * components (dashboard referral banner, profile SubscriptionPanel) request
  * the same resources; coalescing + freshness make them share one request.
  */
-const subKey = (resource: string) => `subscription:${resource}:${getAccessToken() || 'anon'}`
-const referralKey = (resource: string) => `referral:${resource}:${getAccessToken() || 'anon'}`
+const subKey = (resource: string) => `subscription:${resource}:${getTokenUserId()}`
+const referralKey = (resource: string) => `referral:${resource}:${getTokenUserId()}`
 
 /** Freshness: subscription data changes rarely; 60s is safe and cuts refetch churn. */
 const SUB_FRESHNESS_MS = 60_000
@@ -387,8 +387,6 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
 export const selectSubscription = (state: SubscriptionState) => state.subscription;
 export const selectUsage = (state: SubscriptionState) => state.usage;
 export const selectReferralCode = (state: SubscriptionState) => state.referralCode;
-export const selectIsLoading = (state: SubscriptionState) => state.isLoading;
-export const selectError = (state: SubscriptionState) => state.error;
 /**
  * True for any paid plan. Plus unlocks the same features as Pro (only the
  * usage limits differ), so it counts as entitled here — matching the

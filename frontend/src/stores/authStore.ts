@@ -356,8 +356,6 @@ setForcedLogoutHandler(clearSession);
 
 export const selectUser = (state: AuthState) => state.user;
 export const selectIsAuthenticated = (state: AuthState) => state.isAuthenticated;
-export const selectIsLoading = (state: AuthState) => state.isLoading;
-export const selectAuthError = (state: AuthState) => state.error;
 export const selectHasHydrated = (state: AuthState) => state.hasHydrated;
 
 // ============================================================================
@@ -383,20 +381,6 @@ export function useIsAuthenticated(): boolean {
  */
 export function useHasHydrated(): boolean {
   return useAuthStore(selectHasHydrated);
-}
-
-/**
- * Hook to get auth loading state
- */
-export function useAuthLoading(): boolean {
-  return useAuthStore(selectIsLoading);
-}
-
-/**
- * Hook to get auth error
- */
-export function useAuthError(): string | null {
-  return useAuthStore(selectAuthError);
 }
 
 /**
