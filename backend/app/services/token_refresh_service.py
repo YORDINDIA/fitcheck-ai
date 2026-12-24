@@ -32,11 +32,6 @@ logger = get_context_logger(__name__)
 # Configuration
 LOCK_TIMEOUT_SECONDS = 20  # Max time to wait for in-flight refresh completion
 
-# In-memory storage
-# Legacy placeholders kept for backward-compatible imports in tests.
-_locks: Dict[str, asyncio.Lock] = {}
-_token_cache: Dict[str, Any] = {}
-
 
 @dataclass
 class _InflightRefresh:
@@ -52,7 +47,7 @@ _inflight_lock = asyncio.Lock()
 
 def _hash_token(token: str) -> str:
     """
-    Create a SHA256 hash of the refresh token for cache/lock keys.
+    Create a SHA256 hash of the refresh token, the in-flight key.
 
     Never log or store the actual token - only its hash.
     """
@@ -185,7 +180,7 @@ async def refresh_token_with_deduplication(
         ServiceError: Supabase gave no verdict (outage, rate limit, timeout);
             the same token may be tried again
     """
-    # Hash token for cache/lock key (never log actual token)
+    # Never log the actual token
     token_hash = _hash_token(refresh_token)
     inflight, is_leader = await _get_or_create_inflight(token_hash)
 
@@ -251,40 +246,3 @@ async def refresh_token_with_deduplication(
             current = _inflight_refreshes.get(token_hash)
             if current is inflight:
                 _inflight_refreshes.pop(token_hash, None)
-
-
-async def clear_token_cache(refresh_token: str) -> None:
-    """
-    Clear in-flight refresh state for a token (e.g., on logout).
-
-    Args:
-        refresh_token: The refresh token whose in-flight state should be cleared
-    """
-    token_hash = _hash_token(refresh_token)
-    async with _inflight_lock:
-        inflight = _inflight_refreshes.pop(token_hash, None)
-
-    if inflight and not inflight.event.is_set():
-        inflight.error = AuthenticationError(
-            "Token refresh was cancelled",
-            error_code="AUTH_REFRESH_CANCELLED",
-        )
-        inflight.event.set()
-    logger.debug(
-        "Cleared in-flight token state",
-        extra={"token_hash": token_hash},
-    )
-
-
-def get_cache_stats() -> Dict[str, Any]:
-    """
-    Get cache statistics for monitoring/debugging.
-
-    Returns:
-        Dict with cache/in-flight counters.
-    """
-    return {
-        "cache_size": 0,
-        "lock_count": len(_inflight_refreshes),
-        "inflight_count": len(_inflight_refreshes),
-    }

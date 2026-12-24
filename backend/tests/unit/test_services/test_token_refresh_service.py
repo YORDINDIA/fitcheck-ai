@@ -28,8 +28,6 @@ from app.core.exceptions import AuthenticationError, FitCheckException, ServiceE
 from app.services import token_refresh_service as svc
 from app.services.token_refresh_service import (
     _hash_token,
-    clear_token_cache,
-    get_cache_stats,
     refresh_token_with_deduplication,
 )
 
@@ -38,12 +36,8 @@ from app.services.token_refresh_service import (
 def reset_state():
     """Reset service state before each test."""
     svc._inflight_refreshes.clear()
-    svc._locks.clear()
-    svc._token_cache.clear()
     yield
     svc._inflight_refreshes.clear()
-    svc._locks.clear()
-    svc._token_cache.clear()
 
 
 @pytest.fixture
@@ -253,7 +247,7 @@ async def test_only_a_rejected_token_ends_the_session(mock_supabase_client, erro
         await refresh_token_with_deduplication(mock_supabase_client, "rt")
 
     assert exc_info.value.status_code == status
-    assert svc.get_cache_stats()["inflight_count"] == 0
+    assert svc._inflight_refreshes == {}
 
 
 @pytest.mark.asyncio
@@ -271,6 +265,7 @@ async def test_waiter_is_released_when_the_leader_request_is_cancelled(mock_supa
     follower = asyncio.create_task(refresh_token_with_deduplication(mock_supabase_client, "rt"))
     await asyncio.sleep(0)
     await asyncio.sleep(0)
+    assert len(svc._inflight_refreshes) == 1
     leader.cancel()
 
     try:
@@ -279,6 +274,7 @@ async def test_waiter_is_released_when_the_leader_request_is_cancelled(mock_supa
     finally:
         release.set()
     assert exc_info.value.error_code == "AUTH_REFRESH_UNAVAILABLE"
+    assert svc._inflight_refreshes == {}
 
 
 @pytest.mark.asyncio
@@ -329,67 +325,6 @@ async def test_waiter_timeout(mock_supabase_client, mock_auth_response, monkeypa
     release_leader.set()
     leader_result = await leader_task
     assert leader_result["access_token"] == "new_access_token_123"
-
-
-@pytest.mark.asyncio
-async def test_clear_token_cache_cancels_inflight(mock_supabase_client, monkeypatch):
-    """clear_token_cache should cancel any in-flight refresh for that token."""
-    monkeypatch.setattr(svc, "LOCK_TIMEOUT_SECONDS", 1)
-
-    entered_refresh = threading.Event()
-    release_leader = threading.Event()
-
-    def slow_refresh(_token):
-        entered_refresh.set()
-        if not release_leader.wait(5):
-            raise AssertionError("leader never released")
-        return Mock(session=None)
-
-    mock_supabase_client.auth.refresh_session.side_effect = slow_refresh
-
-    refresh_token = "cancel_me"
-    leader_task = asyncio.create_task(
-        refresh_token_with_deduplication(mock_supabase_client, refresh_token)
-    )
-
-    # Bounded handshake: clear the in-flight state while the leader is parked
-    # inside refresh_session (no fixed sleeps).
-    assert await asyncio.to_thread(entered_refresh.wait, 5)
-    await clear_token_cache(refresh_token)
-    release_leader.set()
-
-    with pytest.raises(AuthenticationError) as exc_info:
-        await leader_task
-
-    assert exc_info.value.error_code in {"AUTH_REFRESH_CANCELLED", "AUTH_TOKEN_EXPIRED"}
-
-
-@pytest.mark.asyncio
-async def test_cache_stats_reports_inflight(mock_supabase_client, mock_auth_response):
-    """Stats should expose in-flight counts and no long-lived cache entries."""
-
-    entered_refresh = threading.Event()
-    release_leader = threading.Event()
-
-    def slow_refresh(_token):
-        entered_refresh.set()
-        if not release_leader.wait(5):
-            raise AssertionError("leader never released")
-        return mock_auth_response
-
-    mock_supabase_client.auth.refresh_session.side_effect = slow_refresh
-
-    task = asyncio.create_task(
-        refresh_token_with_deduplication(mock_supabase_client, "stats_token")
-    )
-    assert await asyncio.to_thread(entered_refresh.wait, 5)
-
-    stats = get_cache_stats()
-    assert stats["cache_size"] == 0
-    assert stats["inflight_count"] >= 1
-
-    release_leader.set()
-    await task
 
 
 def test_hash_token_consistency():
