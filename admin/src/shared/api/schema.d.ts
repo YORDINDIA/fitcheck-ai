@@ -1750,10 +1750,9 @@ export interface paths {
          * @description Logout user by invalidating the session.
          *
          *     With a Bearer access token, POSTs to Supabase /auth/v1/logout so the
-         *     session's refresh token is revoked server-side. Without one, falls back
-         *     to the legacy best-effort sign_out() on the anon client. Always
-         *     best-effort: a failure is logged and 204 is still returned — the client
-         *     discards its tokens regardless.
+         *     session's refresh token is revoked server-side. Without one there is
+         *     nothing to revoke. Always best-effort: a failure is logged and 204 is
+         *     still returned — the client discards its tokens regardless.
          */
         post: operations["logout_api_v1_auth_logout_post"];
         delete?: never;
@@ -1804,6 +1803,9 @@ export interface paths {
          *
          *     Uses deduplication to prevent "Invalid Refresh Token: Already Used" errors
          *     when multiple concurrent requests arrive with the same refresh token.
+         *
+         *     401 means the token was rejected: sign in again. 503 means there was no
+         *     verdict: keep the session and try again later.
          */
         post: operations["refresh_token_api_v1_auth_refresh_post"];
         delete?: never;
@@ -2575,6 +2577,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/i18n/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Languages
+         * @description Every language the app and store listing support.
+         */
+        get: operations["list_languages_api_v1_i18n_languages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/i18n/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve Language
+         * @description Normalize an arbitrary tag, or report what this request resolved to.
+         *
+         *     Used by the client when it needs to know which of its locales the server
+         *     will actually answer in — for example, to show "AI answers in {language}"
+         *     in the picker. With no `tag` this reports the request's *effective*
+         *     language (the `Content-Language` the response carries), not just the
+         *     header, so an authenticated caller that saved a choice in settings sees
+         *     that choice here too.
+         */
+        get: operations["resolve_language_api_v1_i18n_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/images/presigned": {
         parameters: {
             query?: never;
@@ -2643,6 +2692,34 @@ export interface paths {
          * @description Batch delete items (and best-effort remove embeddings/images).
          */
         post: operations["batch_delete_items_api_v1_items_batch_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/batch-from-extraction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batch Create From Extraction
+         * @description Save a whole extraction review in one call.
+         *
+         *     Each entry carries the client's ``temp_id`` plus a full ``ItemCreate``
+         *     body — including ``images`` references to the pipeline's generated
+         *     previews, which the save core promotes server-side (no client
+         *     download/re-upload). Entries run sequentially and isolated: a per-item
+         *     failure lands in ``failed`` with the entry's ``temp_id`` and the batch
+         *     continues, so the client retries only the failed subset with the same
+         *     ``client_request_id`` values (idempotent replay, no duplicates).
+         */
+        post: operations["batch_create_from_extraction_api_v1_items_batch_from_extraction_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3399,6 +3476,23 @@ export interface paths {
          *     generation_id to mark completion.
          */
         post: operations["start_generation_api_v1_outfits__outfit_id__generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/outfits/{outfit_id}/generation/{generation_id}/failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fail Generation */
+        post: operations["fail_generation_api_v1_outfits__outfit_id__generation__generation_id__failed_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5899,6 +5993,29 @@ export interface components {
             total_items: number;
         };
         /**
+         * BatchSaveEntry
+         * @description One review piece in a batch save: client temp id + full create body.
+         */
+        BatchSaveEntry: {
+            item: components["schemas"]["ItemCreate"];
+            /** Temp Id */
+            temp_id: string;
+        };
+        /**
+         * BatchSaveRequest
+         * @description Save a whole extraction review in one call.
+         *
+         *     ``job_id`` is telemetry only (lets operators tie a save burst to the
+         *     extraction job that produced it). The 50-entry cap mirrors the
+         *     extraction batch maximum (``MAX_UPLOAD_FILES``).
+         */
+        BatchSaveRequest: {
+            /** Items */
+            items: components["schemas"]["BatchSaveEntry"][];
+            /** Job Id */
+            job_id?: string | null;
+        };
+        /**
          * BlogPostCreate
          * @description Model for creating a new blog post.
          */
@@ -6529,6 +6646,17 @@ export interface components {
             view_angle: string;
         };
         /**
+         * GenerationFailureRequest
+         * @description Failure detail reported after a client-side generation run.
+         */
+        GenerationFailureRequest: {
+            /**
+             * Error
+             * @default Generation failed
+             */
+            error: string;
+        };
+        /**
          * GenerationRequest
          * @description Request model for AI outfit image generation.
          */
@@ -6648,7 +6776,7 @@ export interface components {
         };
         /**
          * ItemImageBase
-         * @description Base model for item images.
+         * @description An image a client sends with a new item.
          */
         ItemImageBase: {
             /** Height */
@@ -7590,6 +7718,8 @@ export interface components {
             email_marketing?: boolean | null;
             /** Language */
             language?: string | null;
+            /** Language Explicit */
+            language_explicit?: boolean | null;
             /** Measurement Units */
             measurement_units?: string | null;
             /** Notifications Enabled */
@@ -11901,6 +12031,61 @@ export interface operations {
             };
         };
     };
+    list_languages_api_v1_i18n_languages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    resolve_language_api_v1_i18n_resolve_get: {
+        parameters: {
+            query?: {
+                tag?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_presigned_url_api_v1_images_presigned_get: {
         parameters: {
             query: {
@@ -12030,6 +12215,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_create_from_extraction_api_v1_items_batch_from_extraction_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13512,6 +13732,44 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fail_generation_api_v1_outfits__outfit_id__generation__generation_id__failed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                outfit_id: string;
+                generation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerationFailureRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
