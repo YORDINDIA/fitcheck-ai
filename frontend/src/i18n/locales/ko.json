@@ -331,7 +331,6 @@
   "filters.listView": "목록 보기",
   "filters.name": "이름",
   "filters.quickFilters": "빠른 필터",
-  "filters.removeCategory": "카테고리 필터 삭제",
   "filters.removeColor": "색상 필터 삭제",
   "filters.removeCondition": "상태 필터 삭제",
   "filters.removeFavorites": "즐겨찾기 필터 삭제",
@@ -842,5 +841,7 @@
   "welcome.styles": "스타일",
   "welcome.whatDoYouWearMost": "가장 자주 입는 의상은?",
   "welcome.whoAreWeStyling": "누구를 스타일링하나요?",
-  "welcome.whoDescription": "Try On과 포토 촬영 모델을 설정합니다. 프로필에서 변경할 수 있습니다."
+  "welcome.whoDescription": "Try On과 포토 촬영 모델을 설정합니다. 프로필에서 변경할 수 있습니다.",
+  "filters.allColors": "전체 색상",
+  "filters.allUseCases": "전체 용도"
 }

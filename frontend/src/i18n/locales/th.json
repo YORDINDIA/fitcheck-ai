@@ -331,7 +331,6 @@
   "filters.listView": "มุมมองรายการ",
   "filters.name": "ชื่อ",
   "filters.quickFilters": "กรองด่วน",
-  "filters.removeCategory": "ลบตัวกรองหมวดหมู่",
   "filters.removeColor": "ล้างตัวกรองสี",
   "filters.removeCondition": "ล้างตัวกรองสภาพ",
   "filters.removeFavorites": "ล้างตัวกรองรายการโปรด",
@@ -842,5 +841,7 @@
   "welcome.styles": "สไตล์",
   "welcome.whatDoYouWearMost": "คุณใส่อะไรบ่อยที่สุด?",
   "welcome.whoAreWeStyling": "เราจะจัดลุคให้ใคร?",
-  "welcome.whoDescription": "กำหนดโมเดลสำหรับลองเสื้อผ้าและถ่ายภาพ เปลี่ยนได้ในโปรไฟล์"
+  "welcome.whoDescription": "กำหนดโมเดลสำหรับลองเสื้อผ้าและถ่ายภาพ เปลี่ยนได้ในโปรไฟล์",
+  "filters.allColors": "ทุกสี",
+  "filters.allUseCases": "ทุกการใช้งาน"
 }

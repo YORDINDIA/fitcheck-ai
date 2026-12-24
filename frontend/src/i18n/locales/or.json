@@ -331,7 +331,6 @@
   "filters.listView": "ଲିଷ୍ଟ ଦୃଷ୍ଟି",
   "filters.name": "ନାମ",
   "filters.quickFilters": "ଦ୍ରୁତ ଫିଲ୍ଟର",
-  "filters.removeCategory": "ବିଭାଗ ଫିଲ୍ଟର ମିମାଇଁକେ",
   "filters.removeColor": "ରଙ୍ଗ ଫିଲ୍ଟର ମିମାଇଁକେ",
   "filters.removeCondition": "ଅବସ୍ଥା ଫିଲ୍ଟର ମିମାଇଁକେ",
   "filters.removeFavorites": "ପ୍ରିୟତମ ଫିଲ୍ଟର ମିମାଇଁକେ",
@@ -842,5 +841,7 @@
   "welcome.styles": "Styles",
   "welcome.whatDoYouWearMost": "ଆପଣ ସବୁଠାରୁ ବେଶୀ କଣ ପିନ୍ଧନ୍ତି?",
   "welcome.whoAreWeStyling": "ଆମେ କାହାର ଷ୍ଟାଇଲ୍ କରୁଛୁ?",
-  "welcome.whoDescription": "Try-on ଓ photoshoots ପାଇଁ model set କରେ। ଆପଣ ଏହାକୁ ପ୍ରୋଫାଇଲରେ ପରିବର୍ତ୍ତନ କରିପାରିବେ।"
+  "welcome.whoDescription": "Try-on ଓ photoshoots ପାଇଁ model set କରେ। ଆପଣ ଏହାକୁ ପ୍ରୋଫାଇଲରେ ପରିବର୍ତ୍ତନ କରିପାରିବେ।",
+  "filters.allColors": "ସମସ୍ତ ରଙ୍ଗ",
+  "filters.allUseCases": "ସମସ୍ତ ବ୍ୟବହାର"
 }

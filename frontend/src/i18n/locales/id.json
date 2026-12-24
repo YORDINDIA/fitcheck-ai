@@ -268,7 +268,6 @@
   "filters.gridView": "Tampilan Grid",
   "filters.listView": "Tampilan Daftar",
   "filters.active": "Aktif:",
-  "filters.removeCategory": "Hapus filter kategori",
   "filters.removeColor": "Hapus filter warna",
   "filters.removeUseCase": "Hapus filter penggunaan",
   "filters.removeCondition": "Hapus filter kondisi",
@@ -842,5 +841,7 @@
   "outfits.noLookYetBody": "Buat satu untuk melihat pakaian ini.",
   "outfits.lastWorn": "Terakhir dipakai",
   "outfits.generationFailed": "Pembuatan gagal. Gunakan Buat Ulang untuk mencoba lagi.",
-  "calendar.upcomingEvents": "Acara Mendatang"
+  "calendar.upcomingEvents": "Acara Mendatang",
+  "filters.allColors": "Semua warna",
+  "filters.allUseCases": "Semua kegunaan"
 }

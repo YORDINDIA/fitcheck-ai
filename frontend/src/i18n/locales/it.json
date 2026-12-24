@@ -268,7 +268,6 @@
   "filters.gridView": "Vista griglia",
   "filters.listView": "Vista elenco",
   "filters.active": "Attivo:",
-  "filters.removeCategory": "Rimuovi categoria",
   "filters.removeColor": "Rimuovi colore",
   "filters.removeUseCase": "Rimuovi caso d'uso",
   "filters.removeCondition": "Rimuovi stato",
@@ -842,5 +841,7 @@
   "outfits.noLookYetBody": "Genera uno per vedere questo look indossato.",
   "outfits.lastWorn": "Indossato l'ultima volta",
   "outfits.generationFailed": "Generazione non riuscita. Usa Riprova per rifare il look.",
-  "calendar.upcomingEvents": "Prossimi eventi"
+  "calendar.upcomingEvents": "Prossimi eventi",
+  "filters.allColors": "Tutti i colori",
+  "filters.allUseCases": "Tutte le occasioni"
 }

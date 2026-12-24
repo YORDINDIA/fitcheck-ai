@@ -331,7 +331,6 @@
   "filters.listView": "Список",
   "filters.name": "Назва",
   "filters.quickFilters": "Швидкі фільтри",
-  "filters.removeCategory": "Прибрати фільтр категорії",
   "filters.removeColor": "Прибрати фільтр кольору",
   "filters.removeCondition": "Прибрати фільтр стану",
   "filters.removeFavorites": "Прибрати фільтр улюблених",
@@ -842,5 +841,7 @@
   "welcome.styles": "Стилі",
   "welcome.whatDoYouWearMost": "Що ви носите найчастіше?",
   "welcome.whoAreWeStyling": "Кого ми стилізуємо?",
-  "welcome.whoDescription": "Визначає модель для спроб та фотосесій. Зміняється в профілі."
+  "welcome.whoDescription": "Визначає модель для спроб та фотосесій. Зміняється в профілі.",
+  "filters.allColors": "Усі кольори",
+  "filters.allUseCases": "Усі призначення"
 }

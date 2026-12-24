@@ -331,7 +331,6 @@
   "filters.listView": "ലിസ്റ്റ് വ്യൂ",
   "filters.name": "പേര്",
   "filters.quickFilters": "പ്രധാന ഫിൽട്ടറുകൾ",
-  "filters.removeCategory": "കാറ്റഗറി ഫിൽട്ടർ നീക്കം ചെയ്യുക",
   "filters.removeColor": "നിറം ഫിൽട്ടർ നീക്കം ചെയ്യുക",
   "filters.removeCondition": "നില ഫിൽട്ടർ നീക്കം ചെയ്യുക",
   "filters.removeFavorites": "പിൻഗമം ഫിൽട്ടർ നീക്കം ചെയ്യുക",
@@ -842,5 +841,7 @@
   "welcome.styles": "സ്റ്റൈലുകൾ",
   "welcome.whatDoYouWearMost": "നിങ്ങൾ ഏറ്റവും കൂടുതൽ എന്താണ് ധരിക്കുന്നത്?",
   "welcome.whoAreWeStyling": "മെന്തിന്റെ ശ്രമിക്കുന്നു?",
-  "welcome.whoDescription": "ട്രൈ-ഓണും ഫോട്ടോഷൂട്ടുകളും എന്ന നോട് കൂടി മാതൃക നിശ്ചയിക്കുന്നു. നിങ്ങളുടെ പ്രോഫൈലിൽ ഇത് മാറ്റാം."
+  "welcome.whoDescription": "ട്രൈ-ഓണും ഫോട്ടോഷൂട്ടുകളും എന്ന നോട് കൂടി മാതൃക നിശ്ചയിക്കുന്നു. നിങ്ങളുടെ പ്രോഫൈലിൽ ഇത് മാറ്റാം.",
+  "filters.allColors": "എല്ലാ നിറങ്ങളും",
+  "filters.allUseCases": "എല്ലാ ഉപയോഗങ്ങളും"
 }

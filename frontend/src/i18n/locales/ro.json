@@ -268,7 +268,6 @@
   "filters.gridView": "Vedere în grilă",
   "filters.listView": "Vedere în listă",
   "filters.active": "Active:",
-  "filters.removeCategory": "Șterge filtru de categorie",
   "filters.removeColor": "Șterge filtru de culoare",
   "filters.removeUseCase": "Șterge filtrul de utilizare",
   "filters.removeCondition": "Șterge filtrul de stare",
@@ -842,5 +841,7 @@
   "outfits.noLookYetBody": "Generează unul pentru a vedea ținuta purtată.",
   "outfits.lastWorn": "Ultima dată purtată",
   "outfits.generationFailed": "Generare eșuată. Folosește Încearcă din nou pentru a reîncerca.",
-  "calendar.upcomingEvents": "Evenimente Viitoare"
+  "calendar.upcomingEvents": "Evenimente Viitoare",
+  "filters.allColors": "Toate culorile",
+  "filters.allUseCases": "Toate utilizările"
 }

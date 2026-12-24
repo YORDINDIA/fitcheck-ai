@@ -268,7 +268,6 @@
   "filters.gridView": "网格",
   "filters.listView": "列表",
   "filters.active": "已选：",
-  "filters.removeCategory": "移除品类筛选",
   "filters.removeColor": "移除颜色筛选",
   "filters.removeUseCase": "移除场景筛选",
   "filters.removeCondition": "移除成色筛选",
@@ -842,5 +841,7 @@
   "outfits.noLookYetBody": "生成以查看该穿搭效果。",
   "outfits.lastWorn": "上次穿着",
   "outfits.generationFailed": "生成失败，请重试。",
-  "calendar.upcomingEvents": "即将进行的活动"
+  "calendar.upcomingEvents": "即将进行的活动",
+  "filters.allColors": "所有颜色",
+  "filters.allUseCases": "所有用途"
 }

@@ -331,7 +331,6 @@
   "filters.listView": "ಸೂಚಿ ಪೀಠ",
   "filters.name": "ಹೆಸರು",
   "filters.quickFilters": "ಫಾಸ್ಟ್ ಫಿಲ್ಟರ್‌ಗಳು",
-  "filters.removeCategory": "ವರ್ಗ ಫಿಲ್ಟರ್ ತೆಗೆದುಹಾಕಿ",
   "filters.removeColor": "ಬಣ್ಣ ಫಿಲ್ಟರ್ ತೆಗೆದುಹಾಕಿ",
   "filters.removeCondition": "ಸ್ಥಿತಿ ಫಿಲ್ಟರ್ ತೆಗೆದುಹಾಕಿ",
   "filters.removeFavorites": "ಗುಂಡಿಗೆ ಫಿಲ್ಟರ್ ತೆಗೆದುಹಾಕಿ",
@@ -842,5 +841,7 @@
   "welcome.styles": "ತರಹಗಳು",
   "welcome.whatDoYouWearMost": "ನೀವು ಹೆಚ್ಚಾಗಿ ಏನು ಧರಿಸುತ್ತೀರಿ?",
   "welcome.whoAreWeStyling": "ನಾವು ಯಾರ ಸ್ಟೈಲ್ ಮಾಡುತ್ತೇವೆ?",
-  "welcome.whoDescription": "ಟ್ರೈ-ಆನ್ ಮತ್ತು ಫೋಟೋಶೂಟ್‌ಗಳಿಗಾಗಿ ಮಾದರಿಯನ್ನು ಹೊಂದಿಸುತ್ತದೆ. ನೀವು ನಿಮ್ಮ ಪ್ರೊಫೈಲ್‌ನಲ್ಲಿ ಇದನ್ನು ಬದಲಾಯಿಸಬಹುದು."
+  "welcome.whoDescription": "ಟ್ರೈ-ಆನ್ ಮತ್ತು ಫೋಟೋಶೂಟ್‌ಗಳಿಗಾಗಿ ಮಾದರಿಯನ್ನು ಹೊಂದಿಸುತ್ತದೆ. ನೀವು ನಿಮ್ಮ ಪ್ರೊಫೈಲ್‌ನಲ್ಲಿ ಇದನ್ನು ಬದಲಾಯಿಸಬಹುದು.",
+  "filters.allColors": "ಎಲ್ಲಾ ಬಣ್ಣಗಳು",
+  "filters.allUseCases": "ಎಲ್ಲಾ ಬಳಕೆಗಳು"
 }

@@ -331,7 +331,6 @@
   "filters.listView": "Widok listy",
   "filters.name": "Nazwa",
   "filters.quickFilters": "Szybkie filtry",
-  "filters.removeCategory": "Usuń filtr kategorii",
   "filters.removeColor": "Usuń filtr koloru",
   "filters.removeCondition": "Usuń filtr stanu",
   "filters.removeFavorites": "Usuń filtr ulubionych",
@@ -842,5 +841,7 @@
   "welcome.styles": "Style",
   "welcome.whatDoYouWearMost": "Co nosisz najczęściej?",
   "welcome.whoAreWeStyling": "Kogo stylujemy?",
-  "welcome.whoDescription": "Ustawia model do przymierzania i sesji zdjęciowych. Możesz go zmienić w profilu."
+  "welcome.whoDescription": "Ustawia model do przymierzania i sesji zdjęciowych. Możesz go zmienić w profilu.",
+  "filters.allColors": "Wszystkie kolory",
+  "filters.allUseCases": "Wszystkie zastosowania"
 }

@@ -268,7 +268,6 @@
   "filters.gridView": "Rács nézet",
   "filters.listView": "Lista nézet",
   "filters.active": "Aktív:",
-  "filters.removeCategory": "Kategória szűrő eltávolítása",
   "filters.removeColor": "Szín szűrő eltávolítása",
   "filters.removeUseCase": "Alkalmi szűrő eltávolítása",
   "filters.removeCondition": "Állapot szűrő eltávolítása",
@@ -842,5 +841,7 @@
   "outfits.noLookYetBody": "Hozz létre egyet, hogy lásd ezt a szettet.",
   "outfits.lastWorn": "Utolsó viselés",
   "outfits.generationFailed": "A generálás nem sikerült. Próbáld újra a Retry look opcióval.",
-  "calendar.upcomingEvents": "Következő események"
+  "calendar.upcomingEvents": "Következő események",
+  "filters.allColors": "Minden szín",
+  "filters.allUseCases": "Minden használati cél"
 }

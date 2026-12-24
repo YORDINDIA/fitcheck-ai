@@ -331,7 +331,6 @@
   "filters.listView": "List view",
   "filters.name": "Name",
   "filters.quickFilters": "जलद फिल्टर",
-  "filters.removeCategory": "Remove category filter",
   "filters.removeColor": "Remove color filter",
   "filters.removeCondition": "Remove condition filter",
   "filters.removeFavorites": "Remove favorites filter",
@@ -842,5 +841,7 @@
   "welcome.styles": "Styles",
   "welcome.whatDoYouWearMost": "तुम्ही सर्वात जास्त काय घालता?",
   "welcome.whoAreWeStyling": "आपण कोणाला स्टाइल करत आहोत?",
-  "welcome.whoDescription": "Sets the model for try-on and photoshoots. You can change it in your profile."
+  "welcome.whoDescription": "Sets the model for try-on and photoshoots. You can change it in your profile.",
+  "filters.allColors": "सर्व रंग",
+  "filters.allUseCases": "सर्व वापर"
 }

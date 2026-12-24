@@ -331,7 +331,6 @@
   "filters.listView": "લિસ્ટ જોવાઈ",
   "filters.name": "નામ",
   "filters.quickFilters": "ઝડપી ફિલ્ટર",
-  "filters.removeCategory": "કેટેગરી ફિલ્ટર દૂર કરો",
   "filters.removeColor": "રંગ ફિલ્ટર દૂર કરો",
   "filters.removeCondition": "સ્થિતિ ફિલ્ટર દૂર કરો",
   "filters.removeFavorites": "પસંદિદા ફિલ્ટર દૂર કરો",
@@ -842,5 +841,7 @@
   "welcome.styles": "સ્ટાઇલ્સ",
   "welcome.whatDoYouWearMost": "તમે સૌથી વધુ કેટો પહેરો છો?",
   "welcome.whoAreWeStyling": "અમે કોના માટે સ્ટાઈલિંગ કરીએ છીએ?",
-  "welcome.whoDescription": "આ ટ્રાય-ઓન અને ફોટોશૂટ્સ માટે મોડલ સેટ કરે છે. તમે ડાયરેક્ટ કમરિંગના પ્રોફાઇલમાં બદલી શકો છો."
+  "welcome.whoDescription": "આ ટ્રાય-ઓન અને ફોટોશૂટ્સ માટે મોડલ સેટ કરે છે. તમે ડાયરેક્ટ કમરિંગના પ્રોફાઇલમાં બદલી શકો છો.",
+  "filters.allColors": "બધા રંગ",
+  "filters.allUseCases": "બધા ઉપયોગ"
 }

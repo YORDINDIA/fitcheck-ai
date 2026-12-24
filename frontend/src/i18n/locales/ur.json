@@ -331,7 +331,6 @@
   "filters.listView": "فہرست ویو",
   "filters.name": "نام",
   "filters.quickFilters": "فوری فلٹرز",
-  "filters.removeCategory": "اقسام فلٹر ہٹائیں",
   "filters.removeColor": "رنگ فلٹر ہٹائیں",
   "filters.removeCondition": "حالت فلٹر ہٹائیں",
   "filters.removeFavorites": "پسندیدہ فلٹر ہٹائیں",
@@ -842,5 +841,7 @@
   "welcome.styles": "اسٹائلز",
   "welcome.whatDoYouWearMost": "آپ سب سے زیادہ کیا پہنتے ہیں؟",
   "welcome.whoAreWeStyling": "ہم کس کے لیے انداز بناتے ہیں؟",
-  "welcome.whoDescription": "ٹرائے اون اور فوٹو شوٹس کے لیے ماڈل طے کرتا ہے۔ آپ اسے اپنے پروفائل میں تبدیل کر سکتے ہیں۔"
+  "welcome.whoDescription": "ٹرائے اون اور فوٹو شوٹس کے لیے ماڈل طے کرتا ہے۔ آپ اسے اپنے پروفائل میں تبدیل کر سکتے ہیں۔",
+  "filters.allColors": "تمام رنگ",
+  "filters.allUseCases": "تمام استعمال"
 }

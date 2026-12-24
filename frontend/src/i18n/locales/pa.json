@@ -331,7 +331,6 @@
   "filters.listView": "ਲਿਸਟ ਡਿਸਪਲੇ",
   "filters.name": "ਨਾਮ",
   "filters.quickFilters": "ਤੇਜ਼ ਫ਼ਿਲਟਰ",
-  "filters.removeCategory": "ਕੈਟਿਗਰੀ ਫਿਲਟਰ ਹਟਾਓ",
   "filters.removeColor": "ਰੰਗ ਫਿਲਟਰ ਹਟਾਓ",
   "filters.removeCondition": "ਅਵਸਥਾ ਫਿਲਟਰ ਹਟਾਓ",
   "filters.removeFavorites": "ਪਸੰਦੀਦਾ ਫਿਲਟਰ ਹਟਾਓ",
@@ -842,5 +841,7 @@
   "welcome.styles": "ਸਟਾਈਲ",
   "welcome.whatDoYouWearMost": "ਤੁਸੀਂ ਆਮ ਤੌਰ 'ਤੇ ਕੀ ਪਾਉਂਦੇ ਹੋ?",
   "welcome.whoAreWeStyling": "ਕਿਸ ਲਈ ਸਟਾਈਲਿੰਗ ਕਰ ਰਹੇ ਹਾਂ?",
-  "welcome.whoDescription": "ਇਹ ਟ੍ਰਾਈ-ਆਨ ਅਤੇ ਫੋਟੋਸ਼ੂਟ ਲਈ ਮਾਡਲ ਸੈੱਟ ਕਰਦਾ ਹੈ। ਤੁਸੀਂ ਇਸਨੂੰ ਆਪਣੇ ਪ੍ਰੋਫਾਈਲ ਵਿੱਚ ਬਦਲ ਸਕਦੇ ਹੋ।"
+  "welcome.whoDescription": "ਇਹ ਟ੍ਰਾਈ-ਆਨ ਅਤੇ ਫੋਟੋਸ਼ੂਟ ਲਈ ਮਾਡਲ ਸੈੱਟ ਕਰਦਾ ਹੈ। ਤੁਸੀਂ ਇਸਨੂੰ ਆਪਣੇ ਪ੍ਰੋਫਾਈਲ ਵਿੱਚ ਬਦਲ ਸਕਦੇ ਹੋ।",
+  "filters.allColors": "ਸਾਰੇ ਰੰਗ",
+  "filters.allUseCases": "ਸਾਰੀਆਂ ਵਰਤੋਂ"
 }

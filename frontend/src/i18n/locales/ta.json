@@ -331,7 +331,6 @@
   "filters.listView": "பட்டை காட்சி",
   "filters.name": "பெயர்",
   "filters.quickFilters": "விரைவு வடிகட்டிகள்",
-  "filters.removeCategory": "வகை வடிகட்டியை நீக்கு",
   "filters.removeColor": "வண்ண வடிகட்டியை நீக்கு",
   "filters.removeCondition": "நிலை வடிகட்டியை நீக்கு",
   "filters.removeFavorites": "விருப்ப வடிகட்டியை நீக்கு",
@@ -842,5 +841,7 @@
   "welcome.styles": "தொகுப்புகள்",
   "welcome.whatDoYouWearMost": "நீங்கள் அதிகம் என்ன உடுத்துகிறீர்கள்?",
   "welcome.whoAreWeStyling": "நாம் யார் உடையைத் தயார் செய்கிறோம்?",
-  "welcome.whoDescription": "டிரை-ஆன் மற்றும் புகைப்படங்கள் கானகிய பூர்வாங்குக்கான மாதிரியை அமைக்கிறது. நீங்கள் உங்கள் கணக்குப்பற்றிய பதிப்பில் இதை மாற்றலாம்."
+  "welcome.whoDescription": "டிரை-ஆன் மற்றும் புகைப்படங்கள் கானகிய பூர்வாங்குக்கான மாதிரியை அமைக்கிறது. நீங்கள் உங்கள் கணக்குப்பற்றிய பதிப்பில் இதை மாற்றலாம்.",
+  "filters.allColors": "அனைத்து நிறங்கள்",
+  "filters.allUseCases": "அனைத்து பயன்பாடுகள்"
 }

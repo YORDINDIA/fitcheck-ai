@@ -268,7 +268,6 @@
   "filters.gridView": "Dạng lưới",
   "filters.listView": "Dạng danh sách",
   "filters.active": "Đang bật:",
-  "filters.removeCategory": "Gỡ lọc danh mục",
   "filters.removeColor": "Gỡ bộ lọc màu",
   "filters.removeUseCase": "Gỡ bộ lọc trường hợp",
   "filters.removeCondition": "Gỡ bộ lọc tình trạng",
@@ -842,5 +841,7 @@
   "outfits.noLookYetBody": "Tạo để xem bộ đồ này khi mặc.",
   "outfits.lastWorn": "Mặc lần cuối",
   "outfits.generationFailed": "Tạo thất bại. Dùng Thử lại để tạo lại.",
-  "calendar.upcomingEvents": "Sự kiện sắp tới"
+  "calendar.upcomingEvents": "Sự kiện sắp tới",
+  "filters.allColors": "Tất cả màu sắc",
+  "filters.allUseCases": "Tất cả mục đích"
 }

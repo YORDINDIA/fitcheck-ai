@@ -331,7 +331,6 @@
   "filters.listView": "Seznam",
   "filters.name": "Ime",
   "filters.quickFilters": "Hitri filtri",
-  "filters.removeCategory": "Odstrani filter po kategoriji",
   "filters.removeColor": "Odstrani filter po barvi",
   "filters.removeCondition": "Odstrani filter po stanju",
   "filters.removeFavorites": "Odstrani filter po priljubljenih",
@@ -842,5 +841,7 @@
   "welcome.styles": "Stili",
   "welcome.whatDoYouWearMost": "Kaj najpogosteje nosite?",
   "welcome.whoAreWeStyling": "Koga stiliziramo?",
-  "welcome.whoDescription": "Nastavi model za preizkušanje in fotosesije. To lahko spremenite v profilu."
+  "welcome.whoDescription": "Nastavi model za preizkušanje in fotosesije. To lahko spremenite v profilu.",
+  "filters.allColors": "Vse barve",
+  "filters.allUseCases": "Vsi nameni"
 }

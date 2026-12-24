@@ -331,7 +331,6 @@
   "filters.listView": "జాబితా దృశ్యం",
   "filters.name": "పేరు",
   "filters.quickFilters": "త్వరగ వడవ",
-  "filters.removeCategory": "వర్గం ఫిల్టర్ తీసివేయడం",
   "filters.removeColor": "రంగు ఫిల్టర్ తీసివేయడం",
   "filters.removeCondition": "స్థితి ఫిల్టర్ తీసివేయడం",
   "filters.removeFavorites": "ఇష్టాలు ఫిల్టర్ తీసివేయడం",
@@ -842,5 +841,7 @@
   "welcome.styles": "స్టైల్స్",
   "welcome.whatDoYouWearMost": "మీరు ఎక్కువగా ఏదో ధరిస్తారు?",
   "welcome.whoAreWeStyling": "మనం ఎవరిని స్టైల్ చేస్తున్నాము?",
-  "welcome.whoDescription": "ట్రై-ఆన్ మరియు ఫోటో షూట్ల కోసం మోడల్‌ను సెట్ చేస్తుంది. మీ ప్రొఫైల్‌లో దాన్ని మార్చవచ్చు."
+  "welcome.whoDescription": "ట్రై-ఆన్ మరియు ఫోటో షూట్ల కోసం మోడల్‌ను సెట్ చేస్తుంది. మీ ప్రొఫైల్‌లో దాన్ని మార్చవచ్చు.",
+  "filters.allColors": "అన్ని రంగులు",
+  "filters.allUseCases": "అన్ని ఉపయోగాలు"
 }

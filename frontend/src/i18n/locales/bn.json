@@ -331,7 +331,6 @@
   "filters.listView": "তালিকা দৃশ্য",
   "filters.name": "নাম",
   "filters.quickFilters": "দ্রুত ফিল্টার",
-  "filters.removeCategory": "ক্যাটাগরি ফিল্টার মুছুন",
   "filters.removeColor": "রং ফিল্টার মুছুন",
   "filters.removeCondition": "অবস্থা ফিল্টার মুছুন",
   "filters.removeFavorites": "পছন্দসমূহ ফিল্টার মুছুন",
@@ -842,5 +841,7 @@
   "welcome.styles": "স্টাইল",
   "welcome.whatDoYouWearMost": "আপনি বেশি কি পরেন?",
   "welcome.whoAreWeStyling": "আমরা কার পক্ষে স্টাইল করছি?",
-  "welcome.whoDescription": "ট্রাই-অন এবং ফটোশুটের জন্য মডেল সেট করে। এটি আপনার প্রোফাইলে পরিবর্তন করা যাবে।"
+  "welcome.whoDescription": "ট্রাই-অন এবং ফটোশুটের জন্য মডেল সেট করে। এটি আপনার প্রোফাইলে পরিবর্তন করা যাবে।",
+  "filters.allColors": "সব রং",
+  "filters.allUseCases": "সব ব্যবহার"
 }

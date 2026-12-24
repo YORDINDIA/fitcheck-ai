@@ -331,7 +331,6 @@
   "filters.listView": "Listaus",
   "filters.name": "Nimi",
   "filters.quickFilters": "Pikasuodattimet",
-  "filters.removeCategory": "Poista luokkasuodatin",
   "filters.removeColor": "Poista värisuodatin",
   "filters.removeCondition": "Poista kunnonsuodatin",
   "filters.removeFavorites": "Poista suositusvalinta",
@@ -842,5 +841,7 @@
   "welcome.styles": "Tyylit",
   "welcome.whatDoYouWearMost": "Mitä pukemme tykästämme?",
   "welcome.whoAreWeStyling": "Keitä muotoilemme?",
-  "welcome.whoDescription": "Määrittää mallin sovitukseen ja valokuvauksiin. Voit muuttaa sitä profiilissasi."
+  "welcome.whoDescription": "Määrittää mallin sovitukseen ja valokuvauksiin. Voit muuttaa sitä profiilissasi.",
+  "filters.allColors": "Kaikki värit",
+  "filters.allUseCases": "Kaikki käyttötarkoitukset"
 }

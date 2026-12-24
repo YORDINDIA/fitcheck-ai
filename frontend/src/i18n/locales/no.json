@@ -268,7 +268,6 @@
   "filters.gridView": "Gridvisning",
   "filters.listView": "Liste",
   "filters.active": "Aktive:",
-  "filters.removeCategory": "Fjern kategorifilter",
   "filters.removeColor": "Fjern fargefilter",
   "filters.removeUseCase": "Fjern brukssted",
   "filters.removeCondition": "Fjern tilstandsfilter",
@@ -842,5 +841,7 @@
   "outfits.noLookYetBody": "Generer en for å se denne looken i bruk.",
   "outfits.lastWorn": "Sist brukt",
   "outfits.generationFailed": "Generering mislyktes. Bruk Prøv igjen for å forsøke på nytt.",
-  "calendar.upcomingEvents": "Kommende hendelser"
+  "calendar.upcomingEvents": "Kommende hendelser",
+  "filters.allColors": "Alle farger",
+  "filters.allUseCases": "Alle bruksområder"
 }
