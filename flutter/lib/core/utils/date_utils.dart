@@ -11,13 +11,7 @@ import '../../l10n/generated/app_localizations.dart';
 /// Everything here delegates to `intl`, which resolves the pattern from the
 /// locale's CLDR data. The locale comes from [locale], which `FitCheckApp` sets
 /// on every build from the same value `MaterialApp` renders with — so these
-/// helpers are correct in all 50 locales without a `BuildContext`, which is
-/// what the ~40 existing call sites need.
-///
-/// Before this change every helper hardcoded US conventions (`M/d/yyyy`,
-/// English month names, `AM/PM`). That reads as broken to most of the world:
-/// a British user expects 28/07/2026, and an Arabic or Hindi user expects
-/// neither the order nor the Latin month name.
+/// helpers are correct in every locale without a `BuildContext`.
 class AppDateUtils {
   AppDateUtils._();
 
@@ -28,40 +22,31 @@ class AppDateUtils {
 
   /// Standard display format, e.g. "7/28/2026" (en-US) or "28/07/2026" (en-GB).
   static String formatDate(DateTime date) {
-    // Model timestamps parse as UTC (DateTime.parse on ISO 'Z' values);
-    // normalize to the device's local zone or dates near midnight render
-    // on the wrong calendar day.
+    // Server timestamps are UTC (see serverTimestamp); show the device's day,
+    // or dates near midnight land on the wrong one.
     return DateFormat.yMd(_tag).format(date.toLocal());
   }
 
-  /// Display with time, e.g. "7/28/2026 2:30 PM".
-  static String formatDateTime(DateTime date) {
-    return DateFormat.yMd(_tag).add_jm().format(date.toLocal());
-  }
-
-  /// Relative time description: "Today", "Yesterday", "3 days ago",
-  /// "2 weeks ago", "1 month ago", "2 years ago".
+  /// How many calendar days ago [date] was: "Today", "Yesterday",
+  /// "3 days ago", "2 weeks ago", "1 month ago", "2 years ago". A future date
+  /// (e.g. a purchase date the user typed) reads as today.
   ///
   /// The counts go through ICU plurals from the generated localizations, so
-  /// languages with more than two plural forms get the right one. English is
-  /// the fallback when no localization is installed (tests, background
-  /// isolates).
-  static String formatRelativeTime(DateTime date, {AppLocalizations? l10n}) {
-    final now = DateTime.now();
-    // Future timestamps (e.g. a user-entered future purchase date) must not
-    // render as '-1 days ago' — clamp to zero.
-    final days = now.difference(date).inDays < 0 ? 0 : now.difference(date).inDays;
-
-    if (l10n == null) {
-      if (days == 0) return 'Today';
-      if (days == 1) return 'Yesterday';
-      if (days < 7) return '$days days ago';
-      if (days < 30) return '${days ~/ 7} weeks ago';
-      if (days < 365) return '${days ~/ 30} months ago';
-      return '${days ~/ 365} years ago';
+  /// languages with more than two plural forms get the right one.
+  static String formatRelativeTime(
+    AppLocalizations l10n,
+    DateTime date, {
+    DateTime? now,
+  }) {
+    // UTC midnights of the two local days: always whole days apart, where
+    // local midnights are 23 or 25 hours apart across a DST change.
+    DateTime day(DateTime d) {
+      final local = d.toLocal();
+      return DateTime.utc(local.year, local.month, local.day);
     }
 
-    if (days == 0) return l10n.dateToday;
+    final days = day(now ?? DateTime.now()).difference(day(date)).inDays;
+    if (days <= 0) return l10n.dateToday;
     if (days == 1) return l10n.dateYesterday;
     if (days < 7) return l10n.dateDaysAgo(days);
     if (days < 30) return l10n.dateWeeksAgo(days ~/ 7);
@@ -80,23 +65,4 @@ class AppDateUtils {
   /// Format time only. 12- or 24-hour follows the locale.
   static String formatTimeOnly(DateTime time) =>
       DateFormat.jm(_tag).format(time.toLocal());
-
-  /// Weekday plus date, for calendar headers.
-  static String formatWeekdayDate(DateTime date) =>
-      DateFormat.MMMEd(_tag).format(date.toLocal());
-
-  /// Month name alone, for month selectors.
-  static String formatMonthName(DateTime date) =>
-      DateFormat.MMMM(_tag).format(date.toLocal());
-
-  /// Check if two [DateTime]s fall on the same calendar day.
-  static bool isSameDay(DateTime a, DateTime b) {
-    // Compare in the local zone: UTC timestamps near midnight would otherwise
-    // disagree with locally-constructed dates for the same calendar day.
-    final localA = a.toLocal();
-    final localB = b.toLocal();
-    return localA.year == localB.year &&
-        localA.month == localB.month &&
-        localA.day == localB.day;
-  }
 }

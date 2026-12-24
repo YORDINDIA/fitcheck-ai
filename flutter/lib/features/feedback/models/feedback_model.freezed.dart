@@ -287,7 +287,7 @@ as String?,
 /// @nodoc
 mixin _$FeedbackResponse {
 
- String get id; TicketCategory get category; String get subject; TicketStatus get status;@JsonKey(name: 'created_at') DateTime get createdAt; String get message;
+ String get id; TicketCategory get category; String get subject; TicketStatus get status;@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime get createdAt; String get message;
 /// Create a copy of FeedbackResponse
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -320,7 +320,7 @@ abstract mixin class $FeedbackResponseCopyWith<$Res>  {
   factory $FeedbackResponseCopyWith(FeedbackResponse value, $Res Function(FeedbackResponse) _then) = _$FeedbackResponseCopyWithImpl;
 @useResult
 $Res call({
- String id, TicketCategory category, String subject, TicketStatus status,@JsonKey(name: 'created_at') DateTime createdAt, String message
+ String id, TicketCategory category, String subject, TicketStatus status,@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime createdAt, String message
 });
 
 
@@ -430,7 +430,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at')  DateTime createdAt,  String message)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt,  String message)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _FeedbackResponse() when $default != null:
 return $default(_that.id,_that.category,_that.subject,_that.status,_that.createdAt,_that.message);case _:
@@ -451,7 +451,7 @@ return $default(_that.id,_that.category,_that.subject,_that.status,_that.created
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at')  DateTime createdAt,  String message)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt,  String message)  $default,) {final _that = this;
 switch (_that) {
 case _FeedbackResponse():
 return $default(_that.id,_that.category,_that.subject,_that.status,_that.createdAt,_that.message);case _:
@@ -471,7 +471,7 @@ return $default(_that.id,_that.category,_that.subject,_that.status,_that.created
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at')  DateTime createdAt,  String message)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt,  String message)?  $default,) {final _that = this;
 switch (_that) {
 case _FeedbackResponse() when $default != null:
 return $default(_that.id,_that.category,_that.subject,_that.status,_that.createdAt,_that.message);case _:
@@ -486,14 +486,14 @@ return $default(_that.id,_that.category,_that.subject,_that.status,_that.created
 @JsonSerializable()
 
 class _FeedbackResponse implements FeedbackResponse {
-  const _FeedbackResponse({required this.id, required this.category, required this.subject, required this.status, @JsonKey(name: 'created_at') required this.createdAt, required this.message});
+  const _FeedbackResponse({required this.id, required this.category, required this.subject, required this.status, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) required this.createdAt, required this.message});
   factory _FeedbackResponse.fromJson(Map<String, dynamic> json) => _$FeedbackResponseFromJson(json);
 
 @override final  String id;
 @override final  TicketCategory category;
 @override final  String subject;
 @override final  TicketStatus status;
-@override@JsonKey(name: 'created_at') final  DateTime createdAt;
+@override@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) final  DateTime createdAt;
 @override final  String message;
 
 /// Create a copy of FeedbackResponse
@@ -529,7 +529,7 @@ abstract mixin class _$FeedbackResponseCopyWith<$Res> implements $FeedbackRespon
   factory _$FeedbackResponseCopyWith(_FeedbackResponse value, $Res Function(_FeedbackResponse) _then) = __$FeedbackResponseCopyWithImpl;
 @override @useResult
 $Res call({
- String id, TicketCategory category, String subject, TicketStatus status,@JsonKey(name: 'created_at') DateTime createdAt, String message
+ String id, TicketCategory category, String subject, TicketStatus status,@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime createdAt, String message
 });
 
 
@@ -565,7 +565,7 @@ as String,
 /// @nodoc
 mixin _$TicketListItem {
 
- String get id; TicketCategory get category; String get subject; TicketStatus get status;@JsonKey(name: 'created_at') DateTime get createdAt;
+ String get id; TicketCategory get category; String get subject; TicketStatus get status;@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime get createdAt;
 /// Create a copy of TicketListItem
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -598,7 +598,7 @@ abstract mixin class $TicketListItemCopyWith<$Res>  {
   factory $TicketListItemCopyWith(TicketListItem value, $Res Function(TicketListItem) _then) = _$TicketListItemCopyWithImpl;
 @useResult
 $Res call({
- String id, TicketCategory category, String subject, TicketStatus status,@JsonKey(name: 'created_at') DateTime createdAt
+ String id, TicketCategory category, String subject, TicketStatus status,@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime createdAt
 });
 
 
@@ -707,7 +707,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at')  DateTime createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _TicketListItem() when $default != null:
 return $default(_that.id,_that.category,_that.subject,_that.status,_that.createdAt);case _:
@@ -728,7 +728,7 @@ return $default(_that.id,_that.category,_that.subject,_that.status,_that.created
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at')  DateTime createdAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt)  $default,) {final _that = this;
 switch (_that) {
 case _TicketListItem():
 return $default(_that.id,_that.category,_that.subject,_that.status,_that.createdAt);case _:
@@ -748,7 +748,7 @@ return $default(_that.id,_that.category,_that.subject,_that.status,_that.created
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at')  DateTime createdAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  TicketCategory category,  String subject,  TicketStatus status, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt)?  $default,) {final _that = this;
 switch (_that) {
 case _TicketListItem() when $default != null:
 return $default(_that.id,_that.category,_that.subject,_that.status,_that.createdAt);case _:
@@ -763,14 +763,14 @@ return $default(_that.id,_that.category,_that.subject,_that.status,_that.created
 @JsonSerializable()
 
 class _TicketListItem implements TicketListItem {
-  const _TicketListItem({required this.id, required this.category, required this.subject, required this.status, @JsonKey(name: 'created_at') required this.createdAt});
+  const _TicketListItem({required this.id, required this.category, required this.subject, required this.status, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) required this.createdAt});
   factory _TicketListItem.fromJson(Map<String, dynamic> json) => _$TicketListItemFromJson(json);
 
 @override final  String id;
 @override final  TicketCategory category;
 @override final  String subject;
 @override final  TicketStatus status;
-@override@JsonKey(name: 'created_at') final  DateTime createdAt;
+@override@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) final  DateTime createdAt;
 
 /// Create a copy of TicketListItem
 /// with the given fields replaced by the non-null parameter values.
@@ -805,7 +805,7 @@ abstract mixin class _$TicketListItemCopyWith<$Res> implements $TicketListItemCo
   factory _$TicketListItemCopyWith(_TicketListItem value, $Res Function(_TicketListItem) _then) = __$TicketListItemCopyWithImpl;
 @override @useResult
 $Res call({
- String id, TicketCategory category, String subject, TicketStatus status,@JsonKey(name: 'created_at') DateTime createdAt
+ String id, TicketCategory category, String subject, TicketStatus status,@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime createdAt
 });
 
 

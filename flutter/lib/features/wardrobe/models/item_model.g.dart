@@ -32,15 +32,9 @@ _ItemModel _$ItemModelFromJson(Map<String, dynamic> json) => _ItemModel(
       ?.map((e) => ItemImage.fromJson(e as Map<String, dynamic>))
       .toList(),
   wornCount: (json['worn_count'] as num?)?.toInt() ?? 0,
-  lastWornAt: json['last_worn_at'] == null
-      ? null
-      : DateTime.parse(json['last_worn_at'] as String),
-  createdAt: json['created_at'] == null
-      ? null
-      : DateTime.parse(json['created_at'] as String),
-  updatedAt: json['updated_at'] == null
-      ? null
-      : DateTime.parse(json['updated_at'] as String),
+  lastWornAt: serverTimestamp(json['last_worn_at']),
+  createdAt: serverTimestamp(json['created_at']),
+  updatedAt: serverTimestamp(json['updated_at']),
 );
 
 Map<String, dynamic> _$ItemModelToJson(_ItemModel instance) =>

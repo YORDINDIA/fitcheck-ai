@@ -3,6 +3,7 @@ import '../../../core/constants/api_constants.dart';
 import '../../../core/exceptions/app_exceptions.dart';
 import '../models/calendar_event_model.dart';
 import '../models/calendar_connection_model.dart';
+import '../../../core/utils/server_timestamp.dart';
 
 /// Calendar repository - handles all calendar API calls
 class CalendarRepository {
@@ -55,14 +56,8 @@ class CalendarRepository {
       displayName: raw['display_name'] as String?,
       isConnected: isConnected,
       isSyncEnabled: raw['is_sync_enabled'] as bool? ?? true,
-      lastSyncAt: raw['last_sync_at'] != null
-          ? DateTime.tryParse(raw['last_sync_at'].toString())
-          : null,
-      createdAt: raw['created_at'] != null
-          ? DateTime.tryParse(raw['created_at'].toString())
-          : (raw['connected_at'] != null
-                ? DateTime.tryParse(raw['connected_at'].toString())
-                : null),
+      lastSyncAt: serverTimestamp(raw['last_sync_at']),
+      createdAt: serverTimestamp(raw['created_at'] ?? raw['connected_at']),
     );
   }
 

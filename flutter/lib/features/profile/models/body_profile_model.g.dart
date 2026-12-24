@@ -16,12 +16,8 @@ _BodyProfileModel _$BodyProfileModelFromJson(Map<String, dynamic> json) =>
       bodyShape: json['body_shape'] as String,
       skinTone: json['skin_tone'] as String,
       isDefault: json['is_default'] as bool? ?? false,
-      createdAt: json['created_at'] == null
-          ? null
-          : DateTime.parse(json['created_at'] as String),
-      updatedAt: json['updated_at'] == null
-          ? null
-          : DateTime.parse(json['updated_at'] as String),
+      createdAt: serverTimestamp(json['created_at']),
+      updatedAt: serverTimestamp(json['updated_at']),
     );
 
 Map<String, dynamic> _$BodyProfileModelToJson(_BodyProfileModel instance) =>

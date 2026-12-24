@@ -6,6 +6,7 @@ import '../../../core/exceptions/app_exceptions.dart' as app_exceptions;
 import '../models/user_model.dart';
 import '../repositories/auth_repository.dart';
 import '../../../core/utils/error_handler.dart';
+import '../../../core/utils/server_timestamp.dart';
 
 /// Handles all authentication operations — login, register, logout, token
 /// management, and email verification.
@@ -144,7 +145,7 @@ class AuthService {
       birthDate: supabaseUser.userMetadata?['birth_date'] as String?,
       birthTime: supabaseUser.userMetadata?['birth_time'] as String?,
       birthPlace: supabaseUser.userMetadata?['birth_place'] as String?,
-      createdAt: DateTime.tryParse(supabaseUser.createdAt),
+      createdAt: serverTimestamp(supabaseUser.createdAt),
     );
 
     AnalyticsService.instance.identify(
@@ -173,11 +174,9 @@ class AuthService {
       birthTime: toNullableString(backendUser['birth_time']),
       birthPlace: toNullableString(backendUser['birth_place']),
       createdAt:
-          DateTime.tryParse(backendUser['created_at']?.toString() ?? '') ??
-          current.createdAt,
+          serverTimestamp(backendUser['created_at']) ?? current.createdAt,
       updatedAt:
-          DateTime.tryParse(backendUser['updated_at']?.toString() ?? '') ??
-          current.updatedAt,
+          serverTimestamp(backendUser['updated_at']) ?? current.updatedAt,
     );
   }
 

@@ -287,7 +287,7 @@ as DateTime?,
 /// @nodoc
 mixin _$AchievementModel {
 
- String get id; String get name; String? get description; String? get iconName; int get progress; int get target; bool get isUnlocked;@JsonKey(name: 'unlocked_at') DateTime? get unlockedAt;
+ String get id; String get name; String? get description; String? get iconName; int get progress; int get target; bool get isUnlocked;@JsonKey(name: 'unlocked_at', fromJson: serverTimestamp) DateTime? get unlockedAt;
 /// Create a copy of AchievementModel
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -320,7 +320,7 @@ abstract mixin class $AchievementModelCopyWith<$Res>  {
   factory $AchievementModelCopyWith(AchievementModel value, $Res Function(AchievementModel) _then) = _$AchievementModelCopyWithImpl;
 @useResult
 $Res call({
- String id, String name, String? description, String? iconName, int progress, int target, bool isUnlocked,@JsonKey(name: 'unlocked_at') DateTime? unlockedAt
+ String id, String name, String? description, String? iconName, int progress, int target, bool isUnlocked,@JsonKey(name: 'unlocked_at', fromJson: serverTimestamp) DateTime? unlockedAt
 });
 
 
@@ -432,7 +432,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String? description,  String? iconName,  int progress,  int target,  bool isUnlocked, @JsonKey(name: 'unlocked_at')  DateTime? unlockedAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String? description,  String? iconName,  int progress,  int target,  bool isUnlocked, @JsonKey(name: 'unlocked_at', fromJson: serverTimestamp)  DateTime? unlockedAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AchievementModel() when $default != null:
 return $default(_that.id,_that.name,_that.description,_that.iconName,_that.progress,_that.target,_that.isUnlocked,_that.unlockedAt);case _:
@@ -453,7 +453,7 @@ return $default(_that.id,_that.name,_that.description,_that.iconName,_that.progr
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String? description,  String? iconName,  int progress,  int target,  bool isUnlocked, @JsonKey(name: 'unlocked_at')  DateTime? unlockedAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String? description,  String? iconName,  int progress,  int target,  bool isUnlocked, @JsonKey(name: 'unlocked_at', fromJson: serverTimestamp)  DateTime? unlockedAt)  $default,) {final _that = this;
 switch (_that) {
 case _AchievementModel():
 return $default(_that.id,_that.name,_that.description,_that.iconName,_that.progress,_that.target,_that.isUnlocked,_that.unlockedAt);case _:
@@ -473,7 +473,7 @@ return $default(_that.id,_that.name,_that.description,_that.iconName,_that.progr
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String? description,  String? iconName,  int progress,  int target,  bool isUnlocked, @JsonKey(name: 'unlocked_at')  DateTime? unlockedAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String? description,  String? iconName,  int progress,  int target,  bool isUnlocked, @JsonKey(name: 'unlocked_at', fromJson: serverTimestamp)  DateTime? unlockedAt)?  $default,) {final _that = this;
 switch (_that) {
 case _AchievementModel() when $default != null:
 return $default(_that.id,_that.name,_that.description,_that.iconName,_that.progress,_that.target,_that.isUnlocked,_that.unlockedAt);case _:
@@ -488,7 +488,7 @@ return $default(_that.id,_that.name,_that.description,_that.iconName,_that.progr
 @JsonSerializable()
 
 class _AchievementModel implements AchievementModel {
-  const _AchievementModel({required this.id, required this.name, this.description, this.iconName, this.progress = 0, this.target = 1, this.isUnlocked = false, @JsonKey(name: 'unlocked_at') this.unlockedAt});
+  const _AchievementModel({required this.id, required this.name, this.description, this.iconName, this.progress = 0, this.target = 1, this.isUnlocked = false, @JsonKey(name: 'unlocked_at', fromJson: serverTimestamp) this.unlockedAt});
   factory _AchievementModel.fromJson(Map<String, dynamic> json) => _$AchievementModelFromJson(json);
 
 @override final  String id;
@@ -498,7 +498,7 @@ class _AchievementModel implements AchievementModel {
 @override@JsonKey() final  int progress;
 @override@JsonKey() final  int target;
 @override@JsonKey() final  bool isUnlocked;
-@override@JsonKey(name: 'unlocked_at') final  DateTime? unlockedAt;
+@override@JsonKey(name: 'unlocked_at', fromJson: serverTimestamp) final  DateTime? unlockedAt;
 
 /// Create a copy of AchievementModel
 /// with the given fields replaced by the non-null parameter values.
@@ -533,7 +533,7 @@ abstract mixin class _$AchievementModelCopyWith<$Res> implements $AchievementMod
   factory _$AchievementModelCopyWith(_AchievementModel value, $Res Function(_AchievementModel) _then) = __$AchievementModelCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String name, String? description, String? iconName, int progress, int target, bool isUnlocked,@JsonKey(name: 'unlocked_at') DateTime? unlockedAt
+ String id, String name, String? description, String? iconName, int progress, int target, bool isUnlocked,@JsonKey(name: 'unlocked_at', fromJson: serverTimestamp) DateTime? unlockedAt
 });
 
 

@@ -2,6 +2,8 @@
 
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../../core/utils/server_timestamp.dart';
+
 part 'photoshoot_models.freezed.dart';
 part 'photoshoot_models.g.dart';
 
@@ -194,7 +196,7 @@ abstract class PhotoshootUsage with _$PhotoshootUsage {
     @JsonKey(name: 'limit_today') @Default(10) int limitToday,
     @Default(0) int remaining,
     @JsonKey(name: 'plan_type') @Default('free') String planType,
-    @JsonKey(name: 'resets_at') DateTime? resetsAt,
+    @JsonKey(name: 'resets_at', fromJson: serverTimestamp) DateTime? resetsAt,
   }) = _PhotoshootUsage;
 
   factory PhotoshootUsage.fromJson(Map<String, dynamic> json) =>

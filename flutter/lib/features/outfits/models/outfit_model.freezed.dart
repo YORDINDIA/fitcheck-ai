@@ -18,7 +18,7 @@ mixin _$OutfitModel {
  String get id;@JsonKey(name: 'user_id') String get userId; String get name; String? get description;@JsonKey(name: 'item_ids') List<String> get itemIds;// Tolerant decode: unknown/null → null. One legacy row (e.g.
 // style='Old Money') must not fail the whole list (see
 // tolerant_enum_converter.dart).
-@TolerantStyleConverter() Style? get style;@SeasonApiConverter() Season? get season; String? get occasion; List<String>? get tags;@JsonKey(name: 'is_favorite') bool get isFavorite;@JsonKey(name: 'is_draft') bool get isDraft;@JsonKey(name: 'is_public') bool get isPublic;@JsonKey(name: 'worn_count') int get wornCount;@JsonKey(name: 'last_worn_at') DateTime? get lastWornAt;@JsonKey(name: 'outfit_images') List<OutfitImage>? get outfitImages; List<ItemModel>? get items;@JsonKey(name: 'created_at') DateTime? get createdAt;@JsonKey(name: 'updated_at') DateTime? get updatedAt;
+@TolerantStyleConverter() Style? get style;@SeasonApiConverter() Season? get season; String? get occasion; List<String>? get tags;@JsonKey(name: 'is_favorite') bool get isFavorite;@JsonKey(name: 'is_draft') bool get isDraft;@JsonKey(name: 'is_public') bool get isPublic;@JsonKey(name: 'worn_count') int get wornCount;@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? get lastWornAt;@JsonKey(name: 'outfit_images') List<OutfitImage>? get outfitImages; List<ItemModel>? get items;@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? get createdAt;@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? get updatedAt;
 /// Create a copy of OutfitModel
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -51,7 +51,7 @@ abstract mixin class $OutfitModelCopyWith<$Res>  {
   factory $OutfitModelCopyWith(OutfitModel value, $Res Function(OutfitModel) _then) = _$OutfitModelCopyWithImpl;
 @useResult
 $Res call({
- String id,@JsonKey(name: 'user_id') String userId, String name, String? description,@JsonKey(name: 'item_ids') List<String> itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool isFavorite,@JsonKey(name: 'is_draft') bool isDraft,@JsonKey(name: 'is_public') bool isPublic,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at') DateTime? lastWornAt,@JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages, List<ItemModel>? items,@JsonKey(name: 'created_at') DateTime? createdAt,@JsonKey(name: 'updated_at') DateTime? updatedAt
+ String id,@JsonKey(name: 'user_id') String userId, String name, String? description,@JsonKey(name: 'item_ids') List<String> itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool isFavorite,@JsonKey(name: 'is_draft') bool isDraft,@JsonKey(name: 'is_public') bool isPublic,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,@JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages, List<ItemModel>? items,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt
 });
 
 
@@ -173,7 +173,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at')  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp)  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _OutfitModel() when $default != null:
 return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds,_that.style,_that.season,_that.occasion,_that.tags,_that.isFavorite,_that.isDraft,_that.isPublic,_that.wornCount,_that.lastWornAt,_that.outfitImages,_that.items,_that.createdAt,_that.updatedAt);case _:
@@ -194,7 +194,7 @@ return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at')  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp)  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)  $default,) {final _that = this;
 switch (_that) {
 case _OutfitModel():
 return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds,_that.style,_that.season,_that.occasion,_that.tags,_that.isFavorite,_that.isDraft,_that.isPublic,_that.wornCount,_that.lastWornAt,_that.outfitImages,_that.items,_that.createdAt,_that.updatedAt);case _:
@@ -214,7 +214,7 @@ return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at')  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp)  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)?  $default,) {final _that = this;
 switch (_that) {
 case _OutfitModel() when $default != null:
 return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds,_that.style,_that.season,_that.occasion,_that.tags,_that.isFavorite,_that.isDraft,_that.isPublic,_that.wornCount,_that.lastWornAt,_that.outfitImages,_that.items,_that.createdAt,_that.updatedAt);case _:
@@ -229,7 +229,7 @@ return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds
 @JsonSerializable()
 
 class _OutfitModel implements OutfitModel {
-  const _OutfitModel({required this.id, @JsonKey(name: 'user_id') required this.userId, required this.name, this.description, @JsonKey(name: 'item_ids') required final  List<String> itemIds, @TolerantStyleConverter() this.style, @SeasonApiConverter() this.season, this.occasion, final  List<String>? tags, @JsonKey(name: 'is_favorite') this.isFavorite = false, @JsonKey(name: 'is_draft') this.isDraft = false, @JsonKey(name: 'is_public') this.isPublic = false, @JsonKey(name: 'worn_count') this.wornCount = 0, @JsonKey(name: 'last_worn_at') this.lastWornAt, @JsonKey(name: 'outfit_images') final  List<OutfitImage>? outfitImages, final  List<ItemModel>? items, @JsonKey(name: 'created_at') this.createdAt, @JsonKey(name: 'updated_at') this.updatedAt}): _itemIds = itemIds,_tags = tags,_outfitImages = outfitImages,_items = items;
+  const _OutfitModel({required this.id, @JsonKey(name: 'user_id') required this.userId, required this.name, this.description, @JsonKey(name: 'item_ids') required final  List<String> itemIds, @TolerantStyleConverter() this.style, @SeasonApiConverter() this.season, this.occasion, final  List<String>? tags, @JsonKey(name: 'is_favorite') this.isFavorite = false, @JsonKey(name: 'is_draft') this.isDraft = false, @JsonKey(name: 'is_public') this.isPublic = false, @JsonKey(name: 'worn_count') this.wornCount = 0, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) this.lastWornAt, @JsonKey(name: 'outfit_images') final  List<OutfitImage>? outfitImages, final  List<ItemModel>? items, @JsonKey(name: 'created_at', fromJson: serverTimestamp) this.createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp) this.updatedAt}): _itemIds = itemIds,_tags = tags,_outfitImages = outfitImages,_items = items;
   factory _OutfitModel.fromJson(Map<String, dynamic> json) => _$OutfitModelFromJson(json);
 
 @override final  String id;
@@ -262,7 +262,7 @@ class _OutfitModel implements OutfitModel {
 @override@JsonKey(name: 'is_draft') final  bool isDraft;
 @override@JsonKey(name: 'is_public') final  bool isPublic;
 @override@JsonKey(name: 'worn_count') final  int wornCount;
-@override@JsonKey(name: 'last_worn_at') final  DateTime? lastWornAt;
+@override@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) final  DateTime? lastWornAt;
  final  List<OutfitImage>? _outfitImages;
 @override@JsonKey(name: 'outfit_images') List<OutfitImage>? get outfitImages {
   final value = _outfitImages;
@@ -281,8 +281,8 @@ class _OutfitModel implements OutfitModel {
   return EqualUnmodifiableListView(value);
 }
 
-@override@JsonKey(name: 'created_at') final  DateTime? createdAt;
-@override@JsonKey(name: 'updated_at') final  DateTime? updatedAt;
+@override@JsonKey(name: 'created_at', fromJson: serverTimestamp) final  DateTime? createdAt;
+@override@JsonKey(name: 'updated_at', fromJson: serverTimestamp) final  DateTime? updatedAt;
 
 /// Create a copy of OutfitModel
 /// with the given fields replaced by the non-null parameter values.
@@ -317,7 +317,7 @@ abstract mixin class _$OutfitModelCopyWith<$Res> implements $OutfitModelCopyWith
   factory _$OutfitModelCopyWith(_OutfitModel value, $Res Function(_OutfitModel) _then) = __$OutfitModelCopyWithImpl;
 @override @useResult
 $Res call({
- String id,@JsonKey(name: 'user_id') String userId, String name, String? description,@JsonKey(name: 'item_ids') List<String> itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool isFavorite,@JsonKey(name: 'is_draft') bool isDraft,@JsonKey(name: 'is_public') bool isPublic,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at') DateTime? lastWornAt,@JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages, List<ItemModel>? items,@JsonKey(name: 'created_at') DateTime? createdAt,@JsonKey(name: 'updated_at') DateTime? updatedAt
+ String id,@JsonKey(name: 'user_id') String userId, String name, String? description,@JsonKey(name: 'item_ids') List<String> itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool isFavorite,@JsonKey(name: 'is_draft') bool isDraft,@JsonKey(name: 'is_public') bool isPublic,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,@JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages, List<ItemModel>? items,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt
 });
 
 
@@ -1831,7 +1831,7 @@ mixin _$SharedOutfitModel {
 @TolerantStyleConverter() Style? get style;@SeasonApiConverter() Season? get season;@JsonKey(name: 'item_images') List<String> get itemImages;@JsonKey(name: 'outfit_images') List<String>? get outfitImages;/// Durable bucket key of the primary outfit image (A10b-10): the share
 /// endpoint serves short-lived presigned URLs, so the key lets the page
 /// re-mint a fresh URL when a long-open share's cached one expires.
-@JsonKey(name: 'outfit_storage_path') String? get outfitStoragePath;@JsonKey(name: 'created_at') DateTime get createdAt;@JsonKey(name: 'share_count') int get shareCount;@JsonKey(name: 'view_count') int get viewCount;
+@JsonKey(name: 'outfit_storage_path') String? get outfitStoragePath;@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime get createdAt;@JsonKey(name: 'share_count') int get shareCount;@JsonKey(name: 'view_count') int get viewCount;
 /// Create a copy of SharedOutfitModel
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1864,7 +1864,7 @@ abstract mixin class $SharedOutfitModelCopyWith<$Res>  {
   factory $SharedOutfitModelCopyWith(SharedOutfitModel value, $Res Function(SharedOutfitModel) _then) = _$SharedOutfitModelCopyWithImpl;
 @useResult
 $Res call({
- String id, String name, String? description,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season,@JsonKey(name: 'item_images') List<String> itemImages,@JsonKey(name: 'outfit_images') List<String>? outfitImages,@JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,@JsonKey(name: 'created_at') DateTime createdAt,@JsonKey(name: 'share_count') int shareCount,@JsonKey(name: 'view_count') int viewCount
+ String id, String name, String? description,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season,@JsonKey(name: 'item_images') List<String> itemImages,@JsonKey(name: 'outfit_images') List<String>? outfitImages,@JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime createdAt,@JsonKey(name: 'share_count') int shareCount,@JsonKey(name: 'view_count') int viewCount
 });
 
 
@@ -1979,7 +1979,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at')  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _SharedOutfitModel() when $default != null:
 return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_that.itemImages,_that.outfitImages,_that.outfitStoragePath,_that.createdAt,_that.shareCount,_that.viewCount);case _:
@@ -2000,7 +2000,7 @@ return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at')  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)  $default,) {final _that = this;
 switch (_that) {
 case _SharedOutfitModel():
 return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_that.itemImages,_that.outfitImages,_that.outfitStoragePath,_that.createdAt,_that.shareCount,_that.viewCount);case _:
@@ -2020,7 +2020,7 @@ return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at')  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)?  $default,) {final _that = this;
 switch (_that) {
 case _SharedOutfitModel() when $default != null:
 return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_that.itemImages,_that.outfitImages,_that.outfitStoragePath,_that.createdAt,_that.shareCount,_that.viewCount);case _:
@@ -2035,7 +2035,7 @@ return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_
 @JsonSerializable()
 
 class _SharedOutfitModel implements SharedOutfitModel {
-  const _SharedOutfitModel({required this.id, required this.name, this.description, @TolerantStyleConverter() this.style, @SeasonApiConverter() this.season, @JsonKey(name: 'item_images') required final  List<String> itemImages, @JsonKey(name: 'outfit_images') final  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path') this.outfitStoragePath, @JsonKey(name: 'created_at') required this.createdAt, @JsonKey(name: 'share_count') this.shareCount = 0, @JsonKey(name: 'view_count') this.viewCount = 0}): _itemImages = itemImages,_outfitImages = outfitImages;
+  const _SharedOutfitModel({required this.id, required this.name, this.description, @TolerantStyleConverter() this.style, @SeasonApiConverter() this.season, @JsonKey(name: 'item_images') required final  List<String> itemImages, @JsonKey(name: 'outfit_images') final  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path') this.outfitStoragePath, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) required this.createdAt, @JsonKey(name: 'share_count') this.shareCount = 0, @JsonKey(name: 'view_count') this.viewCount = 0}): _itemImages = itemImages,_outfitImages = outfitImages;
   factory _SharedOutfitModel.fromJson(Map<String, dynamic> json) => _$SharedOutfitModelFromJson(json);
 
 @override final  String id;
@@ -2067,7 +2067,7 @@ class _SharedOutfitModel implements SharedOutfitModel {
 /// endpoint serves short-lived presigned URLs, so the key lets the page
 /// re-mint a fresh URL when a long-open share's cached one expires.
 @override@JsonKey(name: 'outfit_storage_path') final  String? outfitStoragePath;
-@override@JsonKey(name: 'created_at') final  DateTime createdAt;
+@override@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) final  DateTime createdAt;
 @override@JsonKey(name: 'share_count') final  int shareCount;
 @override@JsonKey(name: 'view_count') final  int viewCount;
 
@@ -2104,7 +2104,7 @@ abstract mixin class _$SharedOutfitModelCopyWith<$Res> implements $SharedOutfitM
   factory _$SharedOutfitModelCopyWith(_SharedOutfitModel value, $Res Function(_SharedOutfitModel) _then) = __$SharedOutfitModelCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String name, String? description,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season,@JsonKey(name: 'item_images') List<String> itemImages,@JsonKey(name: 'outfit_images') List<String>? outfitImages,@JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,@JsonKey(name: 'created_at') DateTime createdAt,@JsonKey(name: 'share_count') int shareCount,@JsonKey(name: 'view_count') int viewCount
+ String id, String name, String? description,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season,@JsonKey(name: 'item_images') List<String> itemImages,@JsonKey(name: 'outfit_images') List<String>? outfitImages,@JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime createdAt,@JsonKey(name: 'share_count') int shareCount,@JsonKey(name: 'view_count') int viewCount
 });
 
 
@@ -2145,7 +2145,7 @@ as int,
 /// @nodoc
 mixin _$OutfitVisualizationResult {
 
- String get id; String get status; String? get imageUrl;@JsonKey(name: 'image_base64') String? get imageBase64; String? get error;@JsonKey(name: 'created_at') DateTime? get createdAt;
+ String get id; String get status; String? get imageUrl;@JsonKey(name: 'image_base64') String? get imageBase64; String? get error;@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? get createdAt;
 /// Create a copy of OutfitVisualizationResult
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -2178,7 +2178,7 @@ abstract mixin class $OutfitVisualizationResultCopyWith<$Res>  {
   factory $OutfitVisualizationResultCopyWith(OutfitVisualizationResult value, $Res Function(OutfitVisualizationResult) _then) = _$OutfitVisualizationResultCopyWithImpl;
 @useResult
 $Res call({
- String id, String status, String? imageUrl,@JsonKey(name: 'image_base64') String? imageBase64, String? error,@JsonKey(name: 'created_at') DateTime? createdAt
+ String id, String status, String? imageUrl,@JsonKey(name: 'image_base64') String? imageBase64, String? error,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt
 });
 
 
@@ -2288,7 +2288,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at')  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _OutfitVisualizationResult() when $default != null:
 return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.error,_that.createdAt);case _:
@@ -2309,7 +2309,7 @@ return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.err
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at')  DateTime? createdAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)  $default,) {final _that = this;
 switch (_that) {
 case _OutfitVisualizationResult():
 return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.error,_that.createdAt);case _:
@@ -2329,7 +2329,7 @@ return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.err
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at')  DateTime? createdAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)?  $default,) {final _that = this;
 switch (_that) {
 case _OutfitVisualizationResult() when $default != null:
 return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.error,_that.createdAt);case _:
@@ -2344,7 +2344,7 @@ return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.err
 @JsonSerializable()
 
 class _OutfitVisualizationResult implements OutfitVisualizationResult {
-  const _OutfitVisualizationResult({required this.id, required this.status, this.imageUrl, @JsonKey(name: 'image_base64') this.imageBase64, this.error, @JsonKey(name: 'created_at') this.createdAt});
+  const _OutfitVisualizationResult({required this.id, required this.status, this.imageUrl, @JsonKey(name: 'image_base64') this.imageBase64, this.error, @JsonKey(name: 'created_at', fromJson: serverTimestamp) this.createdAt});
   factory _OutfitVisualizationResult.fromJson(Map<String, dynamic> json) => _$OutfitVisualizationResultFromJson(json);
 
 @override final  String id;
@@ -2352,7 +2352,7 @@ class _OutfitVisualizationResult implements OutfitVisualizationResult {
 @override final  String? imageUrl;
 @override@JsonKey(name: 'image_base64') final  String? imageBase64;
 @override final  String? error;
-@override@JsonKey(name: 'created_at') final  DateTime? createdAt;
+@override@JsonKey(name: 'created_at', fromJson: serverTimestamp) final  DateTime? createdAt;
 
 /// Create a copy of OutfitVisualizationResult
 /// with the given fields replaced by the non-null parameter values.
@@ -2387,7 +2387,7 @@ abstract mixin class _$OutfitVisualizationResultCopyWith<$Res> implements $Outfi
   factory _$OutfitVisualizationResultCopyWith(_OutfitVisualizationResult value, $Res Function(_OutfitVisualizationResult) _then) = __$OutfitVisualizationResultCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String status, String? imageUrl,@JsonKey(name: 'image_base64') String? imageBase64, String? error,@JsonKey(name: 'created_at') DateTime? createdAt
+ String id, String status, String? imageUrl,@JsonKey(name: 'image_base64') String? imageBase64, String? error,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt
 });
 
 
@@ -2423,7 +2423,7 @@ as DateTime?,
 /// @nodoc
 mixin _$WearHistoryEntry {
 
- String get id;@JsonKey(name: 'outfit_id') String get outfitId;@JsonKey(name: 'worn_at') DateTime get wornAt; String? get notes;@JsonKey(name: 'created_at') DateTime? get createdAt;
+ String get id;@JsonKey(name: 'outfit_id') String get outfitId;@JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) DateTime get wornAt; String? get notes;@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? get createdAt;
 /// Create a copy of WearHistoryEntry
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -2456,7 +2456,7 @@ abstract mixin class $WearHistoryEntryCopyWith<$Res>  {
   factory $WearHistoryEntryCopyWith(WearHistoryEntry value, $Res Function(WearHistoryEntry) _then) = _$WearHistoryEntryCopyWithImpl;
 @useResult
 $Res call({
- String id,@JsonKey(name: 'outfit_id') String outfitId,@JsonKey(name: 'worn_at') DateTime wornAt, String? notes,@JsonKey(name: 'created_at') DateTime? createdAt
+ String id,@JsonKey(name: 'outfit_id') String outfitId,@JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) DateTime wornAt, String? notes,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt
 });
 
 
@@ -2565,7 +2565,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at')  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at')  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp)  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _WearHistoryEntry() when $default != null:
 return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt);case _:
@@ -2586,7 +2586,7 @@ return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at')  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at')  DateTime? createdAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp)  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)  $default,) {final _that = this;
 switch (_that) {
 case _WearHistoryEntry():
 return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt);case _:
@@ -2606,7 +2606,7 @@ return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at')  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at')  DateTime? createdAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp)  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)?  $default,) {final _that = this;
 switch (_that) {
 case _WearHistoryEntry() when $default != null:
 return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt);case _:
@@ -2621,14 +2621,14 @@ return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt
 @JsonSerializable()
 
 class _WearHistoryEntry implements WearHistoryEntry {
-  const _WearHistoryEntry({required this.id, @JsonKey(name: 'outfit_id') required this.outfitId, @JsonKey(name: 'worn_at') required this.wornAt, this.notes, @JsonKey(name: 'created_at') this.createdAt});
+  const _WearHistoryEntry({required this.id, @JsonKey(name: 'outfit_id') required this.outfitId, @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) required this.wornAt, this.notes, @JsonKey(name: 'created_at', fromJson: serverTimestamp) this.createdAt});
   factory _WearHistoryEntry.fromJson(Map<String, dynamic> json) => _$WearHistoryEntryFromJson(json);
 
 @override final  String id;
 @override@JsonKey(name: 'outfit_id') final  String outfitId;
-@override@JsonKey(name: 'worn_at') final  DateTime wornAt;
+@override@JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) final  DateTime wornAt;
 @override final  String? notes;
-@override@JsonKey(name: 'created_at') final  DateTime? createdAt;
+@override@JsonKey(name: 'created_at', fromJson: serverTimestamp) final  DateTime? createdAt;
 
 /// Create a copy of WearHistoryEntry
 /// with the given fields replaced by the non-null parameter values.
@@ -2663,7 +2663,7 @@ abstract mixin class _$WearHistoryEntryCopyWith<$Res> implements $WearHistoryEnt
   factory _$WearHistoryEntryCopyWith(_WearHistoryEntry value, $Res Function(_WearHistoryEntry) _then) = __$WearHistoryEntryCopyWithImpl;
 @override @useResult
 $Res call({
- String id,@JsonKey(name: 'outfit_id') String outfitId,@JsonKey(name: 'worn_at') DateTime wornAt, String? notes,@JsonKey(name: 'created_at') DateTime? createdAt
+ String id,@JsonKey(name: 'outfit_id') String outfitId,@JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) DateTime wornAt, String? notes,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt
 });
 
 

@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../../core/utils/server_timestamp.dart';
+
 // ignore_for_file: invalid_annotation_target
 // `@JsonKey` on freezed constructor params is the idiomatic, supported usage
 // (freezed FAQ); the analyzer emits a false-positive warning for it.
@@ -17,8 +19,8 @@ abstract class UserModel with _$UserModel {
     String? birthDate,
     String? birthTime,
     String? birthPlace,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
-    @JsonKey(name: 'updated_at') DateTime? updatedAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
+    @JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt,
     UserPreferences? preferences,
     UserSettings? settings,
   }) = _UserModel;

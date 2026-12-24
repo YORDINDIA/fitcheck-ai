@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$ItemModel {
 
- String get id;@JsonKey(name: 'user_id') String get userId; String get name; String? get description; Category get category; List<String>? get colors; String? get brand; String? get size; String? get material; String? get pattern; Condition get condition; double? get price;@JsonKey(name: 'purchase_date') DateTime? get purchaseDate; String? get location;@JsonKey(name: 'is_favorite') bool get isFavorite; List<String>? get tags;@JsonKey(name: 'occasion_tags') List<String>? get occasionTags;@JsonKey(name: 'item_images') List<ItemImage>? get itemImages;@JsonKey(name: 'worn_count') int get wornCount;@JsonKey(name: 'last_worn_at') DateTime? get lastWornAt;@JsonKey(name: 'created_at') DateTime? get createdAt;@JsonKey(name: 'updated_at') DateTime? get updatedAt;
+ String get id;@JsonKey(name: 'user_id') String get userId; String get name; String? get description; Category get category; List<String>? get colors; String? get brand; String? get size; String? get material; String? get pattern; Condition get condition; double? get price;@JsonKey(name: 'purchase_date') DateTime? get purchaseDate; String? get location;@JsonKey(name: 'is_favorite') bool get isFavorite; List<String>? get tags;@JsonKey(name: 'occasion_tags') List<String>? get occasionTags;@JsonKey(name: 'item_images') List<ItemImage>? get itemImages;@JsonKey(name: 'worn_count') int get wornCount;@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? get lastWornAt;@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? get createdAt;@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? get updatedAt;
 /// Create a copy of ItemModel
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -48,7 +48,7 @@ abstract mixin class $ItemModelCopyWith<$Res>  {
   factory $ItemModelCopyWith(ItemModel value, $Res Function(ItemModel) _then) = _$ItemModelCopyWithImpl;
 @useResult
 $Res call({
- String id,@JsonKey(name: 'user_id') String userId, String name, String? description, Category category, List<String>? colors, String? brand, String? size, String? material, String? pattern, Condition condition, double? price,@JsonKey(name: 'purchase_date') DateTime? purchaseDate, String? location,@JsonKey(name: 'is_favorite') bool isFavorite, List<String>? tags,@JsonKey(name: 'occasion_tags') List<String>? occasionTags,@JsonKey(name: 'item_images') List<ItemImage>? itemImages,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at') DateTime? lastWornAt,@JsonKey(name: 'created_at') DateTime? createdAt,@JsonKey(name: 'updated_at') DateTime? updatedAt
+ String id,@JsonKey(name: 'user_id') String userId, String name, String? description, Category category, List<String>? colors, String? brand, String? size, String? material, String? pattern, Condition condition, double? price,@JsonKey(name: 'purchase_date') DateTime? purchaseDate, String? location,@JsonKey(name: 'is_favorite') bool isFavorite, List<String>? tags,@JsonKey(name: 'occasion_tags') List<String>? occasionTags,@JsonKey(name: 'item_images') List<ItemImage>? itemImages,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt
 });
 
 
@@ -174,7 +174,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description,  Category category,  List<String>? colors,  String? brand,  String? size,  String? material,  String? pattern,  Condition condition,  double? price, @JsonKey(name: 'purchase_date')  DateTime? purchaseDate,  String? location, @JsonKey(name: 'is_favorite')  bool isFavorite,  List<String>? tags, @JsonKey(name: 'occasion_tags')  List<String>? occasionTags, @JsonKey(name: 'item_images')  List<ItemImage>? itemImages, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at')  DateTime? lastWornAt, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description,  Category category,  List<String>? colors,  String? brand,  String? size,  String? material,  String? pattern,  Condition condition,  double? price, @JsonKey(name: 'purchase_date')  DateTime? purchaseDate,  String? location, @JsonKey(name: 'is_favorite')  bool isFavorite,  List<String>? tags, @JsonKey(name: 'occasion_tags')  List<String>? occasionTags, @JsonKey(name: 'item_images')  List<ItemImage>? itemImages, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp)  DateTime? lastWornAt, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ItemModel() when $default != null:
 return $default(_that.id,_that.userId,_that.name,_that.description,_that.category,_that.colors,_that.brand,_that.size,_that.material,_that.pattern,_that.condition,_that.price,_that.purchaseDate,_that.location,_that.isFavorite,_that.tags,_that.occasionTags,_that.itemImages,_that.wornCount,_that.lastWornAt,_that.createdAt,_that.updatedAt);case _:
@@ -195,7 +195,7 @@ return $default(_that.id,_that.userId,_that.name,_that.description,_that.categor
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description,  Category category,  List<String>? colors,  String? brand,  String? size,  String? material,  String? pattern,  Condition condition,  double? price, @JsonKey(name: 'purchase_date')  DateTime? purchaseDate,  String? location, @JsonKey(name: 'is_favorite')  bool isFavorite,  List<String>? tags, @JsonKey(name: 'occasion_tags')  List<String>? occasionTags, @JsonKey(name: 'item_images')  List<ItemImage>? itemImages, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at')  DateTime? lastWornAt, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description,  Category category,  List<String>? colors,  String? brand,  String? size,  String? material,  String? pattern,  Condition condition,  double? price, @JsonKey(name: 'purchase_date')  DateTime? purchaseDate,  String? location, @JsonKey(name: 'is_favorite')  bool isFavorite,  List<String>? tags, @JsonKey(name: 'occasion_tags')  List<String>? occasionTags, @JsonKey(name: 'item_images')  List<ItemImage>? itemImages, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp)  DateTime? lastWornAt, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)  $default,) {final _that = this;
 switch (_that) {
 case _ItemModel():
 return $default(_that.id,_that.userId,_that.name,_that.description,_that.category,_that.colors,_that.brand,_that.size,_that.material,_that.pattern,_that.condition,_that.price,_that.purchaseDate,_that.location,_that.isFavorite,_that.tags,_that.occasionTags,_that.itemImages,_that.wornCount,_that.lastWornAt,_that.createdAt,_that.updatedAt);case _:
@@ -215,7 +215,7 @@ return $default(_that.id,_that.userId,_that.name,_that.description,_that.categor
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description,  Category category,  List<String>? colors,  String? brand,  String? size,  String? material,  String? pattern,  Condition condition,  double? price, @JsonKey(name: 'purchase_date')  DateTime? purchaseDate,  String? location, @JsonKey(name: 'is_favorite')  bool isFavorite,  List<String>? tags, @JsonKey(name: 'occasion_tags')  List<String>? occasionTags, @JsonKey(name: 'item_images')  List<ItemImage>? itemImages, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at')  DateTime? lastWornAt, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description,  Category category,  List<String>? colors,  String? brand,  String? size,  String? material,  String? pattern,  Condition condition,  double? price, @JsonKey(name: 'purchase_date')  DateTime? purchaseDate,  String? location, @JsonKey(name: 'is_favorite')  bool isFavorite,  List<String>? tags, @JsonKey(name: 'occasion_tags')  List<String>? occasionTags, @JsonKey(name: 'item_images')  List<ItemImage>? itemImages, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp)  DateTime? lastWornAt, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)?  $default,) {final _that = this;
 switch (_that) {
 case _ItemModel() when $default != null:
 return $default(_that.id,_that.userId,_that.name,_that.description,_that.category,_that.colors,_that.brand,_that.size,_that.material,_that.pattern,_that.condition,_that.price,_that.purchaseDate,_that.location,_that.isFavorite,_that.tags,_that.occasionTags,_that.itemImages,_that.wornCount,_that.lastWornAt,_that.createdAt,_that.updatedAt);case _:
@@ -230,7 +230,7 @@ return $default(_that.id,_that.userId,_that.name,_that.description,_that.categor
 @JsonSerializable()
 
 class _ItemModel implements ItemModel {
-  const _ItemModel({required this.id, @JsonKey(name: 'user_id') required this.userId, required this.name, this.description, required this.category, final  List<String>? colors, this.brand, this.size, this.material, this.pattern, required this.condition, this.price, @JsonKey(name: 'purchase_date') this.purchaseDate, this.location, @JsonKey(name: 'is_favorite') this.isFavorite = false, final  List<String>? tags, @JsonKey(name: 'occasion_tags') final  List<String>? occasionTags, @JsonKey(name: 'item_images') final  List<ItemImage>? itemImages, @JsonKey(name: 'worn_count') this.wornCount = 0, @JsonKey(name: 'last_worn_at') this.lastWornAt, @JsonKey(name: 'created_at') this.createdAt, @JsonKey(name: 'updated_at') this.updatedAt}): _colors = colors,_tags = tags,_occasionTags = occasionTags,_itemImages = itemImages;
+  const _ItemModel({required this.id, @JsonKey(name: 'user_id') required this.userId, required this.name, this.description, required this.category, final  List<String>? colors, this.brand, this.size, this.material, this.pattern, required this.condition, this.price, @JsonKey(name: 'purchase_date') this.purchaseDate, this.location, @JsonKey(name: 'is_favorite') this.isFavorite = false, final  List<String>? tags, @JsonKey(name: 'occasion_tags') final  List<String>? occasionTags, @JsonKey(name: 'item_images') final  List<ItemImage>? itemImages, @JsonKey(name: 'worn_count') this.wornCount = 0, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) this.lastWornAt, @JsonKey(name: 'created_at', fromJson: serverTimestamp) this.createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp) this.updatedAt}): _colors = colors,_tags = tags,_occasionTags = occasionTags,_itemImages = itemImages;
   factory _ItemModel.fromJson(Map<String, dynamic> json) => _$ItemModelFromJson(json);
 
 @override final  String id;
@@ -284,9 +284,9 @@ class _ItemModel implements ItemModel {
 }
 
 @override@JsonKey(name: 'worn_count') final  int wornCount;
-@override@JsonKey(name: 'last_worn_at') final  DateTime? lastWornAt;
-@override@JsonKey(name: 'created_at') final  DateTime? createdAt;
-@override@JsonKey(name: 'updated_at') final  DateTime? updatedAt;
+@override@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) final  DateTime? lastWornAt;
+@override@JsonKey(name: 'created_at', fromJson: serverTimestamp) final  DateTime? createdAt;
+@override@JsonKey(name: 'updated_at', fromJson: serverTimestamp) final  DateTime? updatedAt;
 
 /// Create a copy of ItemModel
 /// with the given fields replaced by the non-null parameter values.
@@ -321,7 +321,7 @@ abstract mixin class _$ItemModelCopyWith<$Res> implements $ItemModelCopyWith<$Re
   factory _$ItemModelCopyWith(_ItemModel value, $Res Function(_ItemModel) _then) = __$ItemModelCopyWithImpl;
 @override @useResult
 $Res call({
- String id,@JsonKey(name: 'user_id') String userId, String name, String? description, Category category, List<String>? colors, String? brand, String? size, String? material, String? pattern, Condition condition, double? price,@JsonKey(name: 'purchase_date') DateTime? purchaseDate, String? location,@JsonKey(name: 'is_favorite') bool isFavorite, List<String>? tags,@JsonKey(name: 'occasion_tags') List<String>? occasionTags,@JsonKey(name: 'item_images') List<ItemImage>? itemImages,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at') DateTime? lastWornAt,@JsonKey(name: 'created_at') DateTime? createdAt,@JsonKey(name: 'updated_at') DateTime? updatedAt
+ String id,@JsonKey(name: 'user_id') String userId, String name, String? description, Category category, List<String>? colors, String? brand, String? size, String? material, String? pattern, Condition condition, double? price,@JsonKey(name: 'purchase_date') DateTime? purchaseDate, String? location,@JsonKey(name: 'is_favorite') bool isFavorite, List<String>? tags,@JsonKey(name: 'occasion_tags') List<String>? occasionTags,@JsonKey(name: 'item_images') List<ItemImage>? itemImages,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt
 });
 
 

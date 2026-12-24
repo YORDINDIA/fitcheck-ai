@@ -15,12 +15,8 @@ CalendarConnectionModel _$CalendarConnectionModelFromJson(
   displayName: json['display_name'] as String?,
   isConnected: json['is_connected'] as bool? ?? true,
   isSyncEnabled: json['is_sync_enabled'] as bool? ?? true,
-  lastSyncAt: json['last_sync_at'] == null
-      ? null
-      : DateTime.parse(json['last_sync_at'] as String),
-  createdAt: json['created_at'] == null
-      ? null
-      : DateTime.parse(json['created_at'] as String),
+  lastSyncAt: serverTimestamp(json['last_sync_at']),
+  createdAt: serverTimestamp(json['created_at']),
 );
 
 Map<String, dynamic> _$CalendarConnectionModelToJson(

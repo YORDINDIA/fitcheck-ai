@@ -143,7 +143,7 @@ class _DetailBody extends ConsumerWidget {
         (l10n.itemBought, AppDateUtils.formatMonthDayYear(item.purchaseDate!)),
       if (item.tags?.isNotEmpty ?? false) (l10n.itemTags, item.tags!.join(', ')),
       if (item.createdAt != null)
-        (l10n.itemAdded, AppDateUtils.formatRelativeTime(item.createdAt!)),
+        (l10n.itemAdded, AppDateUtils.formatRelativeTime(l10n, item.createdAt!)),
     ];
 
     return CustomScrollView(
@@ -258,7 +258,7 @@ class _DetailBody extends ConsumerWidget {
                     _Figure(
                       value: item.lastWornAt == null
                           ? l10n.itemNeverWorn
-                          : AppDateUtils.formatRelativeTime(item.lastWornAt!),
+                          : AppDateUtils.formatRelativeTime(l10n, item.lastWornAt!),
                       label: l10n.itemLastWornLabel,
                     ),
                   ],

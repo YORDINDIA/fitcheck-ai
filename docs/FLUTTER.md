@@ -299,10 +299,20 @@ display label: `taxonomy_l10n.dart` for the domain enums,
 for the two feature-local vocabularies. An unmatched value renders unchanged, so
 an API value that arrives before its translation does not disappear.
 
-**Dates, times and numbers** go through `lib/core/i18n/locale_format.dart`
-(`LocaleFormat.date`, `.relativeDay`, `.money`, `.number`) and
-`lib/core/utils/date_utils.dart`. Never concatenate a number with a unit: plurals
-and word order differ.
+**Dates and times** go through `AppDateUtils` in
+`lib/core/utils/date_utils.dart`; `formatRelativeTime` takes `context.l10n` and
+counts calendar days, not 24-hour periods. Many server timestamps are Postgres
+`TIMESTAMP` values: UTC, sent without a `Z`. Parse every one with
+`serverTimestamp` (`lib/core/utils/server_timestamp.dart`), in models through
+`@JsonKey(fromJson: ...)`, never with a bare `DateTime.parse`. `DATE` values such as
+`purchase_date` are calendar days and must not go through it. There is no helper for numbers or money:
+format them with `intl`'s `NumberFormat`.
+Never concatenate a number with a unit: plurals and word order differ.
+
+**Language sent to the backend.** Every `ApiClient` request carries
+`Accept-Language` with the locale the app renders in (`Intl.defaultLocale`, set by
+`FitCheckApp`). Picking a language stores it on the account; "follow the device"
+sends `language: null`, which clears that choice so the header decides again.
 
 **RTL.** Use `EdgeInsetsDirectional`, `AlignmentDirectional`,
 `PositionedDirectional` and `TextAlign.start/end`. The three RTL locales (Arabic,

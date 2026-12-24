@@ -1,4 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
+
+import '../../../core/utils/server_timestamp.dart';
 import '../../../domain/enums/style.dart';
 import '../../../domain/enums/season.dart';
 import '../../wardrobe/models/item_model.dart';
@@ -30,11 +32,11 @@ abstract class OutfitModel with _$OutfitModel {
     @JsonKey(name: 'is_draft') @Default(false) bool isDraft,
     @JsonKey(name: 'is_public') @Default(false) bool isPublic,
     @JsonKey(name: 'worn_count') @Default(0) int wornCount,
-    @JsonKey(name: 'last_worn_at') DateTime? lastWornAt,
+    @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,
     @JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages,
     List<ItemModel>? items,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
-    @JsonKey(name: 'updated_at') DateTime? updatedAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
+    @JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt,
   }) = _OutfitModel;
 
   factory OutfitModel.fromJson(Map<String, dynamic> json) =>
@@ -175,7 +177,7 @@ abstract class SharedOutfitModel with _$SharedOutfitModel {
     /// endpoint serves short-lived presigned URLs, so the key lets the page
     /// re-mint a fresh URL when a long-open share's cached one expires.
     @JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,
-    @JsonKey(name: 'created_at') required DateTime createdAt,
+    @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) required DateTime createdAt,
     @JsonKey(name: 'share_count') @Default(0) int shareCount,
     @JsonKey(name: 'view_count') @Default(0) int viewCount,
   }) = _SharedOutfitModel;
@@ -193,7 +195,7 @@ abstract class OutfitVisualizationResult with _$OutfitVisualizationResult {
     String? imageUrl,
     @JsonKey(name: 'image_base64') String? imageBase64,
     String? error,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
   }) = _OutfitVisualizationResult;
 
   factory OutfitVisualizationResult.fromJson(Map<String, dynamic> json) =>
@@ -206,9 +208,9 @@ abstract class WearHistoryEntry with _$WearHistoryEntry {
   const factory WearHistoryEntry({
     required String id,
     @JsonKey(name: 'outfit_id') required String outfitId,
-    @JsonKey(name: 'worn_at') required DateTime wornAt,
+    @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) required DateTime wornAt,
     String? notes,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
   }) = _WearHistoryEntry;
 
   factory WearHistoryEntry.fromJson(Map<String, dynamic> json) =>

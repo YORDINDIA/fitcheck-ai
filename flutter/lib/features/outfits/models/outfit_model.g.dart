@@ -20,21 +20,15 @@ _OutfitModel _$OutfitModelFromJson(Map<String, dynamic> json) => _OutfitModel(
   isDraft: json['is_draft'] as bool? ?? false,
   isPublic: json['is_public'] as bool? ?? false,
   wornCount: (json['worn_count'] as num?)?.toInt() ?? 0,
-  lastWornAt: json['last_worn_at'] == null
-      ? null
-      : DateTime.parse(json['last_worn_at'] as String),
+  lastWornAt: serverTimestamp(json['last_worn_at']),
   outfitImages: (json['outfit_images'] as List<dynamic>?)
       ?.map((e) => OutfitImage.fromJson(e as Map<String, dynamic>))
       .toList(),
   items: (json['items'] as List<dynamic>?)
       ?.map((e) => ItemModel.fromJson(e as Map<String, dynamic>))
       .toList(),
-  createdAt: json['created_at'] == null
-      ? null
-      : DateTime.parse(json['created_at'] as String),
-  updatedAt: json['updated_at'] == null
-      ? null
-      : DateTime.parse(json['updated_at'] as String),
+  createdAt: serverTimestamp(json['created_at']),
+  updatedAt: serverTimestamp(json['updated_at']),
 );
 
 Map<String, dynamic> _$OutfitModelToJson(_OutfitModel instance) =>
@@ -196,7 +190,7 @@ _SharedOutfitModel _$SharedOutfitModelFromJson(Map<String, dynamic> json) =>
           ?.map((e) => e as String)
           .toList(),
       outfitStoragePath: json['outfit_storage_path'] as String?,
-      createdAt: DateTime.parse(json['created_at'] as String),
+      createdAt: requiredServerTimestamp(json['created_at']),
       shareCount: (json['share_count'] as num?)?.toInt() ?? 0,
       viewCount: (json['view_count'] as num?)?.toInt() ?? 0,
     );
@@ -224,9 +218,7 @@ _OutfitVisualizationResult _$OutfitVisualizationResultFromJson(
   imageUrl: json['imageUrl'] as String?,
   imageBase64: json['image_base64'] as String?,
   error: json['error'] as String?,
-  createdAt: json['created_at'] == null
-      ? null
-      : DateTime.parse(json['created_at'] as String),
+  createdAt: serverTimestamp(json['created_at']),
 );
 
 Map<String, dynamic> _$OutfitVisualizationResultToJson(
@@ -244,11 +236,9 @@ _WearHistoryEntry _$WearHistoryEntryFromJson(Map<String, dynamic> json) =>
     _WearHistoryEntry(
       id: json['id'] as String,
       outfitId: json['outfit_id'] as String,
-      wornAt: DateTime.parse(json['worn_at'] as String),
+      wornAt: requiredServerTimestamp(json['worn_at']),
       notes: json['notes'] as String?,
-      createdAt: json['created_at'] == null
-          ? null
-          : DateTime.parse(json['created_at'] as String),
+      createdAt: serverTimestamp(json['created_at']),
     );
 
 Map<String, dynamic> _$WearHistoryEntryToJson(_WearHistoryEntry instance) =>

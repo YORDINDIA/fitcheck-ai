@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:intl/intl.dart';
 import '../constants/api_constants.dart';
 import 'api_interceptors.dart';
 
@@ -44,6 +45,17 @@ class ApiClient {
     if (_dio == null) return;
 
     _dio!.interceptors.addAll([
+      // The app root keeps `Intl.defaultLocale` on the language it renders in
+      // (the user's pick, else the device's). The backend falls back to this
+      // header when the account has no language of its own.
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (Intl.defaultLocale case final tag?) {
+            options.headers['Accept-Language'] = tag;
+          }
+          handler.next(options);
+        },
+      ),
       AuthInterceptor(),
       TokenRefreshInterceptor(_dio!), // Pass Dio instance to preserve interceptors
       LogInterceptor(

@@ -292,7 +292,7 @@ as String?,
 /// @nodoc
 mixin _$PhotoshootUsage {
 
-@JsonKey(name: 'used_today') int get usedToday;@JsonKey(name: 'limit_today') int get limitToday; int get remaining;@JsonKey(name: 'plan_type') String get planType;@JsonKey(name: 'resets_at') DateTime? get resetsAt;
+@JsonKey(name: 'used_today') int get usedToday;@JsonKey(name: 'limit_today') int get limitToday; int get remaining;@JsonKey(name: 'plan_type') String get planType;@JsonKey(name: 'resets_at', fromJson: serverTimestamp) DateTime? get resetsAt;
 /// Create a copy of PhotoshootUsage
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -325,7 +325,7 @@ abstract mixin class $PhotoshootUsageCopyWith<$Res>  {
   factory $PhotoshootUsageCopyWith(PhotoshootUsage value, $Res Function(PhotoshootUsage) _then) = _$PhotoshootUsageCopyWithImpl;
 @useResult
 $Res call({
-@JsonKey(name: 'used_today') int usedToday,@JsonKey(name: 'limit_today') int limitToday, int remaining,@JsonKey(name: 'plan_type') String planType,@JsonKey(name: 'resets_at') DateTime? resetsAt
+@JsonKey(name: 'used_today') int usedToday,@JsonKey(name: 'limit_today') int limitToday, int remaining,@JsonKey(name: 'plan_type') String planType,@JsonKey(name: 'resets_at', fromJson: serverTimestamp) DateTime? resetsAt
 });
 
 
@@ -434,7 +434,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at')  DateTime? resetsAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at', fromJson: serverTimestamp)  DateTime? resetsAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _PhotoshootUsage() when $default != null:
 return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,_that.resetsAt);case _:
@@ -455,7 +455,7 @@ return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at')  DateTime? resetsAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at', fromJson: serverTimestamp)  DateTime? resetsAt)  $default,) {final _that = this;
 switch (_that) {
 case _PhotoshootUsage():
 return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,_that.resetsAt);case _:
@@ -475,7 +475,7 @@ return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at')  DateTime? resetsAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at', fromJson: serverTimestamp)  DateTime? resetsAt)?  $default,) {final _that = this;
 switch (_that) {
 case _PhotoshootUsage() when $default != null:
 return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,_that.resetsAt);case _:
@@ -490,14 +490,14 @@ return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,
 @JsonSerializable()
 
 class _PhotoshootUsage implements PhotoshootUsage {
-  const _PhotoshootUsage({@JsonKey(name: 'used_today') this.usedToday = 0, @JsonKey(name: 'limit_today') this.limitToday = 10, this.remaining = 0, @JsonKey(name: 'plan_type') this.planType = 'free', @JsonKey(name: 'resets_at') this.resetsAt});
+  const _PhotoshootUsage({@JsonKey(name: 'used_today') this.usedToday = 0, @JsonKey(name: 'limit_today') this.limitToday = 10, this.remaining = 0, @JsonKey(name: 'plan_type') this.planType = 'free', @JsonKey(name: 'resets_at', fromJson: serverTimestamp) this.resetsAt});
   factory _PhotoshootUsage.fromJson(Map<String, dynamic> json) => _$PhotoshootUsageFromJson(json);
 
 @override@JsonKey(name: 'used_today') final  int usedToday;
 @override@JsonKey(name: 'limit_today') final  int limitToday;
 @override@JsonKey() final  int remaining;
 @override@JsonKey(name: 'plan_type') final  String planType;
-@override@JsonKey(name: 'resets_at') final  DateTime? resetsAt;
+@override@JsonKey(name: 'resets_at', fromJson: serverTimestamp) final  DateTime? resetsAt;
 
 /// Create a copy of PhotoshootUsage
 /// with the given fields replaced by the non-null parameter values.
@@ -532,7 +532,7 @@ abstract mixin class _$PhotoshootUsageCopyWith<$Res> implements $PhotoshootUsage
   factory _$PhotoshootUsageCopyWith(_PhotoshootUsage value, $Res Function(_PhotoshootUsage) _then) = __$PhotoshootUsageCopyWithImpl;
 @override @useResult
 $Res call({
-@JsonKey(name: 'used_today') int usedToday,@JsonKey(name: 'limit_today') int limitToday, int remaining,@JsonKey(name: 'plan_type') String planType,@JsonKey(name: 'resets_at') DateTime? resetsAt
+@JsonKey(name: 'used_today') int usedToday,@JsonKey(name: 'limit_today') int limitToday, int remaining,@JsonKey(name: 'plan_type') String planType,@JsonKey(name: 'resets_at', fromJson: serverTimestamp) DateTime? resetsAt
 });
 
 

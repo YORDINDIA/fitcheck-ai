@@ -1,4 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
+
+import '../../../core/utils/server_timestamp.dart';
 import '../../../domain/enums/category.dart';
 import '../../../domain/enums/condition.dart';
 
@@ -31,9 +33,9 @@ abstract class ItemModel with _$ItemModel {
     @JsonKey(name: 'occasion_tags') List<String>? occasionTags,
     @JsonKey(name: 'item_images') List<ItemImage>? itemImages,
     @JsonKey(name: 'worn_count') @Default(0) int wornCount,
-    @JsonKey(name: 'last_worn_at') DateTime? lastWornAt,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
-    @JsonKey(name: 'updated_at') DateTime? updatedAt,
+    @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
+    @JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt,
   }) = _ItemModel;
 
   factory ItemModel.fromJson(Map<String, dynamic> json) =>

@@ -30,9 +30,7 @@ _PhotoshootUsage _$PhotoshootUsageFromJson(Map<String, dynamic> json) =>
       limitToday: (json['limit_today'] as num?)?.toInt() ?? 10,
       remaining: (json['remaining'] as num?)?.toInt() ?? 0,
       planType: json['plan_type'] as String? ?? 'free',
-      resetsAt: json['resets_at'] == null
-          ? null
-          : DateTime.parse(json['resets_at'] as String),
+      resetsAt: serverTimestamp(json['resets_at']),
     );
 
 Map<String, dynamic> _$PhotoshootUsageToJson(_PhotoshootUsage instance) =>
