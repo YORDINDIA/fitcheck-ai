@@ -53,6 +53,7 @@ from app.services.object_storage import (
     get_storage_backend,
     close_storage_backend,
 )
+from app.services.social_import_job_store import SocialImportJobStore
 
 logger = get_context_logger(__name__)
 
@@ -824,7 +825,9 @@ class StorageService:
         resolved under ``user_id`` first, then child ``storage_path`` rows are
         collected under those ids. Pass ``item_ids``/``outfit_ids`` to scope to
         a subset (deletes); omit BOTH to include everything a user owns
-        (account deletion). Naming one kind selects nothing of the other.
+        (account deletion). Naming one kind selects nothing of the other, and a
+        source photo that an item outside ``item_ids`` or an unfinished social
+        import still uses is left out.
 
         Returns ``{"item_ids": [...], "outfit_ids": [...], "storage_paths": [...]}``.
         ``storage_paths`` includes the derived ``_thumb`` siblings so account
@@ -839,6 +842,7 @@ class StorageService:
         owned_item_ids: List[str] = []
         owned_outfit_ids: List[str] = []
         storage_paths: List[str] = []
+        source_paths: List[str] = []
 
         # Sentinel DBs used by tests/direct callers have no query surface;
         # skip resolution entirely rather than failing on an invalid client.
@@ -913,7 +917,7 @@ class StorageService:
                         continue
                     reduced = key_from_path(str(raw))
                     if reduced and is_owned_storage_key(reduced, user_id):
-                        storage_paths.append(reduced)
+                        source_paths.append(reduced)
             else:
                 owned_outfit_ids.extend(owned_ids)
                 child_table, fk_column = "outfit_images", "outfit_id"
@@ -954,6 +958,29 @@ class StorageService:
                     reduced = key_from_path(str(raw))
                     if reduced and is_owned_storage_key(reduced, user_id):
                         storage_paths.append(reduced)
+
+        if item_ids is not None and source_paths:
+            try:
+                # Imports first: an approval inserts its items before it takes
+                # the photo off this list, so one of the two reads sees it.
+                needed = {
+                    key_from_path(path)
+                    for path in await SocialImportJobStore.list_needed_sources(
+                        db, user_id=user_id
+                    )
+                }
+                source_paths = [path for path in source_paths if path not in needed]
+                source_paths = await StorageService.sources_no_item_uses(
+                    db, user_id, source_paths, ignoring_item_ids=owned_item_ids
+                )
+            except Exception as e:
+                logger.warning(
+                    "Cannot tell which source photos are still in use; keeping them",
+                    user_id=user_id,
+                    error=str(e),
+                )
+                source_paths = []
+        storage_paths.extend(dict.fromkeys(source_paths))
 
         return {
             "item_ids": owned_item_ids,

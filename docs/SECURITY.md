@@ -49,8 +49,9 @@ Details: `docs/references/mcp.md`. Security posture:
   on reject, cancel, completion and failure, unless a wardrobe item uses them. A failed import keeps those of
   photos that can still be approved.
 - Items cut from one photo share its original. It is deleted only when the `items` table shows that no other item
-  of the user has it (`StorageService.sources_no_item_uses`); if the table cannot be read, the file stays. Account
-  deletion removes everything.
+  of the user has it (`StorageService.sources_no_item_uses`) and no photo of an unfinished import needs it
+  (`SocialImportJobStore.list_needed_sources`); if either cannot be read, the file stays. Account deletion removes
+  everything.
 
 ## Input and output
 

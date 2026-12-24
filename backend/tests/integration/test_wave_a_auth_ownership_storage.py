@@ -11,6 +11,8 @@ from app.api.v1 import users as users_module
 from app.core.exceptions import AuthenticationError, DatabaseError, UnsupportedMediaTypeError
 from app.services.storage_service import StorageService
 
+from tests.utils.fake_db import FakeDB
+
 
 USER_ID = "user-a"
 FOREIGN_USER_ID = "user-b"
@@ -175,7 +177,7 @@ async def test_batch_delete_only_cleans_images_owned_by_requesting_user(
 
 @pytest.mark.asyncio
 async def test_single_item_delete_cleans_source_and_item_images(monkeypatch):
-    db = _DB(
+    db = FakeDB(
         {
             "items": [
                 {
@@ -186,6 +188,7 @@ async def test_single_item_delete_cleans_source_and_item_images(monkeypatch):
                     # deleting, so a non-canonical key is skipped.
                     "source_image_storage_path": "users/user-a/sources/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg",
                 },
+                {"id": FOREIGN_ITEM_ID, "user_id": FOREIGN_USER_ID},
             ],
             "item_images": [
                 {"id": "img-1", "item_id": OWNED_ITEM_ID, "storage_path": "users/user-a/items/11111111111111111111111111111111.jpg"},
@@ -219,8 +222,8 @@ async def test_single_item_delete_cleans_source_and_item_images(monkeypatch):
         "users/user-a/sources/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg",
         "users/user-a/sources/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_thumb.webp",
     ]
-    # The parent row is deleted.
-    assert ("items", "delete", [("eq", "id", OWNED_ITEM_ID), ("eq", "user_id", USER_ID)]) in db.queries
+    # The parent row is deleted, and only that one.
+    assert [row["id"] for row in db.rows["items"]] == [FOREIGN_ITEM_ID]
 
 
 @pytest.mark.asyncio

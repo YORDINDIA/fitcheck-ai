@@ -39,6 +39,14 @@ TERMINAL_JOB_STATUSES = (
     SocialImportJobStatus.FAILED,
 )
 
+_REVIEWABLE = (
+    SocialImportPhotoStatus.AWAITING_REVIEW.value,
+    SocialImportPhotoStatus.BUFFERED_READY.value,
+)
+_UNPROCESSED = (
+    SocialImportPhotoStatus.QUEUED.value,
+    SocialImportPhotoStatus.PROCESSING.value,
+)
 
 # Photo metadata: when an approval began to save its items. Other instances do
 # not share the job lock, so this tells them to leave the images alone.
@@ -559,14 +567,10 @@ class SocialImportJobStore:
             .eq("job_id", job_id)
             .eq("user_id", user_id)
         )
-        reviewable = {
-            SocialImportPhotoStatus.AWAITING_REVIEW.value,
-            SocialImportPhotoStatus.BUFFERED_READY.value,
-        }
         kept = {
             p["id"]
             for p in photos
-            if is_being_saved(p) or (keep_reviewable and p["status"] in reviewable)
+            if is_being_saved(p) or (keep_reviewable and p["status"] in _REVIEWABLE)
         }
         generated = [
             item.get("generated_storage_path")
@@ -580,6 +584,39 @@ class SocialImportJobStore:
             if photo["id"] not in kept
         ]
         return [p for p in generated if p], [p for p in sources if p]
+
+    @staticmethod
+    async def list_needed_sources(db, *, user_id: str) -> List[str]:
+        """Storage paths of source photos that the user's imports may still save.
+
+        Those of every unfinished photo; of a failed import only those up for
+        review, because nothing else of it goes on.
+        """
+        jobs = await _fetch_all(
+            lambda: db.table("social_import_jobs")
+            .select("id, status")
+            .eq("user_id", user_id)
+            .not_.in_(
+                "status",
+                [SocialImportJobStatus.COMPLETED.value, SocialImportJobStatus.CANCELLED.value],
+            )
+        )
+        if not jobs:
+            return []
+        failed = {j["id"] for j in jobs if j["status"] == SocialImportJobStatus.FAILED.value}
+        photos = await _fetch_all(
+            lambda: db.table("social_import_photos")
+            .select("job_id, status, metadata")
+            .eq("user_id", user_id)
+            .in_("job_id", [j["id"] for j in jobs])
+            .in_("status", [*_REVIEWABLE, *_UNPROCESSED])
+        )
+        sources = [
+            (photo.get("metadata") or {}).get("source_image_storage_path")
+            for photo in photos
+            if photo["job_id"] not in failed or photo["status"] in _REVIEWABLE
+        ]
+        return [path for path in sources if path]
 
     @staticmethod
     async def update_item(
