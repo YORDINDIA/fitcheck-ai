@@ -6,7 +6,8 @@ namespace roots decide ownership, so the serving rules are pure:
 - ``users/{user_id}/...`` — PRIVATE user content. The owner is ALWAYS segment
   1 (``user_id``); nothing else decides. Categories under a user:
   ``items|outfits|avatars|sources|feedback`` (durable, DB-referenced),
-  ``tmp|generated`` (preview/staging, never DB-referenced) and ``export``.
+  ``tmp|generated`` (preview/staging: no durable row may use them, but review
+  and job rows name ``tmp`` keys until the user has decided) and ``export``.
 - ``public/{group}/...`` — PUBLIC assets owned by nobody (banners, landing
   images, blog, static). Served without auth; ``group`` must be one of
   ``PUBLIC_GROUPS``.
@@ -46,7 +47,7 @@ PUBLIC_GROUPS = frozenset({"banners", "landing", "blog", "static"})
 # Canonical categories that can back a DB-referenced image row (and their
 # ``_thumb.webp`` siblings). The same set backs storage_inventory / the worker
 # allowlist / the backfill scripts. ``tmp``/``generated`` are never here: they
-# are preview/staging namespaces that must never be DB-referenced.
+# are preview/staging namespaces that no item, outfit or user row may use.
 CANONICAL_CATEGORIES = frozenset({"items", "outfits", "avatars", "sources", "feedback"})
 
 # Preview folders. Staging lives under the user (``users/{user}/tmp/...``,
@@ -154,7 +155,8 @@ def mint_preview_key(folder: str, user_id: str, sub: str, ext: str) -> str:
     ``folder`` must be one of ``PREVIEW_FOLDERS`` (``tmp`` / ``generated``);
     ``sub`` is the source or image type (``social-import``, ``batch``,
     ``photoshoot``, ``upload``, ``outfit``, ``product``, ``try-on``, ...).
-    Previews are staging only — they must never be DB-referenced.
+    Previews are staging only: no item, outfit or user row may use them. Rows of
+    a pending review (social_import_items, extraction_jobs, photoshoot_jobs) do.
     """
     if folder not in PREVIEW_FOLDERS:
         raise ValueError(f"not a preview folder: {folder!r}")
@@ -447,7 +449,7 @@ def is_preview_key(key: Optional[str]) -> bool:
     ``users/{user}/{category}/...`` where the category is never ``tmp`` /
     ``generated``. Used by the item-create normalize path and the
     preview-promotion repair script to decide whether a key needs promotion
-    before it can back a DB row (previews are never DB-referenced).
+    before it can back an item, outfit or user row.
     """
     ref = parse_key(key)
     return ref is not None and ref.layout == "preview"
