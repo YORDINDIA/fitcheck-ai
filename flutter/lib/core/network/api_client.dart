@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import '../constants/api_constants.dart';
 import 'api_interceptors.dart';
+import 'job_start.dart';
 
 /// Dio API client with configured interceptors
 class ApiClient {
@@ -156,6 +157,20 @@ class ApiClient {
       onReceiveProgress: onReceiveProgress,
     );
   }
+
+  /// Uploads photos to an endpoint that answers with a job id (202) as soon as
+  /// it has them: a long send, but the normal wait for the answer.
+  Future<Response<T>> postJobStart<T>(
+    String path, {
+    dynamic data,
+    JobStart? start,
+  }) => post<T>(
+    path,
+    data: data,
+    options: Options(sendTimeout: ApiConstants.aiSendTimeout),
+    cancelToken: start?.cancelToken,
+    onSendProgress: start?.onSendProgress,
+  );
 
   /// Make a PUT request
   Future<Response<T>> put<T>(

@@ -1,5 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 import '../../../domain/enums/category.dart';
+import 'extraction_events.dart';
 
 // ignore_for_file: invalid_annotation_target
 // `@JsonKey` on freezed constructor params is the idiomatic, supported usage
@@ -220,6 +221,8 @@ Map<String, dynamic> _normalizeBatchExtractedItemJson(
       normalized['detailed_description'] != null) {
     normalized['description'] = normalized['detailed_description'];
   }
+
+  normalized['generated_image_url'] = generatedImageSource(normalized);
 
   final include = normalized['include_in_wardrobe'];
   if (include is bool) {

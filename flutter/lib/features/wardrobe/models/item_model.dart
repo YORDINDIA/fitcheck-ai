@@ -3,6 +3,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import '../../../core/utils/server_timestamp.dart';
 import '../../../domain/enums/category.dart';
 import '../../../domain/enums/condition.dart';
+import 'extraction_events.dart';
 
 // ignore_for_file: invalid_annotation_target
 // `@JsonKey` on freezed constructor params is the idiomatic, supported usage
@@ -346,19 +347,6 @@ abstract class DetectedItemDataWithImage with _$DetectedItemDataWithImage {
   }) = _DetectedItemDataWithImage;
 
   factory DetectedItemDataWithImage.fromJson(Map<String, dynamic> json) {
-    final generatedImageBase64 =
-        json['generated_image_base64']?.toString() ??
-        json['generatedImageBase64']?.toString();
-    final generatedImageUrlRaw =
-        json['generated_image_url']?.toString() ??
-        json['generatedImageUrl']?.toString();
-    final generatedImageUrl =
-        (generatedImageUrlRaw != null && generatedImageUrlRaw.isNotEmpty)
-        ? generatedImageUrlRaw
-        : ((generatedImageBase64 != null && generatedImageBase64.isNotEmpty)
-              ? 'data:image/png;base64,$generatedImageBase64'
-              : null);
-
     return DetectedItemDataWithImage(
       tempId: json['temp_id']?.toString() ?? 'unknown',
       category: json['category']?.toString() ?? 'other',
@@ -385,7 +373,7 @@ abstract class DetectedItemDataWithImage with _$DetectedItemDataWithImage {
                 ? json['includeInWardrobe'] as bool
                 : true),
       status: json['status']?.toString() ?? 'detected',
-      generatedImageUrl: generatedImageUrl,
+      generatedImageUrl: generatedImageSource(json),
       generationError:
           json['generation_error']?.toString() ??
           json['generationError']?.toString(),

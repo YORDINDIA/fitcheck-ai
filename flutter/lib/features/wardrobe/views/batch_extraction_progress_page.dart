@@ -74,10 +74,11 @@ class _BatchExtractionProgressPageState
     });
   }
 
-  /// Back to the selection with the photos kept. The scan keeps running in
-  /// the background (banner + shade notification on finish).
+  /// Back to the selection with the photos kept. A started scan keeps running
+  /// in the background (banner + shade notification on finish).
   void _backToPhotos() {
-    final wasProcessing = ref.read(batchExtractionProvider).isProcessing;
+    final session = ref.read(batchExtractionProvider);
+    final wasProcessing = session.isProcessing && session.jobId.isNotEmpty;
     ref.read(batchExtractionProvider.notifier).resetJob();
     if (wasProcessing) {
       ErrorHandler.showInfo(

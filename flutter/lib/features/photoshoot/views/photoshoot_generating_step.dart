@@ -129,7 +129,7 @@ class PhotoshootGeneratingStep extends ConsumerWidget {
         else
         Center(
           child: TextButton(
-            onPressed: s.jobId.isEmpty || s.cancelling
+            onPressed: s.cancelling
                 ? null
                 : () => ref.read(photoshootProvider.notifier).cancel(),
             style: TextButton.styleFrom(minimumSize: const Size(120, 48)),

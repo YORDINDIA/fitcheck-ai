@@ -1,6 +1,6 @@
 # Flutter
 
-Last updated: 2026-12-09
+Last updated: 2026-12-24
 
 Mobile client under `flutter/`. State and dependency injection use Riverpod 3 (no code generation). Routing uses go_router. The paper-cut diorama design system lives in `lib/core/theme/` and `lib/core/widgets/`. The app has no GetX; `test/core/utils/snackbar_policy_test.dart` fails on a `package:get/` import.
 
@@ -116,6 +116,21 @@ Paged lists end with `SliverLoadingMoreIndicator(isLoading:, error:, onRetry:)` 
 ## Batch / AI
 
 Prefer backend batch extract JSON base64 start endpoint from Flutter; SSE for progress. Align with `docs/BACKEND.md` batch section.
+
+Both review flows (batch and single photo) read extraction payloads through
+`features/wardrobe/models/extraction_events.dart`: `generatedImageSource` picks
+the studio photo (stored URL first, inline base64 when the URL is missing or
+empty) and `mergeById` folds pieces into the review list, because the stream
+replays its history after a reconnect. Do not read `generated_image_*` or append
+event items by hand. Requests that carry photos to an AI
+endpoint use `ApiClient.postJobStart` when the answer is a job id (long send, normal
+wait) and `ApiClient.postWithExtendedTimeout` when the answer is the result itself.
+
+Every job start (batch, single photo, photoshoot) runs through one `JobStart`
+(`lib/core/network/job_start.dart`). Stop, reset, leaving the page and signing out
+abandon it: an unfinished upload is aborted, and a job the server already created is
+cancelled when its id arrives. After each await check `start.abandoned`, not
+`ref.mounted`.
 
 ### Extraction background pattern (wardrobe add, 2026-09-26)
 

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../../core/constants/api_constants.dart';
 import '../../../core/exceptions/app_exceptions.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/job_start.dart';
 import '../../../core/services/sse_service.dart';
 import '../models/batch_extraction_models.dart';
 
@@ -22,6 +23,7 @@ class BatchExtractionRepository {
     required List<BatchImageInput> images,
     bool autoGenerate = true,
     int generationBatchSize = 5,
+    JobStart? start,
   }) async {
     return runDioRequest(() async {
       final payload = {
@@ -30,9 +32,10 @@ class BatchExtractionRepository {
         'generation_batch_size': generationBatchSize.clamp(1, 5),
       };
 
-      final response = await _apiClient.post(
+      final response = await _apiClient.postJobStart(
         ApiConstants.aiBatchExtract,
         data: payload,
+        start: start,
       );
 
       return BatchExtractionResponse.fromJson(response.data);

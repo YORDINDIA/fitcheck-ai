@@ -11,6 +11,7 @@ import '../../../domain/enums/condition.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/constants/api_constants.dart';
 import '../../../core/exceptions/app_exceptions.dart';
+import '../../../core/network/job_start.dart';
 import '../../../core/services/sse_service.dart';
 import '../models/batch_extraction_models.dart';
 import '../../../core/utils/error_handler.dart';
@@ -703,14 +704,18 @@ class ItemRepository {
 
   /// Start async extraction for a single image (with SSE progress updates)
   /// Returns job info to connect to SSE stream for real-time updates
-  Future<SingleExtractionJob> extractItemsFromImageAsync(File image) async {
+  Future<SingleExtractionJob> extractItemsFromImageAsync(
+    File image, {
+    JobStart? start,
+  }) async {
     return runDioRequest(() async {
       final bytes = await image.readAsBytes();
       final imageBase64 = base64Encode(bytes);
 
-      final response = await _apiClient.post(
+      final response = await _apiClient.postJobStart(
         ApiConstants.aiSingleExtract,
         data: {'image': imageBase64, 'auto_generate': true},
+        start: start,
       );
 
       final data = _extractDataMap(response.data);

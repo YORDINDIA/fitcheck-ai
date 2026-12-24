@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/api_constants.dart';
 import '../../../core/exceptions/app_exceptions.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/job_start.dart';
 import '../../../core/services/sse_service.dart';
 import '../../../core/widgets/app_network_image.dart' show authHeadersForUrl;
 import '../models/photoshoot_models.dart';
@@ -38,8 +39,9 @@ class PhotoshootRepository {
     int numImages = 10,
     int batchSize = 10,
     PhotoshootAspectRatio aspectRatio = PhotoshootAspectRatio.square,
+    JobStart? start,
   }) => _guard(() async {
-    final response = await _apiClient.post(
+    final response = await _apiClient.postJobStart(
       '$_baseEndpoint/generate',
       data: {
         'photos': photos,
@@ -50,6 +52,7 @@ class PhotoshootRepository {
         'batch_size': batchSize,
         'aspect_ratio': aspectRatio.apiValue,
       },
+      start: start,
     );
     return PhotoshootJobResponse.fromJson(_extractDataMap(response.data));
   });

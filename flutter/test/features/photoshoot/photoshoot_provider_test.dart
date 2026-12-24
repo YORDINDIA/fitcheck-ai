@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fitcheck_ai/core/exceptions/app_exceptions.dart';
+import 'package:fitcheck_ai/core/network/job_start.dart';
 import 'package:fitcheck_ai/core/providers.dart' show noRetry;
 import 'package:fitcheck_ai/core/services/ai_consent_service.dart';
 import 'package:fitcheck_ai/core/services/sse_service.dart';
@@ -32,6 +33,10 @@ class FakePhotoshootRepository extends PhotoshootRepository {
   late final retryStarted = Completer<void>();
   late final retryResult = Completer<PhotoshootResult>();
   Object? startError;
+
+  /// Holds a start request "on the wire" until completed.
+  Completer<void>? startGate;
+  final cancelled = <String>[];
   Object? cancelError;
   Object? usageError;
   PhotoshootJobStatusResponse? statusToReturn;
@@ -56,9 +61,12 @@ class FakePhotoshootRepository extends PhotoshootRepository {
     int numImages = 10,
     int batchSize = 10,
     PhotoshootAspectRatio aspectRatio = PhotoshootAspectRatio.square,
+    JobStart? start,
   }) async {
+    final response = jobResponse;
+    await startGate?.future;
     if (startError != null) throw startError!;
-    return jobResponse;
+    return response;
   }
 
   @override
@@ -79,6 +87,7 @@ class FakePhotoshootRepository extends PhotoshootRepository {
   @override
   Future<void> cancelJob(String jobId) async {
     if (cancelError != null) throw cancelError!;
+    cancelled.add(jobId);
   }
 
   @override
@@ -184,21 +193,24 @@ void main() {
     expect(state().sessionId, 'ps_1');
   });
 
-  test('a job that reports completed reaches results through the poll fallback', () async {
-    await startJob();
-    repo.statusToReturn = const PhotoshootJobStatusResponse(
-      jobId: 'job-1',
-      status: 'completed',
-      generatedCount: 2,
-      totalCount: 2,
-      images: _twoImages,
-    );
-    repo.events.add(const ServerSentEvent(type: 'error'));
-    await _settle(150);
+  test(
+    'a job that reports completed reaches results through the poll fallback',
+    () async {
+      await startJob();
+      repo.statusToReturn = const PhotoshootJobStatusResponse(
+        jobId: 'job-1',
+        status: 'completed',
+        generatedCount: 2,
+        totalCount: 2,
+        images: _twoImages,
+      );
+      repo.events.add(const ServerSentEvent(type: 'error'));
+      await _settle(150);
 
-    expect(state().step, PhotoshootStep.results);
-    expect(state().images, hasLength(2));
-  });
+      expect(state().step, PhotoshootStep.results);
+      expect(state().images, hasLength(2));
+    },
+  );
 
   test('a second completion signal after job_complete is ignored', () async {
     await startJob();
@@ -271,9 +283,9 @@ void main() {
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        locale: const Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
             scaffoldMessengerKey: scaffoldMessengerKey,
             home: const Scaffold(body: SizedBox()),
           ),
@@ -412,6 +424,72 @@ void main() {
     expect(state().error, isNotNull);
   });
 
+  group('while the photos upload', () {
+    late Completer<void> wire;
+    late Future<PhotoshootStart> start;
+
+    setUp(() async {
+      wire = Completer<void>();
+      repo.startGate = wire;
+      notifier()
+        ..addPhotos([photo])
+        ..goToConfigure()
+        ..setNumImages(2);
+      start = notifier().generate();
+      await _settle();
+      expect(state().isGenerating, isTrue);
+      expect(state().jobId, isEmpty);
+    });
+
+    test('cancel returns to the options and cancels the late job', () async {
+      expect(await notifier().cancel(), isTrue);
+      expect(state().step, PhotoshootStep.configure);
+      expect(state().isGenerating, isFalse);
+
+      wire.complete();
+      expect(await start, PhotoshootStart.notStarted);
+      expect(repo.cancelled, ['job-1']);
+      expect(state().step, PhotoshootStep.configure);
+      expect(state().jobId, isEmpty);
+    });
+
+    test('a new run after cancel is not taken over by the old one', () async {
+      await notifier().cancel();
+      repo
+        ..startGate = null
+        ..jobResponse = const PhotoshootJobResponse(
+          jobId: 'job-2',
+          status: 'pending',
+        );
+      expect(await notifier().generate(), PhotoshootStart.started);
+
+      wire.complete();
+      await start;
+      expect(state().jobId, 'job-2');
+      expect(repo.cancelled, ['job-1']);
+    });
+
+    test('a cancelled start that then fails shows no error', () async {
+      await notifier().cancel();
+      repo.startError = Exception('connection closed');
+      wire.complete();
+
+      expect(await start, PhotoshootStart.notStarted);
+      expect(state().error, isNull);
+      expect(state().step, PhotoshootStep.configure);
+    });
+
+    // Signing out redirects away from the page, which disposes the session
+    // the same way as leaving it.
+    test('leaving the tab or signing out cancels the late job', () async {
+      container.invalidate(photoshootProvider);
+      await _settle();
+      wire.complete();
+      await start;
+      expect(repo.cancelled, ['job-1']);
+    });
+  });
+
   test('a second start is rejected while a run is in flight', () async {
     await startJob();
 
@@ -442,6 +520,38 @@ void main() {
     expect(state().error, isNull);
   });
 
+  Future<void> pumpGenerating(WidgetTester tester) => tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SingleChildScrollView(child: PhotoshootGeneratingStep()),
+        ),
+      ),
+    ),
+  );
+
+  testWidgets('Cancel works while the photos upload', (tester) async {
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      repo.startGate = Completer<void>();
+      notifier()
+        ..addPhotos([photo])
+        ..goToConfigure();
+      unawaited(notifier().generate());
+      await _settle();
+    });
+    await pumpGenerating(tester);
+
+    await tester.tap(find.text('Cancel'));
+
+    expect(state().step, PhotoshootStep.configure);
+  });
+
   testWidgets('a failed run shows the whole message', (tester) async {
     const message =
         'This photoshoot was interrupted by a server restart and cannot '
@@ -456,18 +566,7 @@ void main() {
       );
       await _settle();
     });
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(
-            body: SingleChildScrollView(child: PhotoshootGeneratingStep()),
-          ),
-        ),
-      ),
-    );
+    await pumpGenerating(tester);
 
     final paragraph = tester.renderObject<RenderParagraph>(find.text(message));
     expect(paragraph.didExceedMaxLines, isFalse);

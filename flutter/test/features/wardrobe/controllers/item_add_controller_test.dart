@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fitcheck_ai/core/network/job_start.dart';
 import 'package:fitcheck_ai/core/providers.dart' show noRetry;
 import 'package:fitcheck_ai/core/services/persistence_service.dart';
 import 'package:fitcheck_ai/domain/enums/category.dart';
@@ -17,6 +18,9 @@ import 'package:fitcheck_ai/features/wardrobe/providers/extraction_jobs_provider
         extractionJobsProvider;
 import 'package:fitcheck_ai/features/wardrobe/providers/wardrobe_providers.dart';
 import 'package:fitcheck_ai/features/wardrobe/repositories/item_repository.dart';
+import 'package:fitcheck_ai/features/wardrobe/widgets/ai_extraction_widget.dart';
+import 'package:fitcheck_ai/l10n/generated/app_localizations.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,6 +36,10 @@ class FakeItemRepository extends ItemRepository {
   int createItemWithImageCalls = 0;
   int statusCalls = 0;
   int jobsStarted = 0;
+
+  /// Holds a start request "on the wire" until completed.
+  Completer<void>? startGate;
+  final cancelled = <String>[];
 
   /// Idempotency keys sent, in call order (TD-109).
   final List<String?> createRequestIds = [];
@@ -69,10 +77,14 @@ class FakeItemRepository extends ItemRepository {
   }
 
   @override
-  Future<SingleExtractionJob> extractItemsFromImageAsync(File image) async {
+  Future<SingleExtractionJob> extractItemsFromImageAsync(
+    File image, {
+    JobStart? start,
+  }) async {
     jobsStarted++;
     final id = 'job-$jobsStarted';
     streams[id] = StreamController<SSEEvent>.broadcast();
+    await startGate?.future;
     return SingleExtractionJob(
       jobId: id,
       status: 'pending',
@@ -80,6 +92,10 @@ class FakeItemRepository extends ItemRepository {
       sseUrl: '/events/$id',
     );
   }
+
+  @override
+  Future<void> cancelSingleExtraction(String jobId) async =>
+      cancelled.add(jobId);
 
   @override
   Stream<SSEEvent> subscribeSingleExtractionEvents(String jobId) =>
@@ -354,6 +370,23 @@ void main() {
       expect(result.saved, hasLength(1));
     });
 
+    test('a piece with no image at all counts as failed', () async {
+      final repo = FakeItemRepository();
+      final h = host(repo);
+      seed(h.notifier, [
+        generatedItem(),
+        generatedItem(
+          tempId: 'temp-2',
+          generatedImageUrl: 'https://cdn.example.com/2.png',
+        ),
+      ]);
+
+      final result = await h.notifier.saveGeneratedItems();
+
+      expect(result.saved, hasLength(1));
+      expect(result.failed, 1);
+    });
+
     test('re-tapping Save reuses the same client_request_id (TD-109) and '
         'skips pieces already saved', () async {
       final repo = FakeItemRepository();
@@ -537,6 +570,62 @@ void main() {
       },
     );
 
+    test('after cancelling a slow upload the next photo starts at once', () async {
+      final wire = Completer<void>();
+      final repo = FakeItemRepository()..startGate = wire;
+      final h = host(repo);
+      final slow = h.notifier.processImage(File('/tmp/slow.jpg'));
+      await pumpEventQueue();
+
+      await h.notifier.cancelExtraction();
+      repo.startGate = null;
+      await h.notifier.processImage(File('/tmp/next.jpg'));
+
+      expect(repo.jobsStarted, 2);
+      expect(h.notifier.debugJobId, 'job-2');
+
+      wire.complete();
+      await slow;
+      expect(repo.cancelled, ['job-1']);
+      expect(h.notifier.debugJobId, 'job-2');
+      final state = h.container.read(itemAddProvider(session));
+      expect(state.image?.path, '/tmp/next.jpg');
+      expect(state.processing, isTrue);
+    });
+
+    test('a cancelled upload that then fails shows no error', () async {
+      final wire = Completer<void>();
+      final repo = FakeItemRepository()..startGate = wire;
+      final h = host(repo);
+      final slow = h.notifier.processImage(File('/tmp/slow.jpg'));
+      await pumpEventQueue();
+
+      await h.notifier.cancelExtraction();
+      wire.completeError(Exception('connection closed'));
+      await slow;
+
+      final state = h.container.read(itemAddProvider(session));
+      expect(state.failure, isNull);
+    });
+
+    // Signing out redirects away from the page, which disposes the session
+    // the same way as leaving it.
+    test('leaving the page or signing out mid-upload cancels the job', () async {
+      final wire = Completer<void>();
+      final repo = FakeItemRepository()..startGate = wire;
+      final h = host(repo);
+      final slow = h.notifier.processImage(File('/tmp/slow.jpg'));
+      await pumpEventQueue();
+
+      h.container.invalidate(itemAddProvider(session));
+      await pumpEventQueue();
+      wire.complete();
+      await slow;
+
+      expect(repo.cancelled, ['job-1']);
+      expect(h.container.read(extractionJobsProvider).active, isEmpty);
+    });
+
     test(
       'a stale event from the previous job does not change the new job',
       () async {
@@ -610,6 +699,138 @@ void main() {
         expect(state.generatingName, 'Blazer');
       },
     );
+
+    test('a replayed history changes nothing in the review list', () async {
+      final repo = FakeItemRepository();
+      final h = host(repo);
+      await h.notifier.processImage(File('/tmp/photo.jpg'));
+      const extracted = SSEEvent(
+        type: 'image_extraction_complete',
+        data: {
+          'items': [
+            {'temp_id': 'p1', 'category': 'tops'},
+            {'temp_id': 'p2', 'category': 'shoes'},
+          ],
+        },
+      );
+      SSEEvent generated(String? url) => SSEEvent(
+        type: 'item_generation_complete',
+        data: {'temp_id': 'p1', 'generated_image_url': url},
+      );
+      repo.streams['job-1']!
+        ..add(extracted)
+        ..add(generated('https://cdn.example.com/p1.png'));
+      await pumpEventQueue();
+      h.notifier.toggleInclude('p1');
+      final before = h.container.read(itemAddProvider(session)).items;
+      expect(before, hasLength(2));
+
+      // The second studio event lost its image: the shown one must stay.
+      repo.streams['job-1']!
+        ..add(extracted)
+        ..add(generated(null));
+      await pumpEventQueue();
+
+      expect(h.container.read(itemAddProvider(session)).items, before);
+    });
+
+    test('a poll that lists fewer pieces keeps the ones already found', () async {
+      final repo = FakeItemRepository()
+        ..onStatus = (_) async => {
+          'status': 'processing',
+          'items': [
+            {'temp_id': 'p2', 'category': 'shoes'},
+            {'temp_id': 'p3', 'category': 'bags'},
+          ],
+        };
+      final h = host(repo);
+      await h.notifier.processImage(File('/tmp/photo.jpg'));
+      repo.streams['job-1']!.add(
+        const SSEEvent(
+          type: 'image_extraction_complete',
+          data: {
+            'items': [
+              {'temp_id': 'p1', 'category': 'tops'},
+              {'temp_id': 'p2', 'category': 'shoes'},
+            ],
+          },
+        ),
+      );
+      await pumpEventQueue();
+
+      repo.streams['job-1']!.addError(Exception('stream dropped'));
+      await pumpEventQueue();
+
+      expect(repo.statusCalls, 1);
+      expect(
+        h.container.read(itemAddProvider(session)).items.map((i) => i.tempId),
+        ['p1', 'p2', 'p3'],
+      );
+      h.notifier.reset();
+    });
+
+    testWidgets('the scan can go to the background once it is uploaded', (
+      tester,
+    ) async {
+      final h = host(FakeItemRepository());
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: h.container,
+          child: const MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(body: ExtractionProcessingView(session: session)),
+          ),
+        ),
+      );
+      final button = find.byIcon(Icons.notifications_active_rounded);
+
+      h.notifier.debugSetState(const ItemAddState(phase: 'upload'));
+      await tester.pump();
+      expect(button, findsNothing);
+
+      h.notifier.debugSetState(const ItemAddState(phase: 'connected'));
+      await tester.pump();
+      expect(button, findsOneWidget);
+    });
+
+    testWidgets('a started scan can go to the background without a live '
+        'stream', (tester) async {
+      final repo = FakeItemRepository();
+      final h = host(repo);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: h.container,
+          child: const MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(body: ExtractionProcessingView(session: session)),
+          ),
+        ),
+      );
+      final button = find.byIcon(Icons.notifications_active_rounded);
+      repo.startGate = Completer<void>();
+      final started = h.notifier.processImage(File('/tmp/photo.jpg'));
+      await tester.pump();
+      expect(button, findsNothing);
+      expect(find.text('This takes a few seconds.'), findsOneWidget);
+
+      // The server has the photo and returned the job id.
+      repo.startGate!.complete();
+      await started;
+      await tester.pump();
+      expect(button, findsOneWidget);
+      expect(find.text('Looking at your photo'), findsOneWidget);
+
+      // The stream fails before "connected"; polling carries the job.
+      repo.streams['job-1']!.addError(Exception('blocked'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      expect(repo.statusCalls, greaterThan(0));
+      expect(button, findsOneWidget);
+      h.container.dispose();
+      await tester.pump(const Duration(seconds: 3));
+    });
 
     test('connection messages are matched case-insensitively', () {
       expect(
