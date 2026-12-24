@@ -181,9 +181,11 @@ Stripe, browser-E2E, mobile integration, or production-load behavior.
   photo, also those of an earlier attempt.
 - While it saves, an approval marks the photo (`metadata.saving_since`) and then reads the job status; a cancel
   writes the status and then reads the marks. So of two instances one always sees the other: the approval stops, or
-  the cancel leaves the images to the approval, which cleans up when it ends. Reject answers 409 during a save. A
-  mark older than 10 minutes is ignored, and a cancel that met one cleans up again after that time (a timer in the
-  process: a restart in between loses it, and the images then stay until account deletion).
+  the cancel leaves the images to the approval, which cleans up when it ends. During a save, a reject and a second
+  approval answer 409: every review write is a compare-and-set on the mark, so only the approval that wrote a mark
+  takes it off. A mark older than 10 minutes (the server died) is ignored, and a cancel that met one cleans up again
+  after that time (a timer in the process: a restart in between loses it, and the images then stay until account
+  deletion).
 - What was extracted from an import photo is stored in the photo row (`metadata.pending_extraction`) until the photo
   is delivered. A run that takes up an interrupted photo makes only the items that have no image yet, so a restart
   neither repeats the extraction nor adds items twice.

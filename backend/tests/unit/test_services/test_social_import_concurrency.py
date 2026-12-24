@@ -8,15 +8,21 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+from collections import Counter
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from weakref import WeakValueDictionary
 
 import pytest
 import pytest_asyncio
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from app.core.exceptions import SocialImportPhotoStateError
+from app.core.exceptions import (
+    ServiceError,
+    SocialImportPhotoStateError,
+    StorageServiceError,
+)
 from app.models.social_import import SocialImportJobStatus, SocialImportPhotoStatus
 from app.services import social_import_pipeline_service as pipeline_mod
 from app.services.social_auth_service import SocialAuthService
@@ -25,7 +31,12 @@ from app.services.social_import_pipeline_service import SocialImportPipelineServ
 from app.services.social_scraper_service import SocialScraperService
 from app.services.storage_service import StorageService
 
-from tests.utils.social_import_helpers import SocialWorld, _noop_async, make_discovery_result
+from tests.utils.social_import_helpers import (
+    SocialWorld,
+    _noop_async,
+    capacity_error,
+    make_discovery_result,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -137,6 +148,38 @@ async def test_approval_while_the_run_is_ending_is_not_lost(world, monkeypatch):
     await world.until(lambda: world.photo(3)["status"] == "buffered_ready")
     assert (await approvals[0])["saved_count"] == 1
     assert world.extracted == [f"https://ig/{n}.jpg" for n in (1, 2, 3)]
+
+
+async def test_an_approval_while_the_run_cleans_up_starts_a_new_run(world, monkeypatch):
+    first, cleaning, go = world.service(), asyncio.Event(), asyncio.Event()
+
+    async def slow_check(job_id):
+        cleaning.set()
+        await go.wait()
+
+    monkeypatch.setattr(first, "_clean_up_if_cancelled", slow_check)
+    await first.schedule_job(first, "job-1")
+    await in_time(cleaning.wait())
+    await in_time(world.service().approve_photo("job-1", "photo-1"))
+    go.set()
+    await world.drained()
+    assert world.photo(3)["status"] == _BUFFER
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError, ValueError])
+async def test_a_failing_clean_up_does_not_hide_how_the_run_ended(world, monkeypatch, error):
+    service = world.service()
+
+    async def broken(*args, **kwargs):
+        raise ConnectionError("db down")
+
+    async def end(job_id):
+        monkeypatch.setattr(SocialImportJobStore, "get_job", staticmethod(broken))
+        raise error()
+
+    monkeypatch.setattr(service, "_run", end)
+    with pytest.raises(error):
+        await service.run("job-1")
 
 
 async def test_a_photo_is_announced_before_it_can_be_reviewed(world, monkeypatch):
@@ -405,6 +448,60 @@ async def test_a_run_stopped_at_any_point_delivers_each_item_once():
 @settings(max_examples=60, deadline=None)
 async def test_a_run_stopped_several_times_delivers_each_item_once(stops, items):
     await _run_with_stops(stops, items)
+
+
+@pytest.mark.parametrize("item", [0, 1, 2])
+@pytest.mark.parametrize("ending", ["capacity", "database"])
+async def test_a_cancel_on_another_server_leaves_nothing_however_the_run_ends(
+    monkeypatch, item, ending
+):
+    """The cancel arrives during the extraction (0) or while an item is made,
+    and then the run breaks off."""
+    world = SocialWorld(monkeypatch, photos=2, items_per_photo=2)
+    service, other = world.service(), OtherServer(user_id="user-1", db=world.db)
+    world.gates["https://ig/1.jpg"] = asyncio.Event()
+
+    async def broken(*args, **kwargs):
+        raise ConnectionError("db down")
+
+    class Agent:
+        calls = 0
+
+        async def generate_product_image(self, **kwargs):
+            self.calls += 1
+            if self.calls == max(item, 1):
+                if item:
+                    await other.cancel_job("job-1")
+                if ending == "capacity":
+                    raise capacity_error()
+                monkeypatch.setattr(SocialImportJobStore, "update_photo", staticmethod(broken))
+            return SimpleNamespace(image_base64="aGVsbG8=")
+
+    agent = Agent()
+
+    async def get_agent(user_id, db):
+        return agent
+
+    retries = []
+
+    async def retry(job_id, delay):
+        retries.append(job_id)
+
+    monkeypatch.setattr(pipeline_mod, "get_image_generation_agent", get_agent)
+    monkeypatch.setattr(service, "_schedule_capacity_retry", retry)
+    await service.schedule_job(service, "job-1")
+    run = service._tasks["job-1"]
+    await world.until(lambda: world.extracted)
+    if item == 0:
+        await other.cancel_job("job-1")
+    world.gates["https://ig/1.jpg"].set()
+    await in_time(asyncio.wait({run}))
+
+    assert world.job["status"] == "cancelled"
+    assert world.temp == world.sources == set()
+    assert retries == [] and "capacity_retry_attempts" not in world.job["metadata"]
+    later = world.rows("events")[world.events().index("job_cancelled") + 1:]
+    assert [e for e in later if e["payload"].get("status")] == []
 
 
 async def test_a_status_read_does_not_cut_the_capacity_backoff_short(world):
@@ -817,3 +914,132 @@ async def test_any_interleaving_processes_and_saves_each_photo_once(photos, step
             "job_cancelled" if cancelled else "job_completed"
         ]
         assert world.events()[-1] in ("job_completed", "job_cancelled")
+
+
+_STEPS = ["status", "approve", "reject", "shutdown", "storage_error", "quota_error", "cancel"]
+
+
+@given(
+    photos=st.integers(1, 4),
+    steps=st.lists(
+        st.tuples(st.sampled_from(_STEPS), st.booleans(), st.integers(0, 60)), max_size=12
+    ),
+)
+@example(
+    photos=1,
+    steps=[
+        ("status", False, 0), ("approve", True, 55), ("reject", False, 0), ("storage_error", False, 0)
+    ],
+)
+@example(photos=1, steps=[("status", True, 0), ("cancel", False, 11)])
+@example(
+    photos=2,
+    steps=[("status", True, 0), ("status", False, 4), ("cancel", False, 58), ("shutdown", True, 51)],
+)
+@settings(max_examples=100, deadline=None)
+async def test_two_servers_never_lose_or_repeat_an_item(photos, steps):
+    """Polls, reviews, cancels, shutdowns, failing copies and refusals for lack of
+    capacity on two servers, each after an arbitrary number of loop turns."""
+    with pytest.MonkeyPatch.context() as patch:
+
+        async def inline(fn, *args, **kwargs):
+            await asyncio.sleep(0)
+            return fn(*args, **kwargs)
+
+        patch.setattr(asyncio, "to_thread", inline)
+        patch.setattr(pipeline_mod, "run_image_op", inline)
+        world = SocialWorld(patch, photos=photos, items_per_photo=2)
+        patch.setattr(SocialImportPipelineService, "CAPACITY_RETRY_DELAYS_SECONDS", (0,))
+        patch.setattr(SocialImportPipelineService, "_background_tasks", set())
+        # An 11 minute timer for approvals that died; none does here.
+        patch.setattr(SocialImportPipelineService, "_clean_up_after_dead_approval", _noop_async)
+        servers = (world.service(), OtherServer(user_id="user-1", db=world.db))
+        to_fail = Counter()
+
+        def failing(kind, error, real):
+            async def call(**kwargs):
+                if to_fail[kind]:
+                    to_fail[kind] -= 1
+                    raise error
+                return await real(**kwargs)
+
+            return call
+
+        generator = await pipeline_mod.get_image_generation_agent()
+        generator.generate_product_image = failing(
+            "quota_error", capacity_error(), generator.generate_product_image
+        )
+        copy = failing(
+            "storage_error",
+            StorageServiceError("503 slow down"),
+            StorageService.copy_temp_image_to_item,
+        )
+        patch.setattr(StorageService, "copy_temp_image_to_item", staticmethod(copy))
+
+        async def act(kind, service):
+            review = next((p for p in world.rows("photos") if p["status"] == _REVIEW), None)
+            if kind == "status":
+                await service.get_status("job-1")
+            elif kind == "cancel":
+                await service.cancel_job("job-1")
+            elif kind in ("storage_error", "quota_error"):
+                to_fail[kind] += 1
+            elif kind == "shutdown":
+                run = service._tasks.pop("job-1", None)
+                if run is not None:
+                    run.cancel()
+                    await asyncio.wait({run})
+            elif review is not None:
+                act_on = service.approve_photo if kind == "approve" else service.reject_photo
+                try:
+                    await act_on("job-1", review["id"])
+                except (SocialImportPhotoStateError, ServiceError):
+                    pass
+
+        async def settle(pending=()):
+            await asyncio.gather(*pending)
+            background = SocialImportPipelineService._background_tasks
+            while tasks := {t for s in servers for t in s._tasks.values()} | background:
+                await asyncio.wait(tasks)
+
+        try:
+            pending = []
+            for kind, second, turns in steps:
+                for _ in range(turns):
+                    await asyncio.sleep(0)
+                pending.append(asyncio.create_task(act(kind, servers[second])))
+            await in_time(settle(pending))
+
+            # Whatever happened, polling and approving bring the import to its end.
+            to_fail.clear()
+            for _ in range(2 * photos + 1):
+                if "capacity_retry_attempts" in world.job["metadata"]:
+                    _age(world)  # a shutdown lost the timer of the retry
+                await act("status", servers[0])
+                await in_time(settle())
+                await act("approve", servers[0])
+                await in_time(settle())
+        finally:
+            for service in servers:
+                await service.cancel_scheduled_job("job-1")
+
+        refusals = sum(kind == "quota_error" for kind, *_ in steps)
+        given_up = refusals > SocialImportPipelineService.CAPACITY_RETRY_MAX_ATTEMPTS
+        assert world.job["status"] in ("completed", "cancelled", *["failed"] * given_up)
+        rows = world.rows("items")
+        per_photo = {p["id"]: [i for i in rows if i["photo_id"] == p["id"]] for p in world.rows("photos")}
+        for photo in world.rows("photos"):
+            made = len(per_photo[photo["id"]])
+            # An import may end while a photo waits for provider capacity.
+            assert made in (0, 2) or (made == 1 and photo["status"] in (_QUEUED, _ACTIVE))
+        wardrobe = world.db._rows_for("items")
+        assert sorted(i["id"] for i in wardrobe) == sorted(
+            i["id"] for i in rows if i["status"] == "saved"
+        )
+        assert all(i["source_image_storage_path"] in world.sources for i in wardrobe)
+        for photo in world.rows("photos"):
+            if photo["status"] == "approved":
+                assert {i["status"] for i in per_photo[photo["id"]]} == {"saved"}
+        assert world.temp == set()
+        assert world.quota.get("extraction", 0) == len(world.extracted)
+        assert world.quota.get("generation", 0) == len(world.generated)

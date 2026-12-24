@@ -90,7 +90,7 @@ async def test_run_job_disappears_after_discovery(monkeypatch):
     monkeypatch.setattr(SocialImportPipelineService, "_run_queue", fake_run_queue)
     service = make_service()
     await service.run("job-1")
-    assert calls["get"] == 2
+    assert calls["get"] == 3  # the last one asks whether to clean up
     # The lock/task state must be cleaned up after the run.
     assert "job-1" not in SocialImportPipelineService._locks
 

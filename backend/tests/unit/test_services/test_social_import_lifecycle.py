@@ -16,7 +16,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from app.core.concurrency import EXTRACTION_SEMAPHORE
-from app.core.exceptions import AIServiceError, SocialImportError, SocialImportPhotoStateError
+from app.core.exceptions import SocialImportError, SocialImportPhotoStateError
 from app.models.social_import import SocialImportItemStatus
 from app.services import social_import_pipeline_service as pipeline_mod
 from app.services.ai_settings_service import AISettingsService
@@ -26,7 +26,7 @@ from app.services.social_import_job_store import SocialImportJobStore
 from app.services.social_import_pipeline_service import SocialImportPipelineService
 from app.services.storage_service import StorageService
 
-from tests.utils.social_import_helpers import SocialWorld
+from tests.utils.social_import_helpers import SocialWorld, capacity_error
 
 pytestmark = pytest.mark.asyncio
 
@@ -216,7 +216,7 @@ async def test_a_retried_photo_does_not_upload_its_source_again(monkeypatch):
         return await real_upload(**kwargs)
 
     async def busy(user_id, db):
-        raise _capacity_error()
+        raise capacity_error()
 
     monkeypatch.setattr(StorageService, "upload_source_image", staticmethod(count))
     with monkeypatch.context() as patch:
@@ -252,12 +252,6 @@ async def test_counts_are_right_past_the_row_cap(monkeypatch):
 # ---------------------------------------------------------------------------
 # Quota
 # ---------------------------------------------------------------------------
-
-
-def _capacity_error():
-    error = AIServiceError("busy")
-    error.error_kind = "upstream_quota"
-    return error
 
 
 async def _process(world):
@@ -383,7 +377,7 @@ async def test_no_refund_after_the_counter_rolled_over(monkeypatch):
     world = SocialWorld(monkeypatch, photos=1, items_per_photo=2)
     today = [date(2026, 1, 1)]
     monkeypatch.setattr(pipeline_mod, "utc_today", lambda: today[0])
-    world.generation_error = _capacity_error()
+    world.generation_error = capacity_error()
 
     async def agent(user_id, db):
         today[0] = date(2026, 1, 2)
@@ -464,7 +458,7 @@ async def test_charge_equals_provider_calls_that_ran(outcomes):
             async def generate_product_image(self, **kwargs):
                 outcome = todo.pop(0)
                 if outcome == "capacity":
-                    raise _capacity_error()
+                    raise capacity_error()
                 if outcome == "error":
                     raise RuntimeError("bad prompt")
                 return type("Image", (), {"image_base64": "aGVsbG8="})()

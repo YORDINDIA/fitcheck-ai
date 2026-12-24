@@ -217,12 +217,15 @@ class SocialImportPipelineService:
         metadata["capacity_retry_attempts"] = attempts + 1
         delays = self.CAPACITY_RETRY_DELAYS_SECONDS or (0,)
         delay = delays[min(attempts, len(delays) - 1)]
-        await SocialImportJobStore.update_job(
+        counted = await SocialImportJobStore.update_job(
             self.db,
             job_id=job_id,
             user_id=self.user_id,
             updates={"metadata": metadata},
+            exclude_statuses=TERMINAL_JOB_STATUSES,
         )
+        if counted is None:
+            return
         await self._sync_job_counters(job_id)
         await self._publish_event(
             job_id,
@@ -354,7 +357,10 @@ class SocialImportPipelineService:
         try:
             await self._run(job_id)
         finally:
+            # First: a review from here on must start a new run.
             await self._cleanup_job_resources(job_id)
+            # A cancel on another instance could not see what this run made since.
+            await self._best_effort("clean up", job_id, self._clean_up_if_cancelled(job_id))
 
     async def _run(self, job_id: str) -> None:
         # Each run is a fresh attempt: a retry scheduled after capacity

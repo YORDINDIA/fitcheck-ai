@@ -314,7 +314,7 @@ async def test_run_discovery_failure_path(monkeypatch):
     monkeypatch.setattr(SocialImportPipelineService, "_run_queue", fake_run_queue)
     service = make_service()
     await service.run("job-1")
-    assert calls["get"] == 2
+    assert calls["get"] == 3  # the last one asks whether to clean up
 
 
 @pytest.mark.asyncio

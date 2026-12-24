@@ -15,6 +15,7 @@ import itertools
 import threading
 from types import SimpleNamespace
 
+from app.core.exceptions import AIServiceError
 from app.models.social_import import (
     SocialImportJobStatus,
     SocialImportPhotoStatus,
@@ -86,6 +87,13 @@ def make_service(user_id="user-1", db=None):
     # Keep any accidentally-untouched sleeps instant rather than 60s+.
     service.CAPACITY_RETRY_DELAYS_SECONDS = (0,)
     return service
+
+
+def capacity_error():
+    """The provider refuses because its own quota is used up."""
+    error = AIServiceError("busy")
+    error.error_kind = "upstream_quota"
+    return error
 
 
 def patch_store(monkeypatch, **fakes):
