@@ -192,7 +192,7 @@ class GiftUpdate(BaseModel):
 
     @model_validator(mode="after")
     def require_change(self):
-        if not self.model_fields_set:
+        if not sent_fields(self, GiftPersonalization):
             raise ValueError("At least one field is required")
         if "occasion" in self.model_fields_set and "occasion_greeting" in self.model_fields_set:
             # The service resolves omitted companion fields from the stored

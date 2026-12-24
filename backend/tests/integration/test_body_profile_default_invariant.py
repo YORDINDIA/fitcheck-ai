@@ -14,6 +14,7 @@ from hypothesis import given, settings as hypothesis_settings, strategies as st
 
 from app.api.v1 import users as users_module
 from app.core.exceptions import BodyProfileNotFoundError, DatabaseError
+from app.services import user_service
 from app.models.user import BodyProfileCreate, BodyProfileUpdate
 from tests.factories.row_factories import body_profile_row, user_row, uuid5
 from tests.utils.fake_db import FakeBuilder, FakeDB
@@ -129,7 +130,7 @@ async def test_a_crash_between_writes_never_leaves_zero_defaults(kind, crash_aft
             user_id,
             db,
         )
-    except Exception:
+    except DatabaseError:
         pass
 
     assert _defaults(db)
@@ -148,14 +149,16 @@ async def test_a_failed_delete_of_the_last_profile_keeps_its_link(crash_after):
 
     try:
         await _run({"kind": "delete", "target": 0, "is_default": None}, user_id, db)
-    except Exception:
+    except DatabaseError:
         pass
 
     link = db.rows["users"][0]["body_profile_id"]
-    if db.rows["body_profiles"]:
-        assert link == profile_id
-    elif crash_after >= 2:
-        assert link is None
+    assert len(db.rows["body_profiles"]) == (1 if crash_after == 0 else 0)
+    # A crash between the two writes leaves a link to nothing, which reads ignore.
+    assert link == (None if crash_after == 2 else profile_id)
+    db.writes_left = 0
+    listed = await user_service.list_body_profile_rows(db, user_id=user_id)
+    assert [row["id"] for row in listed] == [row["id"] for row in db.rows["body_profiles"]]
 
 
 LOST_FLAGS = [(False, False, False), (None, None, None), (None, False, None)]
@@ -199,6 +202,26 @@ async def test_an_edit_brings_a_lost_default_flag_back(flags):
     assert default["data"]["is_default"] is True
 
     assert _defaults(db) == [PROFILES[1]]
+
+
+@pytest.mark.asyncio
+async def test_a_save_of_the_default_brings_a_lost_link_back():
+    db = _lost((None, None, None), None)
+
+    await users_module.update_body_profile(uuid.UUID(PROFILES[2]), BodyProfileUpdate(name="new"), user_id=USER, db=db)
+
+    _assert_invariant(db)
+    assert _defaults(db) == [PROFILES[2]]
+
+
+@pytest.mark.asyncio
+async def test_no_read_asks_for_the_encrypted_column():
+    db = _lost((True, False, False), PROFILES[0])
+
+    await user_service.fetch_default_body_profile(db, user_id=USER)
+
+    columns = [columns for table, columns in db.selects if table == "body_profiles"]
+    assert columns and all("*" not in c and "encrypted_data" not in c for c in columns)
 
 
 @pytest.mark.asyncio

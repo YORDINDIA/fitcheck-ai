@@ -19,7 +19,7 @@ from pydantic import ValidationError as PydanticValidationError
 from app.core.exceptions import BodyProfileNotFoundError, DatabaseError, ValidationError
 from app.core.logging_config import get_context_logger
 from app.models.common import fill_nulls, sent_fields
-from app.models.user import BodyProfileBase, BodyProfileCreate
+from app.models.user import BodyProfile, BodyProfileBase, BodyProfileCreate
 from app.utils import maybe_single_data
 from app.utils.datetime_util import utcnow_iso
 from app.utils.db import execute_with_reconnect, run_sync_with_reconnect
@@ -291,6 +291,10 @@ async def set_user_avatar(db: Any, *, user_id: str, avatar_url: str) -> None:
 # ============================================================================
 
 
+# Never the encrypted_data column: no reader needs it.
+_BODY_PROFILE_COLUMNS = ",".join(BodyProfile.model_fields)
+
+
 async def list_body_profile_rows(db: Any, *, user_id: str) -> List[Dict[str, Any]]:
     """The user's profiles, the default first, then the newest.
 
@@ -299,7 +303,11 @@ async def list_body_profile_rows(db: Any, *, user_id: str) -> List[Dict[str, Any
     the users row links is the default, or else the newest.
     """
     res = await asyncio.to_thread(
-        db.table("body_profiles").select("*").eq("user_id", user_id).order("created_at", desc=True).execute
+        db.table("body_profiles")
+        .select(_BODY_PROFILE_COLUMNS)
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .execute
     )
     rows = res.data or []
     if not rows:
@@ -330,6 +338,10 @@ async def count_body_profiles(db: Any, *, user_id: str) -> int:
 # "exactly one default" rule spans several rows and no constraint enforces it.
 
 
+async def _link_default(db: Any, *, user_id: str, profile_id: str) -> None:
+    await asyncio.to_thread(db.table("users").update({"body_profile_id": profile_id}).eq("id", user_id).execute)
+
+
 async def _settle_default(db: Any, *, user_id: str, profile_id: str) -> None:
     """After flagging a profile as default: unflag the others and link it.
 
@@ -339,7 +351,7 @@ async def _settle_default(db: Any, *, user_id: str, profile_id: str) -> None:
     await asyncio.to_thread(
         db.table("body_profiles").update({"is_default": False}).eq("user_id", user_id).neq("id", profile_id).execute
     )
-    await asyncio.to_thread(db.table("users").update({"body_profile_id": profile_id}).eq("id", user_id).execute)
+    await _link_default(db, user_id=user_id, profile_id=profile_id)
 
 
 async def create_body_profile_row(db: Any, *, user_id: str, payload: Dict[str, Any], now: str) -> Dict[str, Any]:
@@ -364,7 +376,7 @@ async def _apply_body_profile_update(
     update["updated_at"] = utcnow_iso()
     # A default moves by choosing another one: clearing the flag would leave the
     # user with none, so that is ignored. Every save of the default writes the
-    # flag, which brings back one that was lost.
+    # flag and the link, which brings back what was lost.
     chosen = update.pop("is_default", None) is True
     is_default = chosen or profile["is_default"]
     if is_default:
@@ -378,6 +390,8 @@ async def _apply_body_profile_update(
 
     if chosen:
         await _settle_default(db, user_id=user_id, profile_id=profile_id)
+    elif is_default:
+        await _link_default(db, user_id=user_id, profile_id=profile_id)
 
     return {**row, "is_default": is_default}
 

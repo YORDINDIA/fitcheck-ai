@@ -24,7 +24,10 @@ def test_a_null_is_replaced_exactly_where_the_model_forbids_it(model):
             assert filled[name] is None, name
         else:
             TypeAdapter(info.annotation).validate_python(filled[name])
-            assert (filled[name] is None) == (info.default is None), name
+            if info.default_factory is None:
+                assert filled[name] == info.default, name
+            else:
+                assert filled[name] is not None, name
 
 
 def test_filled_lists_are_not_shared_between_rows():

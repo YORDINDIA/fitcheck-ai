@@ -124,6 +124,12 @@ def test_an_item_row_with_null_lists_reads_as_empty_lists(path, client, db):
     assert {column: item[column] for column in ITEM_LISTS} == {column: [] for column in ITEM_LISTS}
 
 
+def test_an_item_row_without_a_wear_count_reads_as_never_worn(client, db):
+    db.rows["items"] = [_item(usage_times_worn=None)]
+
+    assert client.get(f"/api/v1/items/{ITEM_ID}").json()["data"]["usage_times_worn"] == 0
+
+
 def test_items_inside_an_outfit_read_null_lists_as_empty(client, db):
     db.rows["items"] = [_item(**dict.fromkeys(ITEM_LISTS))]
     db.rows["outfits"] = [_outfit()]

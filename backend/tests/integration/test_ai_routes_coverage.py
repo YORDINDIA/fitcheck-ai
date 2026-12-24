@@ -469,16 +469,21 @@ async def test_generate_outfit_with_avatar_and_body_profile(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("link", ["bp-gone", None])
-async def test_generate_outfit_uses_the_profile_the_app_shows_as_default(link, monkeypatch):
-    """The link on the users row can be missing; the profile list still has a default."""
+@pytest.mark.parametrize("link, height", [("bp-old", 160.0), ("bp-gone", 170.0), (None, 170.0)])
+async def test_generate_outfit_uses_the_profile_the_app_shows_as_default(link, height, monkeypatch):
+    """Without a flagged profile that is the linked one, or else the newest."""
     request = _outfit_request(include_user_face=False)
     items = [item.model_dump() for item in request.items]
-    profile = {"id": "bp-1", "user_id": USER_ID, "height_cm": 170.0, "is_default": None}
+    profiles = [
+        {"id": id_, "user_id": owner, "height_cm": height_cm, "is_default": None, "created_at": f"2026-01-0{day}"}
+        for id_, owner, height_cm, day in [
+            ("bp-old", USER_ID, 160.0, 1), ("bp-new", USER_ID, 170.0, 2), ("bp-other", "other", 150.0, 3)
+        ]
+    ]
     db = FakeDB(
         rows={
             "users": [user_row(id=USER_ID, body_profile_id=link)],
-            "body_profiles": [profile, {**profile, "id": "bp-2", "user_id": "other", "height_cm": 150.0}],
+            "body_profiles": profiles,
         }
     )
     _fake_agent(monkeypatch, "generate_outfit", result=_outfit_result())
@@ -492,7 +497,7 @@ async def test_generate_outfit_uses_the_profile_the_app_shows_as_default(link, m
     await ai_module.generate_outfit(request=request, user_id=USER_ID, db=db)
 
     gen_kwargs = ai_module.get_image_generation_agent.return_value.generate_outfit.await_args.kwargs
-    assert gen_kwargs["body_profile"]["height_cm"] == 170.0
+    assert gen_kwargs["body_profile"]["height_cm"] == height
 
 
 @pytest.mark.asyncio

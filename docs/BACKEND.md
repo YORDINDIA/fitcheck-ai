@@ -121,7 +121,8 @@ reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
   not show (`tags` of an item, `item_ids` of an outfit). The exceptions are named
   at the call: the lists that these forms do show become `[]`, and a user setting
   or preference goes back to its default. Send `[]` to clear item tags. Reads
-  replace a stored NULL the read model forbids with its default (`fill_nulls`).
+  replace a stored NULL with the default of the read model; a required field has
+  none and stays NULL (`fill_nulls`).
 - `get_service_client()` for elevated route work; `get_client()` for some auth flows.
 - Migrations: `backend/db/supabase/migrations/` (baseline `001_full_schema.sql`).
 - Generated overview: `docs/generated/db-schema.md`.

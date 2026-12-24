@@ -3,7 +3,7 @@ Shared response envelope used across the API: {"data": ..., "message": "OK"},
 and the one rule for a null in a field whose model forbids it.
 """
 
-from typing import Any, Dict, Generic, Iterable, Type, TypeVar
+from typing import Any, Collection, Dict, Generic, Type, TypeVar
 
 from pydantic import BaseModel
 
@@ -35,7 +35,7 @@ def fill_nulls(model: Type[BaseModel], row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def sent_fields(update: BaseModel, model: Type[BaseModel], null_resets: Iterable[str] = ()) -> Dict[str, Any]:
+def sent_fields(update: BaseModel, model: Type[BaseModel], null_resets: Collection[str] = ()) -> Dict[str, Any]:
     """The columns a partial update writes.
 
     A null clears a field that ``model`` lets be null. For any other field it

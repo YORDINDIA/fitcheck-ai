@@ -164,6 +164,12 @@ def test_the_first_profile_of_a_user_may_come_with_a_null_flag(client, db):
     assert response.json()["data"]["is_default"] is True
 
 
+@pytest.mark.parametrize("url", [f"gifts/{ROW_ID}", f"admin/gifts/{ROW_ID}"])
+def test_a_gift_edit_with_nothing_to_change_makes_no_new_artwork(url, client, db):
+    assert client.patch(f"/api/v1/{url}", json={"from_name": None}).status_code == 422
+    assert db.rows["gift_vouchers"][0]["artwork_version"] == 1
+
+
 def test_a_null_clears_what_may_be_empty(client, db):
     db.rows["calendar_events"][0]["location"] = "Home"
     db.rows["outfit_collections"][0]["description"] = "x"
@@ -175,6 +181,17 @@ def test_a_null_clears_what_may_be_empty(client, db):
     assert db.rows["calendar_events"][0]["location"] is None
     assert db.rows["outfit_collections"][0]["description"] is None
     assert db.rows["blog_posts"][0]["keywords"] == []
+
+
+def test_a_blog_post_that_already_holds_null_keywords_reads_as_none(client, db):
+    db.rows["blog_posts"][0].update(keywords=None, author_title=None, featured_image_url=None)
+
+    single = client.get("/api/v1/blog/posts/a-post").json()["data"]
+    listed = client.get("/api/v1/blog/posts").json()["data"]["posts"][0]
+    admin = client.get("/api/v1/blog/admin/posts").json()["data"]["posts"][0]
+    updated = client.put("/api/v1/blog/posts/a-post", json={"title": "New"}).json()["data"]
+
+    assert [post["keywords"] for post in (single, listed, admin, updated)] == [[]] * 4
 
 
 def test_a_collection_that_already_holds_a_null_flag_reads_as_not_favourite(client, db):

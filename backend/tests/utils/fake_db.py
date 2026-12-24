@@ -18,6 +18,7 @@ Every test receives a brand-new instance via the ``fake_db`` fixture in
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -55,6 +56,14 @@ UNIQUE_KEYS: Dict[str, Tuple[str, ...]] = {
     # 005_waitlist.sql: waitlist_email_unique UNIQUE (email)
     "waitlist": ("email",),
 }
+
+
+def _is_like(value: Any, pattern: str, ignore_case: bool) -> bool:
+    """Match as Postgres does: % is any text, _ one character, a backslash makes
+    the next one literal. PostgREST turns * into %, and has no escape for that."""
+    parts = re.findall(r"\\.|.", pattern.replace("*", "%"), re.DOTALL)
+    regex = "".join({"%": ".*", "_": "."}.get(part, re.escape(part[-1])) for part in parts)
+    return re.fullmatch(regex, str(value or ""), re.DOTALL | (re.IGNORECASE if ignore_case else 0)) is not None
 
 
 def _key_values(row: Dict[str, Any], keys: Tuple[str, ...]) -> Tuple[Any, ...]:
@@ -239,8 +248,7 @@ class FakeBuilder:
         return self
 
     def ilike(self, col: str, value: Any):
-        # PostgREST reads * as %, and offers no way to escape it.
-        self._add_filter("ilike", col, str(value).replace("*", "%"))
+        self._add_filter("ilike", col, str(value))
         return self
 
     def like(self, col: str, value: Any):
@@ -351,20 +359,8 @@ class FakeBuilder:
                     keep = False
                 elif op == "lt" and str(row_value or "") >= str(value):
                     keep = False
-                elif op == "ilike":
-                    pattern = str(value).strip("%")
-                    if pattern == str(value):
-                        if str(row_value or "").lower() != str(value).lower():
-                            keep = False
-                    elif pattern.lower() not in str(row_value or "").lower():
-                        keep = False
-                elif op == "like":
-                    pattern = str(value).strip("%")
-                    if pattern == str(value):
-                        if str(row_value or "") != str(value):
-                            keep = False
-                    elif pattern not in str(row_value or ""):
-                        keep = False
+                elif op in ("ilike", "like") and not _is_like(row_value, value, op == "ilike"):
+                    keep = False
                 elif op == "in" and str(row_value or "") not in [str(v) for v in value]:
                     keep = False
                 elif op == "is":
@@ -385,20 +381,8 @@ class FakeBuilder:
                     keep = False
                 elif op == "not_neq" and row_value != value:
                     keep = False
-                elif op == "not_ilike":
-                    pattern = str(value).strip("%")
-                    if pattern == str(value):
-                        if str(row_value or "").lower() == str(value).lower():
-                            keep = False
-                    elif pattern.lower() in str(row_value or "").lower():
-                        keep = False
-                elif op == "not_like":
-                    pattern = str(value).strip("%")
-                    if pattern == str(value):
-                        if str(row_value or "") == str(value):
-                            keep = False
-                    elif pattern in str(row_value or ""):
-                        keep = False
+                elif op in ("not_ilike", "not_like") and _is_like(row_value, value, op == "not_ilike"):
+                    keep = False
                 elif op == "or":
                     if not any(evaluate_predicate(row, p) for p in _split_predicates(value)):
                         keep = False
