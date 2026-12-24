@@ -1,6 +1,6 @@
 # Backend
 
-Last updated: 2026-12-03
+Last updated: 2026-12-24
 
 Deep guide for the FastAPI app under `backend/`. Architecture layers: root `ARCHITECTURE.md`. Package-local agent entry: `backend/AGENTS.md` (thin pointer here).
 
