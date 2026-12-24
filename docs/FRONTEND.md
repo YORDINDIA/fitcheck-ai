@@ -133,7 +133,9 @@ stores must not import pages
 ### Batch wardrobe upload
 
 - `api/batch.ts` — `startBatchExtractionMultipart`
-- `hooks/useBatchExtraction.ts`
+- `hooks/useBatchExtraction.ts` — Cancel or Reset during the upload also stops the
+  server job, as soon as its id arrives (`lib/abandon-job.ts`, shared with the
+  photoshoot).
 - `components/wardrobe/BatchExtractionFlow.tsx`
 - Background job UI: `jobUiStore`
 

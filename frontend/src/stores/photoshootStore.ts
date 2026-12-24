@@ -14,7 +14,7 @@ import {
   PhotoshootJobStatusResponse,
   GeneratedImage,
 } from '@/api/photoshoot';
-import { skipToast } from '@/api/client';
+import { abandonJob } from '@/lib/abandon-job';
 import { getApiError, RATE_LIMIT_EXCEEDED } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import { isPhotoshootComplete } from '@/lib/photoshoot-status';
@@ -22,6 +22,7 @@ import { fileToReplayablePreview } from '@/lib/replayable-preview';
 import { fileToBase64 } from '@/lib/utils';
 import { ensureSessionRecording, setPersonProperties, trackEvent } from '@/lib/analytics';
 import { useJobUiStore } from '@/stores/jobUiStore';
+import { watchSignOut } from '@/stores/outfitStore';
 import { invalidateUsageCache } from '@/stores/subscriptionStore';
 import { canTransition, transition, type PhotoshootStep } from './photoshootMachine';
 
@@ -195,13 +196,6 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
   // Identifies the current run. generate, cancel and reset each start a new one;
   // work that awaited across the change must drop its result.
   let currentRun = 0;
-  /** Whose data this is: answers that arrive after a sign-out are dropped. */
-  let session = 0;
-
-  /** Stop a server job nobody is waiting for any more, so it stops using quota. */
-  const abandonJob = (jobId: string) => {
-    cancelPhotoshootJob(jobId, skipToast).catch((e) => logger.warn('Failed to cancel photoshoot job:', e));
-  };
 
   // Shared terminal settle for cancelled runs: the SSE job_cancelled event,
   // the poll fallback, and the local cancelGeneration action all land here.
@@ -275,10 +269,10 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
 
     fetchUsage: async () => {
       set({ isLoadingUsage: true });
-      const startedIn = session;
+      const isSignedOut = watchSignOut();
       try {
         const usage = await getPhotoshootUsage();
-        if (startedIn !== session) return;
+        if (isSignedOut()) return;
         set({ usage, isLoadingUsage: false });
 
         // Adjust numImages if needed
@@ -287,7 +281,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
           set({ numImages: clampNumImages(usage.remaining) });
         }
       } catch (error) {
-        if (startedIn !== session) return;
+        if (isSignedOut()) return;
         logger.warn('Failed to fetch photoshoot usage:', error);
         // Never invent a free-plan entitlement when the usage service is down.
         // Generation must wait until the server confirms the user's allowance.
@@ -362,7 +356,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
         retryingFailedIndex: null,
       });
       const run = ++currentRun;
-      const startedIn = session;
+      const isSignedOut = watchSignOut();
       const isCurrent = () => run === currentRun;
 
       const photoPreviewUrls = await Promise.all(photos.map(fileToReplayablePreview));
@@ -402,7 +396,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
 
         // Cancelled before the server had answered with an id to cancel.
         if (!isCurrent()) {
-          if (startedIn === session) abandonJob(start.job_id);
+          abandonJob(cancelPhotoshootJob, start.job_id, isSignedOut);
           return null;
         }
 
@@ -811,7 +805,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
 
       set({ retryingFailedIndex: index, error: null });
       const run = currentRun;
-      const startedIn = session;
+      const isSignedOut = watchSignOut();
       const isCurrent = () => run === currentRun;
 
       try {
@@ -835,7 +829,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
         });
         // null: the user started over, so nothing is waiting for this image.
         if (terminal === null) {
-          if (startedIn === session) abandonJob(start.job_id);
+          abandonJob(cancelPhotoshootJob, start.job_id, isSignedOut);
           return;
         }
 
@@ -891,7 +885,6 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
     },
 
     signOut: () => {
-      session += 1;
       tearDown();
       set(initialState);
     },

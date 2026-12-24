@@ -22,7 +22,8 @@ vi.mock('@/api/batch', () => ({
 import { startBatchExtractionMultipart } from '@/api/batch'
 import useBatchExtraction from '../useBatchExtraction'
 import { logger } from '@/lib/logger'
-import { resetBatchExtractionStore, useBatchExtractionStore } from '@/stores/batchExtractionStore'
+import { initialState, resetBatchExtractionStore, useBatchExtractionStore } from '@/stores/batchExtractionStore'
+import { useOutfitStore } from '@/stores/outfitStore'
 
 const JOB = 'job-1'
 const TS = '2025-01-01T00:00:00Z'
@@ -279,24 +280,100 @@ describe('useBatchExtraction merge with server snapshots', () => {
   })
 })
 
-it('an upload that finishes after sign-out leaves the store empty', async () => {
-  URL.revokeObjectURL = vi.fn()
-  resetBatchExtractionStore()
-  const empty = useBatchExtractionStore.getState()
-  useBatchExtractionStore.setState({
-    images: [{ imageId: 'img-1', file: new File(['x'], 'a.jpg'), previewUrl: '', status: 'pending' }],
+describe('useBatchExtraction while the photos upload', () => {
+  let answer: ((job: unknown) => void) | undefined
+  let hook: { current: ReturnType<typeof useBatchExtraction> }
+  let done: Promise<void>
+  const start = () => act(() => void (done = hook.current.startExtraction()))
+  const uploadStarted = () => vi.waitFor(() => expect(answer).toBeDefined())
+  const finishUpload = () =>
+    act(async () => {
+      answer!({ job_id: 'late' })
+      await done
+    })
+
+  beforeEach(() => {
+    URL.revokeObjectURL = vi.fn()
+    resetBatchExtractionStore()
+    answer = undefined
+    mocks.cancelBatchJob.mockReset().mockResolvedValue(undefined)
+    vi.mocked(startBatchExtractionMultipart)
+      .mockReset()
+      .mockImplementation(() => new Promise((resolve) => (answer = resolve)) as never)
+    useBatchExtractionStore.setState({
+      images: [{ imageId: 'img-1', file: new File(['x'], 'a.jpg'), previewUrl: '', status: 'pending' }],
+    })
+    hook = renderHook(() => useBatchExtraction()).result
   })
-  let finish: ((job: unknown) => void) | undefined
-  vi.mocked(startBatchExtractionMultipart).mockImplementation(() => new Promise((resolve) => (finish = resolve)) as never)
-  const { result } = renderHook(() => useBatchExtraction())
-  let done!: Promise<void>
-  act(() => void (done = result.current.startExtraction()))
-  await vi.waitFor(() => expect(finish).toBeDefined())
-  act(() => resetBatchExtractionStore())
-  vi.mocked(startBatchExtractionMultipart).mock.calls[0][1]?.onUploadProgress?.(80)
-  await act(async () => {
-    finish!({ job_id: 'late' })
-    await done
+
+  it.each([
+    ['cancel', () => hook.current.cancel()],
+    ['reset', async () => hook.current.reset()],
+  ])('%s stops the job as soon as its id is known', async (_how, stop) => {
+    start()
+    await uploadStarted()
+    await act(stop)
+    expect(mocks.cancelBatchJob).not.toHaveBeenCalled()
+
+    vi.mocked(startBatchExtractionMultipart).mock.calls[0][1]?.onUploadProgress?.(80)
+    await finishUpload()
+    expect(mocks.cancelBatchJob).toHaveBeenCalledTimes(1)
+    expect(mocks.cancelBatchJob.mock.calls[0][0]).toBe('late')
+    expect(useBatchExtractionStore.getState()).toEqual(initialState)
   })
-  expect(useBatchExtractionStore.getState()).toEqual(empty)
+
+  it('leaves a new upload alone when the cancelled one answers', async () => {
+    start()
+    await uploadStarted()
+    const answerFirst = answer!
+    const firstDone = done
+    await act(() => hook.current.cancel())
+
+    answer = undefined
+    useBatchExtractionStore.setState({
+      images: [{ imageId: 'img-2', file: new File(['y'], 'b.jpg'), previewUrl: '', status: 'pending' }],
+    })
+    start()
+    await uploadStarted()
+    await act(async () => {
+      answerFirst({ job_id: 'first' })
+      await firstDone
+    })
+    expect(mocks.cancelBatchJob.mock.calls.map(([id]) => id)).toEqual(['first'])
+    expect(step()).toBe('uploading')
+
+    await finishUpload()
+    expect(useBatchExtractionStore.getState()).toMatchObject({ jobId: 'late', step: 'extracting' })
+  })
+
+  it('uploads nothing when cancelled before the photos are ready', async () => {
+    start()
+    await act(() => hook.current.cancel())
+    await act(() => done)
+    expect(startBatchExtractionMultipart).not.toHaveBeenCalled()
+  })
+
+  it('keeps the job when a photo preview arrives during the upload', async () => {
+    start()
+    await uploadStarted()
+    useBatchExtractionStore.setState((prev) => ({
+      images: prev.images.map((image) => ({ ...image, previewUrl: 'data:,' })),
+    }))
+    await finishUpload()
+    expect(mocks.cancelBatchJob).not.toHaveBeenCalled()
+    expect(useBatchExtractionStore.getState()).toMatchObject({ jobId: 'late', step: 'extracting' })
+  })
+
+  it('sends no request for a job that answers after sign-out', async () => {
+    start()
+    await uploadStarted()
+    act(() => {
+      useOutfitStore.getState().reset()
+      resetBatchExtractionStore()
+    })
+    await finishUpload()
+    // It would go out signed out, or as the next account.
+    expect(mocks.cancelBatchJob).not.toHaveBeenCalled()
+    expect(useBatchExtractionStore.getState()).toEqual(initialState)
+  })
 })

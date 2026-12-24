@@ -11,12 +11,17 @@ import {
   cancelBatchJob,
   getBatchJobStatus,
 } from '@/api/batch';
-import { resetBatchExtractionStore, useBatchExtractionStore } from '@/stores/batchExtractionStore';
+import {
+  resetBatchExtractionStore,
+  useBatchExtractionStore,
+  watchBatchReset,
+} from '@/stores/batchExtractionStore';
 import {
   transitionImageStatus,
   transitionItemStatus,
   transitionStep,
 } from '@/stores/batchExtractionMachine';
+import { abandonJob } from '@/lib/abandon-job';
 import { logger } from '@/lib/logger';
 import { invalidateUsageCache } from '@/stores/subscriptionStore';
 import { compressImageFile } from '@/lib/image-compress';
@@ -24,6 +29,7 @@ import { getBatchExtractionErrorMessage } from '@/lib/batch-extraction-errors';
 import { cropImageFromBoundingBox } from '@/lib/crop-from-bounding-box';
 import { fileToReplayablePreview } from '@/lib/replayable-preview';
 import { normalizeUseCases } from '@/lib/use-cases';
+import { watchSignOut } from '@/stores/outfitStore';
 import { useUpgradePromptStore } from '@/stores/upgradePromptStore';
 import type {
   BatchExtractionState,
@@ -1103,8 +1109,8 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
   const startExtraction = useCallback(async () => {
     const currentImages = useBatchExtractionStore.getState().images;
     if (currentImages.length === 0) return;
-    // Cancel, Reset and sign-out empty the store; nothing may refill it after that.
-    const isAbandoned = () => useBatchExtractionStore.getState().images !== currentImages;
+    const isAbandoned = watchBatchReset();
+    const isSignedOut = watchSignOut();
 
     reconcilingRef.current = false;
     generationStartedAtRef.current = null;
@@ -1133,6 +1139,7 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
         imageId: img.imageId,
         file: await compressImageFile(img.file),
       }));
+      if (isAbandoned()) return;
 
       const job = await startBatchExtractionMultipart(compressed, {
         autoGenerate: true,
@@ -1142,7 +1149,14 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
           useBatchExtractionStore.setState((prev) => ({ ...prev, uploadProgress: percent }));
         },
       });
-      if (isAbandoned()) return;
+
+      // The job reserves/consumes daily AI quota; the next usage read must
+      // hit the server, not the 60s-fresh cache (F1-10).
+      invalidateUsageCache();
+      if (isAbandoned()) {
+        abandonJob(cancelBatchJob, job.job_id, isSignedOut);
+        return;
+      }
 
       useBatchExtractionStore.setState((prev) => ({
         ...prev,
@@ -1153,10 +1167,6 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
           status: advanceImageStatus(img.status, 'extracting'),
         })),
       }));
-
-      // The job reserves/consumes daily AI quota; the next usage read must
-      // hit the server, not the 60s-fresh cache (F1-10).
-      invalidateUsageCache();
     } catch (error) {
       if (isAbandoned()) return;
       useBatchExtractionStore.setState((prev) => ({

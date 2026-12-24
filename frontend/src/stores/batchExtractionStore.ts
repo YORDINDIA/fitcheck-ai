@@ -49,7 +49,19 @@ export const initialState: BatchExtractionState = {
  */
 export const useBatchExtractionStore = create<BatchExtractionState>(() => initialState)
 
-/** Reset to the pristine select state (used by cancel / save-complete / full close). */
+let resets = 0
+
+/** Reset to the pristine select state (used by cancel / save-complete / full close / sign-out). */
 export function resetBatchExtractionStore(): void {
+  resets += 1
   useBatchExtractionStore.setState(initialState)
+}
+
+/**
+ * Call before slow work; the answer tells whether the flow was reset since.
+ * What arrives then belongs to nobody and must not refill the store.
+ */
+export function watchBatchReset(): () => boolean {
+  const seen = resets
+  return () => resets !== seen
 }
