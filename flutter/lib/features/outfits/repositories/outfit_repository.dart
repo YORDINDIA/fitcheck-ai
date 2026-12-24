@@ -122,12 +122,18 @@ class OutfitRepository {
   }
 
   /// Delete a single outfit image
+  ///
+  /// A photo that is already gone counts as deleted.
   Future<void> deleteOutfitImage(String outfitId, String imageId) async {
-    await runDioRequest(() async {
-      await _apiClient.delete(
-        '${ApiConstants.outfits}/$outfitId/images/$imageId',
-      );
-    });
+    try {
+      await runDioRequest(() async {
+        await _apiClient.delete(
+          '${ApiConstants.outfits}/$outfitId/images/$imageId',
+        );
+      });
+    } on NotFoundException {
+      return;
+    }
   }
 
   /// Upload outfit images

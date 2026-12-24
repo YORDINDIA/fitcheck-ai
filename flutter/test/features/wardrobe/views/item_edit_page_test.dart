@@ -314,6 +314,37 @@ void main() {
     );
   });
 
+  testWidgets('a photo that is already gone does not stop the save', (
+    tester,
+  ) async {
+    final item = {
+      ..._full,
+      'item_images': [
+        {'id': 'p1', 'image_url': 'https://cdn.example.com/1.png'},
+        {'id': 'p2', 'image_url': 'https://cdn.example.com/2.png'},
+      ],
+    };
+    final deleted = <String>[];
+    await save(
+      tester,
+      item,
+      () async {
+        for (var i = 0; i < 2; i++) {
+          await tester.tap(find.byTooltip(en.itemRemovePhoto).first);
+          await tester.pump();
+        }
+      },
+      respond: (request) {
+        if (request.method == 'DELETE') {
+          deleted.add(request.path.split('/').last);
+          if (deleted.last == 'p1') throw refused(request, 404);
+        }
+        return item;
+      },
+    );
+    expect(deleted, ['p1', 'p2']);
+  });
+
   testWidgets("the piece's own colour is a chip that can be removed", (
     tester,
   ) async {

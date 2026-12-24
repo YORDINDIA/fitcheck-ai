@@ -290,4 +290,35 @@ void main() {
       <String, Object?>{},
     ]);
   });
+
+  testWidgets('a retry deletes only the photos that are left', (tester) async {
+    final deleted = <String>[];
+    var down = true;
+    await save(
+      tester,
+      _withPhotos,
+      () => removePhotos(tester, 2),
+      onDelete: (request) {
+        deleted.add(request.path.split('/').last);
+        if (deleted.last == 'p2' && down) throw refused(request, 500);
+      },
+    );
+    down = false;
+    await saveAgain(tester);
+    expect(deleted, ['p1', 'p2', 'p2']);
+  });
+
+  testWidgets('a photo that is already gone counts as deleted', (tester) async {
+    final deleted = <String>[];
+    await save(
+      tester,
+      _withPhotos,
+      () => removePhotos(tester, 2),
+      onDelete: (request) {
+        deleted.add(request.path.split('/').last);
+        if (deleted.last == 'p1') throw refused(request, 404);
+      },
+    );
+    expect(deleted, ['p1', 'p2']);
+  });
 }

@@ -621,10 +621,18 @@ class ItemRepository {
   }
 
   /// Delete item image
+  ///
+  /// A photo that is already gone counts as deleted.
   Future<void> deleteItemImage(String itemId, String imageId) async {
-    await runDioRequest(() async {
-      await _apiClient.delete('${ApiConstants.items}/$itemId/images/$imageId');
-    });
+    try {
+      await runDioRequest(() async {
+        await _apiClient.delete(
+          '${ApiConstants.items}/$itemId/images/$imageId',
+        );
+      });
+    } on NotFoundException {
+      return;
+    }
   }
 
   /// Get item statistics

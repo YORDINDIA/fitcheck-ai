@@ -185,8 +185,9 @@ class _EditFormState extends ConsumerState<_EditForm> {
     }
     if (_imagesToDelete.isNotEmpty || _newImages.isNotEmpty) {
       try {
-        for (final imageId in _imagesToDelete) {
+        for (final imageId in _imagesToDelete.toList()) {
           await repository.deleteOutfitImage(id, imageId);
+          _imagesToDelete.remove(imageId);
         }
         if (_newImages.isNotEmpty) {
           await repository.uploadImages(id, _newImages);
