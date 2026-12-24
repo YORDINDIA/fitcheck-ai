@@ -154,8 +154,7 @@ async def fetch_admin_posts_page(
     - search_term: the sanitized ilike pattern, or None.
     - status_filter: True for published, False for draft, None for no filter.
 
-    Returns (count_result, page_result). The count query runs before the
-    range is applied, as the route did at HEAD.
+    The result carries the page rows and the exact total count.
     """
     query = db.table("blog_posts").select("*", count="exact")
 
@@ -175,9 +174,4 @@ async def fetch_admin_posts_page(
 
     query = query.order("updated_at", desc=True)
 
-    count_result = await asyncio.to_thread(query.execute)
-
-    query = query.range(offset, offset + page_size - 1)
-
-    result = await asyncio.to_thread(query.execute)
-    return count_result, result
+    return await asyncio.to_thread(query.range(offset, offset + page_size - 1).execute)

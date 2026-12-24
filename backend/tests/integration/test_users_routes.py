@@ -429,8 +429,8 @@ async def test_get_user_preferences_creates_defaults_on_first_read():
 
 @pytest.mark.asyncio
 async def test_update_user_preferences_updates_an_existing_row():
-    db = _FakeDB(
-        {
+    db = FilteringDB(
+        rows={
             "user_preferences": [
                 {
                     "user_id": USER_ID,
@@ -455,18 +455,18 @@ async def test_update_user_preferences_updates_an_existing_row():
     assert result["message"] == "Updated"
     assert result["data"]["favorite_colors"] == ["rust"]
     assert result["data"]["data_points_collected"] == 3
-    assert db.ops("user_preferences") == ["select", "update"]
+    assert len(db.rows["user_preferences"]) == 1
 
 
 @pytest.mark.asyncio
 async def test_update_user_preferences_inserts_when_no_row_exists():
-    db = _FakeDB({"user_preferences": []})
+    db = FilteringDB()
 
     result = await users_module.update_user_preferences(
         UserPreferencesUpdate(preferred_styles=["workwear"]), user_id=USER_ID, db=db
     )
 
-    assert db.ops("user_preferences") == ["select", "insert"]
+    assert len(db.rows["user_preferences"]) == 1
     assert result["data"]["preferred_styles"] == ["workwear"]
 
 
@@ -516,7 +516,7 @@ async def test_get_user_settings_creates_defaults_on_first_read():
 
 @pytest.mark.asyncio
 async def test_update_user_settings_updates_an_existing_row():
-    db = _FakeDB({"user_settings": [_settings_row()]})
+    db = FilteringDB(rows={"user_settings": [_settings_row(default_location="Pune")]})
 
     result = await users_module.update_user_settings(
         UserSettingsUpdate(measurement_units="metric", dark_mode=True), user_id=USER_ID, db=db
@@ -525,18 +525,19 @@ async def test_update_user_settings_updates_an_existing_row():
     assert result["message"] == "Updated"
     assert result["data"]["measurement_units"] == "metric"
     assert result["data"]["dark_mode"] is True
-    assert db.ops("user_settings") == ["select", "update"]
+    assert result["data"]["default_location"] == "Pune"
+    assert len(db.rows["user_settings"]) == 1
 
 
 @pytest.mark.asyncio
 async def test_update_user_settings_inserts_when_no_row_exists():
-    db = _FakeDB({"user_settings": []})
+    db = FilteringDB()
 
     result = await users_module.update_user_settings(
         UserSettingsUpdate(language="hi"), user_id=USER_ID, db=db
     )
 
-    assert db.ops("user_settings") == ["select", "insert"]
+    assert len(db.rows["user_settings"]) == 1
     assert result["data"]["language"] == "hi"
 
 

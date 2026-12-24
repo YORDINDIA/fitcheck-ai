@@ -477,8 +477,7 @@ async def list_all_posts(
         # Apply pagination
         offset = (page - 1) * page_size
 
-        # Count query and page query run in the service, as at HEAD
-        count_result, result = await blog_service.fetch_admin_posts_page(
+        result = await blog_service.fetch_admin_posts_page(
             db,
             published_only=not include_unpublished,
             category=category,
@@ -487,7 +486,7 @@ async def list_all_posts(
             offset=offset,
             page_size=page_size,
         )
-        total = count_result.count if hasattr(count_result, "count") else 0
+        total = result.count or 0
 
         # Convert to response models (use full BlogPost for admin)
         posts = [BlogPost(**fill_nulls(BlogPost, post)) for post in (result.data or [])]

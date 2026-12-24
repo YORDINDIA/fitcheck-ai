@@ -663,8 +663,9 @@ async def test_login_auth_api_error_from_unguarded_profile_read(anon_db, monkeyp
     monkeypatch.setattr(auth_module, "_schema_confirmed_ready", True)
     anon_db.auth.sign_in_with_password.return_value = _auth_response()
 
-    with patch(
-        "app.api.v1.auth.asyncio.to_thread",
+    with patch.object(
+        auth_module.auth_service,
+        "fetch_user_profile_row",
         side_effect=AuthApiError("profile read boom", 500, "boom"),
     ):
         with pytest.raises(AuthenticationError) as exc_info:

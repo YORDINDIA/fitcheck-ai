@@ -239,14 +239,14 @@ async def register(
     """
     async with auth_rate_limited_operation(http_request, "register"):
         try:
-            _require_schema(db)
+            await asyncio.to_thread(_require_schema, db)
 
             # Create user via Supabase Auth
             # Normalize email to lowercase to prevent case-sensitivity login
             # mismatches regardless of Supabase project settings.
             normalized_email = register_request.email.lower()
             try:
-                auth_response = anon_db.auth.sign_up({
+                auth_response = await asyncio.to_thread(anon_db.auth.sign_up, {
                     "email": normalized_email,
                     "password": register_request.password,
                     "options": {
@@ -457,13 +457,13 @@ async def login(
     """
     async with auth_rate_limited_operation(http_request, "login"):
         try:
-            _require_schema(db)
+            await asyncio.to_thread(_require_schema, db)
 
             # Authenticate with Supabase Auth
             # Normalize email to lowercase so case never causes login failures.
             normalized_email = login_request.email.lower()
             try:
-                auth_response = anon_db.auth.sign_in_with_password({
+                auth_response = await asyncio.to_thread(anon_db.auth.sign_in_with_password, {
                     "email": normalized_email,
                     "password": login_request.password
                 })
@@ -722,7 +722,8 @@ async def reset_password(
         try:
             # In a real implementation, you would configure Supabase to send emails
             # This is a placeholder that shows the flow
-            anon_db.auth.reset_password_for_email(
+            await asyncio.to_thread(
+                anon_db.auth.reset_password_for_email,
                 reset_request.email,
                 {
                     "redirect_to": f"{settings.FRONTEND_URL.rstrip('/')}/auth/reset-password"
@@ -752,23 +753,29 @@ async def confirm_reset_password(
     try:
         if request.access_token and request.refresh_token:
             # Set a temporary session from the recovery link.
-            recovery = anon_db.auth.set_session(request.access_token, request.refresh_token)
+            recovery = await asyncio.to_thread(
+                anon_db.auth.set_session, request.access_token, request.refresh_token
+            )
         elif request.token:
             # OTP-based verification (if using token-based recovery flows)
-            recovery = anon_db.auth.verify_otp({"token": request.token, "type": "recovery"})
+            recovery = await asyncio.to_thread(
+                anon_db.auth.verify_otp, {"token": request.token, "type": "recovery"}
+            )
         else:
             raise ValidationError(
                 "Missing recovery session. Provide access_token + refresh_token from the reset link.",
                 details={"required_fields": ["access_token", "refresh_token"]}
             )
 
-        anon_db.auth.update_user({"password": request.new_password})
+        await asyncio.to_thread(anon_db.auth.update_user, {"password": request.new_password})
         # A password change must invalidate EVERY session the user holds, not
         # just the recovery one (A1-15). The token comes from the session
         # Supabase returned, because an expired link was refreshed above.
         # Best-effort: the reset itself already succeeded.
         try:
-            anon_db.auth.admin.sign_out(jwt=recovery.session.access_token, scope="global")
+            await asyncio.to_thread(
+                anon_db.auth.admin.sign_out, jwt=recovery.session.access_token, scope="global"
+            )
         except Exception:
             logger.warning(
                 "Could not revoke sessions after password reset (best-effort)",
@@ -806,7 +813,7 @@ async def oauth_sync(
     user_email = token_data.email
 
     try:
-        _require_schema(db)
+        await asyncio.to_thread(_require_schema, db)
 
         # Check if user profile already exists
         existing = await auth_service.fetch_user_row_for_sync_lookup(db, user_id)
@@ -817,7 +824,7 @@ async def oauth_sync(
             user_metadata = {}
             try:
                 client = SupabaseDB.get_service_client()
-                auth_user = client.auth.admin.get_user_by_id(user_id)
+                auth_user = await asyncio.to_thread(client.auth.admin.get_user_by_id, user_id)
                 if auth_user and auth_user.user:
                     user_metadata = auth_user.user.user_metadata or {}
                     # Use email from auth if not in token
