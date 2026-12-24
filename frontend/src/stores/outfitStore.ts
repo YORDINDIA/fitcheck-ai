@@ -428,6 +428,15 @@ async function renderOutfitImage(
   };
 }
 
+/**
+ * Call before slow work; the answer tells whether that person has signed out
+ * since. What arrives then must not land in the next account's store.
+ */
+export function watchSignOut(): () => boolean {
+  const epoch = useOutfitStore.getState().resetEpoch;
+  return () => useOutfitStore.getState().resetEpoch !== epoch;
+}
+
 /** Render a saved outfit, upload the result as its primary look and show it. */
 async function generateAndAttachLook(
   outfitId: string,
@@ -438,6 +447,7 @@ async function generateAndAttachLook(
     upload: Omit<Parameters<typeof outfitsApi.uploadOutfitImage>[2], 'isPrimary'>;
   }
 ): Promise<OutfitImage> {
+  const isSignedOut = watchSignOut();
   const { outfits, selectedOutfit } = useOutfitStore.getState();
   const outfit =
     outfits.find((o) => o.id === outfitId) ||
@@ -460,11 +470,13 @@ async function generateAndAttachLook(
     useSourcePhoto: options.useSourcePhoto,
     toastOnFailure: true,
   });
+  if (isSignedOut()) throw new Error('Signed out');
   const imageFile = await dataUrlToFile(imageUrl, `outfit-${outfitId}-${Date.now()}.png`);
   const image = await outfitsApi.uploadOutfitImage(outfitId, imageFile, {
     ...options.upload,
     isPrimary: true,
   });
+  if (isSignedOut()) return image;
 
   invalidateOutfitList();
   invalidateRequest(outfitDetailKey(outfitId));
@@ -883,8 +895,10 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
 
   // Duplicate outfit
   duplicateOutfit: async (outfitId: string) => {
+    const isSignedOut = watchSignOut();
     try {
       const duplicated = await outfitsApi.duplicateOutfit(outfitId);
+      if (isSignedOut()) return duplicated;
       invalidateOutfitList();
       set((state) => withNewOutfit(state, duplicated));
       return duplicated;
@@ -1017,6 +1031,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     const sourceKey = draftPreviewKey(creationItems, creationStyle);
 
     set({ previewStatus: 'processing', previewError: null });
+    const isSignedOut = watchSignOut();
 
     // Same render as an auto-generated look, except that this flow shows its
     // own inline `previewError` (no toast) and never uses the source photo:
@@ -1028,6 +1043,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
         lighting: 'studio',
         toastOnFailure: false,
       });
+      if (isSignedOut()) return;
       set({
         previewStatus: 'ready',
         previewImageDataUrl: imageUrl,
@@ -1036,6 +1052,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
         previewMeta: meta,
       });
     } catch (error) {
+      if (isSignedOut()) return;
       set({
         previewStatus: 'failed',
         previewError: getApiError(error).message || 'Could not render this look',
@@ -1083,6 +1100,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     }
 
     set({ isLoading: true, error: null });
+    const isSignedOut = watchSignOut();
 
     let outfit: Outfit;
     try {
@@ -1097,9 +1115,10 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
         is_favorite: false,
       }, skipToast);
     } catch (error) {
-      set({ error: getApiError(error), isLoading: false });
+      if (!isSignedOut()) set({ error: getApiError(error), isLoading: false });
       throw error;
     }
+    if (isSignedOut()) return outfit;
 
     set((current) => ({ ...withNewOutfit(current, outfit), isLoading: false }));
     // A new outfit changes list totals; drop the cached list so the next
@@ -1152,6 +1171,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
         throw uploaded.error || new Error('Upload failed after retries');
       }
 
+      if (isSignedOut()) return outfit;
       const image = uploaded.data;
       // Uploading the primary look changes the outfit's images; drop the
       // cached detail + list so the next read shows the new image.
@@ -1163,6 +1183,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       // upload would be the worse outcome, and the look is regenerable from the
       // detail pane.
       logger.error('Outfit saved but preview upload failed', error);
+      if (isSignedOut()) return outfit;
       set({
         error: {
           message: 'Outfit saved, but the look could not be attached. Generate it again from the outfit.',
@@ -1180,6 +1201,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     options: { pose?: string; variations?: number; lighting?: string; body_profile_id?: string } = {}
   ) => {
     let generationId: string | undefined;
+    const isSignedOut = watchSignOut();
     set({
       error: null,
       generatingOutfits: withGenerationEntry(get().generatingOutfits, outfitId, { status: 'pending' }),
@@ -1188,6 +1210,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     try {
       const response = await outfitsApi.generateOutfitVisualization(outfitId, options);
       generationId = response.generation_id;
+      if (isSignedOut()) return;
 
       set({
         generationId: response.generation_id,
@@ -1211,8 +1234,9 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
           client_request_id: response.generation_id,
         },
       });
-      set({ generatedImageUrl: image.image_url });
+      if (!isSignedOut()) set({ generatedImageUrl: image.image_url });
     } catch (error) {
+      if (isSignedOut()) return;
       const { message } = getApiError(error);
       if (generationId) {
         void outfitsApi.failOutfitGeneration(outfitId, generationId, message).catch((failureError) => {
@@ -1233,6 +1257,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
 
   // Start generation for newly created outfit (fire-and-forget, updates generatingOutfits map)
   startGenerationForNewOutfit: (outfitId: string, options?: { useSourcePhoto?: boolean }) => {
+    const isSignedOut = watchSignOut();
     const { generatingOutfits, outfits } = get();
     set({
       generatingOutfits: withGenerationEntry(generatingOutfits, outfitId, { status: 'processing' }),
@@ -1258,6 +1283,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
         client_request_id: `auto-${outfitId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       },
     }).catch((error) => {
+      if (isSignedOut()) return;
       logger.error('Auto generation failed for outfit', outfitId, error);
       markLookFailed(outfitId, getApiError(error).message || 'Generation failed');
     });

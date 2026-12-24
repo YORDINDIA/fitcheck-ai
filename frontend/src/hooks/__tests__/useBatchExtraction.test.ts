@@ -19,6 +19,7 @@ vi.mock('@/api/batch', () => ({
   getBatchJobStatus: vi.fn(),
 }))
 
+import { startBatchExtractionMultipart } from '@/api/batch'
 import useBatchExtraction from '../useBatchExtraction'
 import { logger } from '@/lib/logger'
 import { resetBatchExtractionStore, useBatchExtractionStore } from '@/stores/batchExtractionStore'
@@ -276,4 +277,26 @@ describe('useBatchExtraction merge with server snapshots', () => {
       expect(itemStatus()).toBe('deleted')
     }
   })
+})
+
+it('an upload that finishes after sign-out leaves the store empty', async () => {
+  URL.revokeObjectURL = vi.fn()
+  resetBatchExtractionStore()
+  const empty = useBatchExtractionStore.getState()
+  useBatchExtractionStore.setState({
+    images: [{ imageId: 'img-1', file: new File(['x'], 'a.jpg'), previewUrl: '', status: 'pending' }],
+  })
+  let finish: ((job: unknown) => void) | undefined
+  vi.mocked(startBatchExtractionMultipart).mockImplementation(() => new Promise((resolve) => (finish = resolve)) as never)
+  const { result } = renderHook(() => useBatchExtraction())
+  let done!: Promise<void>
+  act(() => void (done = result.current.startExtraction()))
+  await vi.waitFor(() => expect(finish).toBeDefined())
+  act(() => resetBatchExtractionStore())
+  vi.mocked(startBatchExtractionMultipart).mock.calls[0][1]?.onUploadProgress?.(80)
+  await act(async () => {
+    finish!({ job_id: 'late' })
+    await done
+  })
+  expect(useBatchExtractionStore.getState()).toEqual(empty)
 })

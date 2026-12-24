@@ -161,6 +161,8 @@ interface PhotoshootState {
   cancelGeneration: () => Promise<void>;
   retryFailedSlot: (index: number) => Promise<void>;
   reset: () => void;
+  /** Forget everything, the allowance included, and ask the server nothing. */
+  signOut: () => void;
 }
 
 const initialState = {
@@ -193,6 +195,8 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
   // Identifies the current run. generate, cancel and reset each start a new one;
   // work that awaited across the change must drop its result.
   let currentRun = 0;
+  /** Whose data this is: answers that arrive after a sign-out are dropped. */
+  let session = 0;
 
   /** Stop a server job nobody is waiting for any more, so it stops using quota. */
   const abandonJob = (jobId: string) => {
@@ -211,6 +215,30 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
       etaSeconds: null,
     });
     useJobUiStore.getState().clearJob('photoshoot');
+  };
+
+  /** End the current run and release everything it holds. */
+  const tearDown = () => {
+    currentRun += 1;
+    // Abort any in-flight SSE stream before tearing state down.
+    try {
+      get()._abortSse?.();
+    } catch {
+      // ignore
+    }
+    try {
+      get()._settleGeneration?.(null);
+    } catch {
+      // ignore
+    }
+    get()._settleGeneration = null;
+    get().photoPreviewUrls.forEach((url) => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    });
   };
 
   return {
@@ -247,8 +275,10 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
 
     fetchUsage: async () => {
       set({ isLoadingUsage: true });
+      const startedIn = session;
       try {
         const usage = await getPhotoshootUsage();
+        if (startedIn !== session) return;
         set({ usage, isLoadingUsage: false });
 
         // Adjust numImages if needed
@@ -257,6 +287,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
           set({ numImages: clampNumImages(usage.remaining) });
         }
       } catch (error) {
+        if (startedIn !== session) return;
         logger.warn('Failed to fetch photoshoot usage:', error);
         // Never invent a free-plan entitlement when the usage service is down.
         // Generation must wait until the server confirms the user's allowance.
@@ -331,6 +362,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
         retryingFailedIndex: null,
       });
       const run = ++currentRun;
+      const startedIn = session;
       const isCurrent = () => run === currentRun;
 
       const photoPreviewUrls = await Promise.all(photos.map(fileToReplayablePreview));
@@ -370,7 +402,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
 
         // Cancelled before the server had answered with an id to cancel.
         if (!isCurrent()) {
-          abandonJob(start.job_id);
+          if (startedIn === session) abandonJob(start.job_id);
           return null;
         }
 
@@ -779,6 +811,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
 
       set({ retryingFailedIndex: index, error: null });
       const run = currentRun;
+      const startedIn = session;
       const isCurrent = () => run === currentRun;
 
       try {
@@ -802,7 +835,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
         });
         // null: the user started over, so nothing is waiting for this image.
         if (terminal === null) {
-          abandonJob(start.job_id);
+          if (startedIn === session) abandonJob(start.job_id);
           return;
         }
 
@@ -851,33 +884,16 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
     },
 
     reset: () => {
-      currentRun += 1;
-      // Abort any in-flight SSE stream before tearing state down.
-      try {
-        get()._abortSse?.();
-      } catch {
-        // ignore
-      }
-      try {
-        get()._settleGeneration?.(null);
-      } catch {
-        // ignore
-      }
-      get()._settleGeneration = null;
-      get().photoPreviewUrls.forEach((url) => {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {
-          // ignore
-        }
-      });
-      set({
-        ...initialState,
-        usage: get().usage, // Preserve usage info
-        photoPreviewUrls: [],
-      });
+      tearDown();
+      set({ ...initialState, usage: get().usage });
       // Fire and forget - don't block reset on usage fetch
       void get().fetchUsage();
+    },
+
+    signOut: () => {
+      session += 1;
+      tearDown();
+      set(initialState);
     },
   };
 });

@@ -10,7 +10,7 @@
  * tokens the server has already rotated out.
  */
 
-import { setAuthSessionCookie, clearAuthSessionCookie } from './sessionCookie';
+import { authCookieName, setAuthSessionCookie, clearAuthSessionCookie } from './sessionCookie';
 
 const TOKEN_STORAGE_KEY = 'fitcheck_auth_tokens';
 const AUTH_STORAGE_KEY = 'fitcheck-auth-storage';
@@ -24,13 +24,18 @@ export interface AuthTokens {
 }
 
 let hasForcedLogout = false;
+let onForcedLogout: (() => void) | null = null;
+
+/** authStore empties the stores here; importing them from this module would be a cycle. */
+export function setForcedLogoutHandler(handler: () => void): void {
+  onForcedLogout = handler;
+}
 
 export function forceLogout(): void {
   if (hasForcedLogout) return;
   hasForcedLogout = true;
   clearTokens();
-  localStorage.removeItem(AUTH_STORAGE_KEY);
-  localStorage.removeItem(USER_STORAGE_KEY);
+  onForcedLogout?.();
   if (typeof window !== 'undefined') {
     // Preserve the current path as returnTo so a re-login returns the user to
     // where they were instead of dumping them on the dashboard. Guard against
@@ -89,6 +94,9 @@ export function clearTokens(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
   localStorage.removeItem(AUTH_STORAGE_KEY);
   localStorage.removeItem(USER_STORAGE_KEY);
+  // supabase-js keeps its own copy of a Google sign-in under the cookie's name.
+  const supabaseKey = authCookieName();
+  if (supabaseKey) localStorage.removeItem(supabaseKey);
   clearAuthSessionCookie();
 }
 

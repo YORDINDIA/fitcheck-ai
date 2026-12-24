@@ -12,12 +12,24 @@ import { getCurrentUser } from '../api/users';
 import { getApiError } from '../lib/errors';
 import { logger } from '../lib/logger';
 import { refreshTokens, SessionExpiredError } from '../api/client';
-import { clearTokens, resetForcedLogoutFlag, restoreTokens, setTokens, type AuthTokens } from '../lib/auth';
+import {
+  clearTokens,
+  resetForcedLogoutFlag,
+  restoreTokens,
+  setForcedLogoutHandler,
+  setTokens,
+  type AuthTokens,
+} from '../lib/auth';
 import { clearRequestCache, request } from '../lib/requestCache';
 import { getSupabase } from '../lib/supabase';
+import { setActiveSocialImport } from '../lib/active-social-import';
+import { resetBatchExtractionStore } from './batchExtractionStore';
+import { useJobUiStore } from './jobUiStore';
 import { useClosetStore } from './wardrobeStore';
 import { useOutfitStore } from './outfitStore';
+import { usePhotoshootStore } from './photoshootStore';
 import { useSubscriptionStore } from './subscriptionStore';
+import { useUpgradePromptStore } from './upgradePromptStore';
 
 // ============================================================================
 // AUTH STATE INTERFACE
@@ -49,6 +61,24 @@ interface AuthState {
   refreshUser: () => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   handleOAuthCallback: () => Promise<AuthResponse & { is_new_user: boolean }>;
+}
+
+/**
+ * Forget everything about the signed-in person. Every way out runs this, since
+ * the next account can sign in without a page load and would see what is left.
+ */
+function clearSession(error: string | null = null) {
+  useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false, error });
+  authApi.clearUser();
+  setActiveSocialImport(null);
+  clearRequestCache();
+  useClosetStore.getState().reset();
+  useOutfitStore.getState().reset();
+  usePhotoshootStore.getState().signOut();
+  useSubscriptionStore.getState().reset();
+  resetBatchExtractionStore();
+  useJobUiStore.getState().clearJob();
+  useUpgradePromptStore.getState().close();
 }
 
 // ============================================================================
@@ -136,23 +166,7 @@ export const useAuthStore = create<AuthState>()(
         } catch (error) {
           logger.warn('Logout API call failed:', error);
         } finally {
-          set({
-            user: null,
-            isAuthenticated: false,
-            isLoading: false,
-            error: null,
-          });
-          authApi.clearUser();
-          // Drop every cached read (items/outfits/subscription/referral/etc.)
-          // so the next sign-in can never reuse the previous user's data.
-          clearRequestCache();
-          // F1-04: the wire cache alone is not enough — the in-memory stores
-          // (closet items, outfits + draft/preview, subscription/gating state)
-          // survive a same-SPA logout + re-login and would render the previous
-          // account's data (including plan-gating decisions) until refetched.
-          useClosetStore.getState().reset();
-          useOutfitStore.getState().reset();
-          useSubscriptionStore.getState().reset();
+          clearSession();
         }
       },
 
@@ -164,11 +178,7 @@ export const useAuthStore = create<AuthState>()(
         } catch (error) {
           if (error instanceof SessionExpiredError) {
             clearTokens();
-            set({
-              user: null,
-              isAuthenticated: false,
-              error: 'Token refresh failed',
-            });
+            clearSession('Token refresh failed');
           }
           throw error;
         }
@@ -337,6 +347,8 @@ export const useAuthStore = create<AuthState>()(
     }
   )
 );
+
+setForcedLogoutHandler(clearSession);
 
 // ============================================================================
 // SELECTORS

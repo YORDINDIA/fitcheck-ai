@@ -225,6 +225,7 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // Start Stripe checkout
   startCheckout: async (planType: PlanType) => {
     set({ isCheckingOut: true, error: null });
+    const generation = get().resetEpoch;
     try {
       const successUrl = `${window.location.origin}/profile?tab=plan&success=true`;
       const cancelUrl = `${window.location.origin}/profile?tab=plan&cancelled=true`;
@@ -234,6 +235,8 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
         successUrl,
         cancelUrl
       );
+      // Signed out meanwhile: do not send the next account to this one's billing.
+      if (get().resetEpoch !== generation) return;
 
       if (session.updated) {
         // Entitlement changed server-side; drop the cache so fetchSubscription
@@ -258,7 +261,7 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
       window.location.href = session.checkout_url;
     } catch (error) {
       const message = getApiError(error).message || 'Failed to start checkout';
-      set({ isCheckingOut: false, error: message });
+      if (get().resetEpoch === generation) set({ isCheckingOut: false, error: message });
       throw error;
     }
   },
@@ -266,13 +269,15 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // Open Stripe billing portal
   openBillingPortal: async () => {
     set({ isLoading: true, error: null });
+    const generation = get().resetEpoch;
     try {
       const returnUrl = `${window.location.origin}/profile?tab=plan`;
       const session = await subscriptionApi.createPortalSession(returnUrl);
+      if (get().resetEpoch !== generation) return;
       window.location.href = session.portal_url;
     } catch (error) {
       const message = getApiError(error).message || 'Failed to open billing portal';
-      set({ isLoading: false, error: message });
+      if (get().resetEpoch === generation) set({ isLoading: false, error: message });
       throw error;
     }
   },
@@ -280,13 +285,15 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // Cancel subscription
   cancelSubscription: async () => {
     set({ isLoading: true, error: null });
+    const generation = get().resetEpoch;
     try {
       const subscription = await subscriptionApi.cancelSubscription();
+      if (get().resetEpoch !== generation) return;
       invalidateSubscriptionDomain();
       set({ subscription, isLoading: false });
     } catch (error) {
       const message = getApiError(error).message || 'Failed to cancel subscription';
-      set({ isLoading: false, error: message });
+      if (get().resetEpoch === generation) set({ isLoading: false, error: message });
       throw error;
     }
   },
@@ -314,13 +321,15 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // Validate a promo code (public, non-mutating)
   validatePromo: async (code: string) => {
     set({ isPromoValidating: true, promoError: null, promoValidation: null });
+    const generation = get().resetEpoch;
     try {
       const promoValidation = await subscriptionApi.validatePromoCode(code);
+      if (get().resetEpoch !== generation) return null;
       set({ promoValidation, isPromoValidating: false });
       return promoValidation;
     } catch (error) {
       const message = getApiError(error).message || 'Failed to validate promo code';
-      set({ isPromoValidating: false, promoError: message });
+      if (get().resetEpoch === generation) set({ isPromoValidating: false, promoError: message });
       return null;
     }
   },
@@ -329,8 +338,10 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // success so the plan card and upgrade offers reflect the new entitlement.
   redeemPromo: async (code: string) => {
     set({ isRedeemingPromo: true, promoError: null });
+    const generation = get().resetEpoch;
     try {
       const result = await subscriptionApi.redeemPromoCode(code);
+      if (get().resetEpoch !== generation) return result;
       if (result.success) {
         set({ promoValidation: null, isRedeemingPromo: false });
         // Entitlement changed; force a fresh read.
@@ -345,7 +356,7 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
       return result;
     } catch (error) {
       const message = getApiError(error).message || 'Failed to redeem promo code';
-      set({ isRedeemingPromo: false, promoError: message });
+      if (get().resetEpoch === generation) set({ isRedeemingPromo: false, promoError: message });
       return null;
     }
   },

@@ -1103,6 +1103,8 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
   const startExtraction = useCallback(async () => {
     const currentImages = useBatchExtractionStore.getState().images;
     if (currentImages.length === 0) return;
+    // Cancel, Reset and sign-out empty the store; nothing may refill it after that.
+    const isAbandoned = () => useBatchExtractionStore.getState().images !== currentImages;
 
     reconcilingRef.current = false;
     generationStartedAtRef.current = null;
@@ -1135,9 +1137,12 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
       const job = await startBatchExtractionMultipart(compressed, {
         autoGenerate: true,
         generationBatchSize: 5,
-        onUploadProgress: (percent) =>
-          useBatchExtractionStore.setState((prev) => ({ ...prev, uploadProgress: percent })),
+        onUploadProgress: (percent) => {
+          if (isAbandoned()) return;
+          useBatchExtractionStore.setState((prev) => ({ ...prev, uploadProgress: percent }));
+        },
       });
+      if (isAbandoned()) return;
 
       useBatchExtractionStore.setState((prev) => ({
         ...prev,
@@ -1153,6 +1158,7 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
       // hit the server, not the 60s-fresh cache (F1-10).
       invalidateUsageCache();
     } catch (error) {
+      if (isAbandoned()) return;
       useBatchExtractionStore.setState((prev) => ({
         ...prev,
         step: advanceStep(prev.step, 'select'),

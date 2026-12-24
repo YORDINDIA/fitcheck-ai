@@ -13,6 +13,8 @@ import {
   submitSocialImportScraperLogin,
 } from '@/api/socialImport'
 import type { SocialImportJobData, SocialImportItem, SocialImportSSEEvent } from '@/types'
+import { getActiveSocialImport, setActiveSocialImport } from '@/lib/active-social-import'
+import { watchSignOut } from '@/stores/outfitStore'
 import { useUpgradePromptStore } from '@/stores/upgradePromptStore'
 import {
   canTransition,
@@ -20,7 +22,6 @@ import {
   resolveSocialImportStatus,
 } from './socialImportMachine'
 
-const SOCIAL_IMPORT_ACTIVE_JOB_KEY = 'fitcheck.socialImport.activeJobId'
 const SOCIAL_IMPORT_OAUTH_MESSAGE_SOURCE = 'fitcheck-social-oauth'
 const SOCIAL_IMPORT_OAUTH_WINDOW_NAME = 'fitcheck-social-import-oauth'
 
@@ -52,15 +53,6 @@ const initialState: SocialImportQueueState = {
   error: null,
 }
 
-function setActiveJobId(jobId: string | null): void {
-  if (typeof window === 'undefined') return
-  if (!jobId) {
-    window.localStorage.removeItem(SOCIAL_IMPORT_ACTIVE_JOB_KEY)
-    return
-  }
-  window.localStorage.setItem(SOCIAL_IMPORT_ACTIVE_JOB_KEY, jobId)
-}
-
 export interface UseSocialImportQueue {
   state: SocialImportQueueState
   startJob: (sourceUrl: string) => Promise<void>
@@ -82,6 +74,15 @@ export interface UseSocialImportQueue {
 
 export function useSocialImportQueue(): UseSocialImportQueue {
   const [state, setState] = useState<SocialImportQueueState>(initialState)
+  // Whose imports these are. An answer that arrives after that person signed out
+  // must not reach the next account, whose own import may be running by then.
+  const [isSignedOut] = useState(watchSignOut)
+  const rememberJob = useCallback(
+    (jobId: string | null) => {
+      if (!isSignedOut()) setActiveSocialImport(jobId)
+    },
+    [isSignedOut]
+  )
   const disconnectRef = useRef<(() => void) | null>(null)
   const reconnectAttempts = useRef(0)
   const reconnectTimerRef = useRef<number | null>(null)
@@ -94,6 +95,7 @@ export function useSocialImportQueue(): UseSocialImportQueue {
   const statusRef = useRef<SocialImportJobData['status'] | null>(null)
 
   const applyJobData = useCallback((incoming: SocialImportJobData) => {
+    if (isSignedOut()) return
     // Terminal states are sticky: a late snapshot cannot revive a finished job.
     const status = resolveSocialImportStatus(statusRef.current, incoming.status)
     if (status !== incoming.status) {
@@ -109,7 +111,7 @@ export function useSocialImportQueue(): UseSocialImportQueue {
     const job: SocialImportJobData = incoming
     statusRef.current = status
     const terminal = isTerminalSocialImportStatus(status)
-    setActiveJobId(terminal ? null : job.id)
+    rememberJob(terminal ? null : job.id)
     // paused_rate_limited = the user hit THEIR OWN plan limit (app-level daily
     // cap). That's the "show upgrade" condition. Dedupe so repeated status
     // polls don't re-open the dialog. (Upstream AI capacity is a different,
@@ -133,7 +135,7 @@ export function useSocialImportQueue(): UseSocialImportQueue {
       processingPhotoId: job.processing_photo?.id || null,
       error: job.error_message || null,
     }))
-  }, [])
+  }, [isSignedOut, rememberJob])
 
   // Applies a local, client-side transition the server has not confirmed yet
   // (for example, OAuth success resumes the job). Illegal edges are ignored.
@@ -171,6 +173,7 @@ export function useSocialImportQueue(): UseSocialImportQueue {
   const connect = useCallback(
     (jobId: string) => {
       disconnect()
+      if (isSignedOut()) return
 
       disconnectRef.current = createSocialImportSSEConnection(
         jobId,
@@ -229,7 +232,7 @@ export function useSocialImportQueue(): UseSocialImportQueue {
         lastEventIdRef.current ?? undefined
       )
     },
-    [applyJobData, disconnect]
+    [applyJobData, disconnect, isSignedOut]
   )
 
   const startJob = useCallback(
@@ -237,8 +240,9 @@ export function useSocialImportQueue(): UseSocialImportQueue {
       setState((prev) => ({ ...prev, isLoading: true, error: null }))
       try {
         const started = await startSocialImportJob(sourceUrl)
+        if (isSignedOut()) return
         const jobId = started.job_id
-        setActiveJobId(jobId)
+        rememberJob(jobId)
         // A new job has no status yet. Drop the previous job's status so a
         // terminal status cannot pin the new job.
         statusRef.current = null
@@ -259,7 +263,7 @@ export function useSocialImportQueue(): UseSocialImportQueue {
         }))
       }
     },
-    [applyJobData, connect]
+    [applyJobData, connect, isSignedOut, rememberJob]
   )
 
   const startOAuthConnect = useCallback(async () => {
@@ -431,9 +435,9 @@ export function useSocialImportQueue(): UseSocialImportQueue {
       if ((error as { status?: number } | undefined)?.status !== 409) throw error
     }
     await refreshStatus()
-    setActiveJobId(null)
+    rememberJob(null)
     disconnect()
-  }, [disconnect, refreshStatus, state.jobId])
+  }, [disconnect, refreshStatus, rememberJob, state.jobId])
 
   const reset = useCallback(async (options?: { cancelActiveJob?: boolean }) => {
     const shouldCancel = options?.cancelActiveJob ?? true
@@ -458,9 +462,9 @@ export function useSocialImportQueue(): UseSocialImportQueue {
     // previous job's dedupe must not carry over across reset().
     rateLimitPromptedRef.current = false
     statusRef.current = null
-    setActiveJobId(null)
+    rememberJob(null)
     setState(initialState)
-  }, [disconnect, state.jobId])
+  }, [disconnect, rememberJob, state.jobId])
 
   useEffect(() => {
     lastEventIdRef.current = state.lastEventId
@@ -468,7 +472,7 @@ export function useSocialImportQueue(): UseSocialImportQueue {
 
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const cachedJobId = window.localStorage.getItem(SOCIAL_IMPORT_ACTIVE_JOB_KEY)
+    const cachedJobId = getActiveSocialImport()
     if (!cachedJobId) return
 
     setState((prev) => ({ ...prev, isLoading: true, error: null }))
@@ -490,10 +494,10 @@ export function useSocialImportQueue(): UseSocialImportQueue {
         // Only a definitive "job gone" (404) should drop the resume marker — a
         // transient network blip must not make a live job unreachable next mount.
         if ((error as { status?: number } | undefined)?.status === 404) {
-          setActiveJobId(null)
+          rememberJob(null)
         }
       })
-  }, [applyJobData, connect])
+  }, [applyJobData, connect, rememberJob])
 
   useEffect(
     () => () => {

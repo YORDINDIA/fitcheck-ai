@@ -9,7 +9,7 @@
 
 import { logger } from '@/lib/logger';
 import * as outfitsApi from '@/api/outfits';
-import { invalidateOutfitList, outfitDetailKey, useOutfitStore, withNewOutfit } from '@/stores/outfitStore';
+import { invalidateOutfitList, outfitDetailKey, useOutfitStore, watchSignOut, withNewOutfit } from '@/stores/outfitStore';
 import { invalidateRequest } from '@/lib/requestCache';
 import type { Category } from '@/types';
 
@@ -61,6 +61,7 @@ export async function createOutfitFromSavedItems(
   pieces: UploadedOutfitPiece[]
 ): Promise<string | null> {
   if (pieces.length === 0) return null;
+  const isSignedOut = watchSignOut();
   try {
     const outfit = await outfitsApi.createOutfit({
       name: buildOutfitName(pieces),
@@ -68,6 +69,7 @@ export async function createOutfitFromSavedItems(
       tags: ['from-upload'],
       is_favorite: false,
     });
+    if (isSignedOut()) return outfit.id;
 
     // Add to the store so the list updates immediately, mark as generating, then run the
     // same single-look render path the outfit builder uses (use_body_profile, clean bg).

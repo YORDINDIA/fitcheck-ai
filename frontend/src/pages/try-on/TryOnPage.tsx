@@ -128,6 +128,14 @@ function abandonTryOnRun() {
   useJobUiStore.getState().clearJob('try-on');
 }
 
+// These outlive the page, so a sign-out has to drop them.
+useAuthStore.subscribe((now, before) => {
+  if (now.isAuthenticated || !before.isAuthenticated) return;
+  abandonTryOnRun();
+  lastTryOnResult = null;
+  lastTryOnFailure = null;
+});
+
 /**
  * Resolve the best renderable source for a try-on result. URL-first (the
  * backend persists to object storage); base64 only as the storage-failure

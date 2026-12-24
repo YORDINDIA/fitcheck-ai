@@ -48,6 +48,9 @@ The four stages run inside npm lifecycle hooks: `prebuild`
 - `lib/requestCache.ts` shares and caches store reads for 30s. After a mutation call
   `invalidateRequest(key)` or `invalidateRequestsByPrefix(prefix)`: the next read
   always starts a new request, and an older pending one can no longer fill the cache
+- Every way out (logout, rejected refresh, forced logout) runs `clearSession()` in
+  `authStore`. A new store or module-level value with user data must be emptied there;
+  `signOut.test.ts` fails for a store it does not know
 - `useClosetStore.items` is the whole closet everywhere except on the closet page.
   That page calls `leaveClosetPage()` when it closes, which ends its filters
 - **React Hook Form + Zod** for forms
