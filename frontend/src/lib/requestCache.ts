@@ -20,9 +20,11 @@
  *   - Fresh reads (within `freshnessMs`) resolve from cache without a
  *     network call. `force` bypasses freshness and re-requests.
  *   - Failures remove the in-flight entry and never poison the cache.
- *   - `invalidate(key)` drops a cached result so the next read re-fetches
- *     (call after mutations).
- *   - `clearAll()` resets everything (call on logout / user switch).
+ *   - `invalidateRequest(key)` / `invalidateRequestsByPrefix(prefix)` forget the
+ *     cached result AND the pending request, so the next read hits the network
+ *     (call after mutations). A forgotten request still resolves for whoever
+ *     awaits it, but can no longer touch the cache.
+ *   - `clearRequestCache()` forgets everything (call on logout / user switch).
  *
  * IMPORTANT: this caches the promise of the FETCH RESULT, not the state
  * mutations. Store actions that call `request()` must still apply the
@@ -32,20 +34,8 @@
 
 import { logger } from '@/lib/logger'
 
-interface CacheEntry<T> {
-  promise: Promise<T>
-  updatedAt: number
-}
-
-const inFlight = new Map<string, CacheEntry<unknown>>()
+const inFlight = new Map<string, Promise<unknown>>()
 const cached = new Map<string, { value: unknown; updatedAt: number }>()
-/**
- * Keys invalidated WHILE a request was in flight. The in-flight success
- * handler checks this set before caching: if the key is dirty, the response
- * is delivered to the current caller but NOT cached, so the next read
- * re-fetches instead of receiving pre-mutation data.
- */
-const dirtyKeys = new Set<string>()
 
 const DEFAULT_FRESHNESS_MS = 30_000
 
@@ -89,7 +79,7 @@ export async function request<T>(
     if (import.meta.env.DEV) {
       logger.info(`[request-cache] coalesced ${key}${label ? ` (${label})` : ''}`)
     }
-    return pending.promise as Promise<T>
+    return pending as Promise<T>
   }
 
   if (import.meta.env.DEV) {
@@ -98,65 +88,72 @@ export async function request<T>(
 
   const promise = fetcher().then(
     (value) => {
-      // Convert the in-flight entry into a cached result — UNLESS the key was
-      // invalidated while this request was in flight (a mutation landed
-      // between dispatch and resolution). In that case the response carries
-      // pre-mutation data and must not poison the cache.
-      inFlight.delete(key)
-      if (dirtyKeys.has(key)) {
-        dirtyKeys.delete(key)
-      } else {
+      // Only the request that still owns the key may cache: one that was
+      // invalidated while pending carries pre-mutation data.
+      if (inFlight.get(key) === promise) {
+        inFlight.delete(key)
         cached.set(key, { value, updatedAt: Date.now() })
       }
       return value
     },
     (error: unknown) => {
       // Never cache failures; allow the next caller to retry.
-      inFlight.delete(key)
-      dirtyKeys.delete(key)
+      if (inFlight.get(key) === promise) inFlight.delete(key)
       throw error
     }
   )
 
-  inFlight.set(key, { promise, updatedAt: Date.now() })
+  inFlight.set(key, promise)
   return promise
 }
 
-/** Drop a cached result so the next read re-fetches (call after mutations).
- *  Also marks the key dirty so an in-flight request that resolves AFTER this
- *  call does not write pre-mutation data into the cache. */
+/** Forget a key so the next read re-fetches (call after mutations). */
 export function invalidateRequest(key: string): void {
   if (import.meta.env.DEV) {
     logger.info(`[request-cache] invalidate ${key}`)
   }
   cached.delete(key)
-  dirtyKeys.add(key)
+  inFlight.delete(key)
 }
 
-/** Drop a cached result AND any in-flight promise (logout / user switch). */
-export function cancelRequest(key: string): void {
-  inFlight.delete(key)
-  cached.delete(key)
-  dirtyKeys.delete(key)
+/** Forget every key that starts with `prefix`, e.g. all pages and filters of a list. */
+export function invalidateRequestsByPrefix(prefix: string): void {
+  for (const key of new Set([...cached.keys(), ...inFlight.keys()])) {
+    if (key.startsWith(prefix)) invalidateRequest(key)
+  }
+}
+
+/**
+ * One per list. Call `saved` after every mutation; `read` repeats a read that a
+ * save overtook, because its answer still holds the rows from before the save.
+ */
+export function trackSaves() {
+  let saves = 0
+  return {
+    saved: () => {
+      saves += 1
+    },
+    read: async <T>(fetcher: () => Promise<T>): Promise<T> => {
+      for (;;) {
+        const before = saves
+        const result = await fetcher()
+        if (before === saves) return result
+      }
+    },
+  }
 }
 
 /** Reset the entire cache. Call on logout / auth user change. */
 export function clearRequestCache(): void {
   inFlight.clear()
   cached.clear()
-  dirtyKeys.clear()
   if (import.meta.env.DEV) {
     logger.info('[request-cache] cleared')
   }
 }
 
-/** Testing/diagnostic helpers. */
+/** Test helpers. */
 export const __requestCacheInternals = {
   inFlightCount: () => inFlight.size,
   cachedCount: () => cached.size,
-  /** Visible only to tests/diagnostics, not production code paths. */
-  debugSnapshot: () => ({
-    inFlightKeys: [...inFlight.keys()],
-    cachedKeys: [...cached.keys()],
-  }),
 }

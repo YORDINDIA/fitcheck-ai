@@ -45,6 +45,9 @@ The four stages run inside npm lifecycle hooks: `prebuild`
 
 - **Zustand** (`src/stores/`) for client state (often `persist` to localStorage)
 - **TanStack Query** for server state
+- `lib/requestCache.ts` shares and caches store reads for 30s. After a mutation call
+  `invalidateRequest(key)` or `invalidateRequestsByPrefix(prefix)`: the next read
+  always starts a new request, and an older pending one can no longer fill the cache
 - **React Hook Form + Zod** for forms
 
 ### API layer

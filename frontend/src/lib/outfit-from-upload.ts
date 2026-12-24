@@ -9,7 +9,7 @@
 
 import { logger } from '@/lib/logger';
 import * as outfitsApi from '@/api/outfits';
-import { invalidateOutfitList, outfitDetailKey, useOutfitStore } from '@/stores/outfitStore';
+import { invalidateOutfitList, outfitDetailKey, useOutfitStore, withNewOutfit } from '@/stores/outfitStore';
 import { invalidateRequest } from '@/lib/requestCache';
 import type { Category } from '@/types';
 
@@ -79,7 +79,7 @@ export async function createOutfitFromSavedItems(
     invalidateOutfitList();
     invalidateRequest(outfitDetailKey(outfit.id));
     useOutfitStore.setState({
-      outfits: [outfit, ...store.outfits],
+      ...withNewOutfit(store, outfit),
       generatingOutfits: generating,
     });
     store.startGenerationForNewOutfit(outfit.id, { useSourcePhoto: true });

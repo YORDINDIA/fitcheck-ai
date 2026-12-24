@@ -141,6 +141,31 @@ describe('wardrobe store', () => {
     expect(useClosetStore.getState().selectedItems.size).toBe(0)
   })
 
+  it('keeps the new wear count when the list is read again within the freshness window', async () => {
+    mocks.getItems.mockResolvedValueOnce(paginated([item({ usage_times_worn: 4 })]))
+    await useClosetStore.getState().fetchItems()
+    mocks.markItemAsWorn.mockResolvedValue({ id: 'item-1', usage_times_worn: 5 })
+    await useClosetStore.getState().markItemAsWorn('item-1')
+
+    mocks.getItems.mockResolvedValueOnce(paginated([item({ usage_times_worn: 5 })]))
+    await useClosetStore.getState().fetchItems()
+
+    expect(useClosetStore.getState().items[0].usage_times_worn).toBe(5)
+  })
+
+  it('bulk delete keeps items that a refresh loaded while it was running', async () => {
+    let finishDelete!: () => void
+    mocks.batchDeleteItems.mockReturnValue(new Promise<void>((resolve) => (finishDelete = resolve)))
+    useClosetStore.setState({ items: [item()], totalItems: 1, selectedItems: new Set(['item-1']) })
+    const deleting = useClosetStore.getState().deleteSelectedItems()
+    useClosetStore.setState({ items: [item(), item({ id: 'item-2' })], totalItems: 2 })
+    finishDelete()
+    await deleting
+
+    expect(useClosetStore.getState().items.map((i) => i.id)).toEqual(['item-2'])
+    expect(useClosetStore.getState().totalItems).toBe(1)
+  })
+
   it('does not hoist a global error when a deep-linked item 404s', async () => {
     mocks.getItems.mockResolvedValue(paginated([]))
     await useClosetStore.getState().fetchItems(true)

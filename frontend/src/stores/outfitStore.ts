@@ -16,14 +16,16 @@ import { useUpgradePromptStore } from '../stores/upgradePromptStore';
 import {
   request as cacheRequest,
   invalidateRequest,
-  clearRequestCache,
-  __requestCacheInternals,
+  invalidateRequestsByPrefix,
+  trackSaves,
 } from '../lib/requestCache';
 import { getAccessToken } from '../lib/auth';
 
 // ============================================================================
 // REQUEST CACHE KEYS
 // ============================================================================
+
+const outfitSaves = trackSaves();
 
 /**
  * Stable cache key for an outfit list request, scoped to the current user and
@@ -52,21 +54,8 @@ export function outfitDetailKey(id: string): string {
  * the store (lib/outfit-from-upload) invalidates the same keys (F1-05).
  */
 export function invalidateOutfitList(): void {
-  const userId = getAccessToken() || 'anon'
-  const { cachedKeys, inFlightKeys } = __requestCacheInternals.debugSnapshot()
-  for (const key of [...cachedKeys, ...inFlightKeys]) {
-    if (key.startsWith(`outfits:list:${userId}|`)) {
-      invalidateRequest(key)
-    }
-  }
-}
-
-/**
- * Clear all request-cache entries for the outfit domain. Called on logout /
- * auth user switch.
- */
-export function resetOutfitRequestCache(): void {
-  clearRequestCache()
+  outfitSaves.saved();
+  invalidateRequestsByPrefix(`outfits:list:${getAccessToken() || 'anon'}|`)
 }
 
 // ============================================================================
@@ -342,6 +331,22 @@ function applyFiltersAndSort(
   return filtered;
 }
 
+/** List fields after the server created `outfit`. */
+export function withNewOutfit(state: OutfitState, outfit: Outfit) {
+  return { outfits: [outfit, ...state.outfits], totalOutfits: state.totalOutfits + 1 };
+}
+
+/** State after the server deleted `ids`. An open detail pane must not keep showing one of them. */
+function withoutOutfits(state: OutfitState, ids: Set<string>): Partial<OutfitState> {
+  return {
+    outfits: state.outfits.filter((o) => !ids.has(o.id)),
+    selectedOutfit:
+      state.selectedOutfit && ids.has(state.selectedOutfit.id) ? null : state.selectedOutfit,
+    selectedOutfits: new Set([...state.selectedOutfits].filter((id) => !ids.has(id))),
+    totalOutfits: Math.max(0, state.totalOutfits - ids.size),
+  };
+}
+
 async function dataUrlToFile(dataUrl: string, filename: string): Promise<File> {
   const resp = await fetch(dataUrl);
   const blob = await resp.blob();
@@ -424,7 +429,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
   // Reset every piece of in-memory outfit state (F1-04): logout / forced
   // logout / user switch must never leave the previous account's outfits,
   // draft, preview, or generation state visible to the next sign-in. The wire
-  // cache is dropped separately (resetOutfitRequestCache).
+  // cache is dropped separately (clearRequestCache).
   reset: () => {
     set({
       outfits: [],
@@ -489,10 +494,12 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       // Coalesce concurrent identical fetches (StrictMode double-mount, two
       // components asking for the same list) onto one wire request, and reuse
       // a fresh result instead of re-requesting on every mount.
-      const response = await cacheRequest(
-        cacheKey,
-        () => outfitsApi.getOutfits(apiFilters),
-        { force: refresh, label: 'outfitStore.fetchOutfits' }
+      const response = await outfitSaves.read(() =>
+        cacheRequest(
+          cacheKey,
+          () => outfitsApi.getOutfits(apiFilters),
+          { force: refresh, label: 'outfitStore.fetchOutfits' }
+        )
       );
       if (get().resetEpoch !== generation) return;
       if (get().listFetchEpoch !== listGeneration) return;
@@ -548,7 +555,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       if (filters.search) apiFilters.search = filters.search;
       if (filters.isFavorite) apiFilters.is_favorite = true;
 
-      const response = await outfitsApi.getOutfits(apiFilters);
+      const response = await outfitSaves.read(() => outfitsApi.getOutfits(apiFilters));
       // F1-01: re-read AFTER the await — a concurrent refresh that resolved
       // meanwhile must not be clobbered by the pre-await snapshot. F1-09:
       // dedupe by id so offset pagination cannot double tiles after a
@@ -595,10 +602,12 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     // F1-11: capture the session generation before the await (see fetchOutfits).
     const generation = get().resetEpoch;
     try {
-      const outfit = await cacheRequest(
-        outfitDetailKey(id),
-        () => outfitsApi.getOutfit(id),
-        { label: 'outfitStore.fetchOutfitById' }
+      const outfit = await outfitSaves.read(() =>
+        cacheRequest(
+          outfitDetailKey(id),
+          () => outfitsApi.getOutfit(id),
+          { label: 'outfitStore.fetchOutfitById' }
+        )
       );
       if (get().resetEpoch !== generation) return;
       const state = get();
@@ -732,11 +741,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     try {
       const duplicated = await outfitsApi.duplicateOutfit(outfitId);
       invalidateOutfitList();
-      const state = get();
-      const newOutfits = [duplicated, ...state.outfits];
-      set({
-        outfits: newOutfits,
-      });
+      set((state) => withNewOutfit(state, duplicated));
       return duplicated;
     } catch (error) {
       const apiError = getApiError(error);
@@ -751,16 +756,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       await outfitsApi.deleteOutfit(outfitId);
       invalidateOutfitList();
       invalidateRequest(outfitDetailKey(outfitId));
-      const state = get();
-      const newOutfits = state.outfits.filter((o) => o.id !== outfitId);
-      const newSelected = new Set(state.selectedOutfits);
-      newSelected.delete(outfitId);
-
-      set({
-        outfits: newOutfits,
-        selectedOutfit: state.selectedOutfit?.id === outfitId ? null : state.selectedOutfit,
-        selectedOutfits: newSelected,
-      });
+      set((state) => withoutOutfits(state, new Set([outfitId])));
     } catch (error) {
       const apiError = getApiError(error);
       set({ error: apiError });
@@ -770,19 +766,14 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
 
   // Delete selected outfits
   deleteSelectedOutfits: async () => {
-    const state = get();
-    const { selectedOutfits } = state;
+    const { selectedOutfits } = get();
     if (selectedOutfits.size === 0) return;
 
     try {
       await outfitsApi.batchDeleteOutfits(Array.from(selectedOutfits));
       invalidateOutfitList();
       Array.from(selectedOutfits).forEach((id) => invalidateRequest(outfitDetailKey(id)));
-      const newOutfits = state.outfits.filter((o) => !selectedOutfits.has(o.id));
-      set({
-        outfits: newOutfits,
-        selectedOutfits: new Set(),
-      });
+      set((state) => withoutOutfits(state, selectedOutfits));
     } catch (error) {
       const apiError = getApiError(error);
       set({ error: apiError });
@@ -1009,7 +1000,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       throw error;
     }
 
-    set((current) => ({ outfits: [outfit, ...current.outfits], isLoading: false }));
+    set((current) => ({ ...withNewOutfit(current, outfit), isLoading: false }));
     // A new outfit changes list totals; drop the cached list so the next
     // read is authoritative.
     invalidateOutfitList();

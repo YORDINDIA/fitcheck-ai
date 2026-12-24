@@ -21,7 +21,6 @@ import {
   request as cacheRequest,
   invalidateRequest,
   clearRequestCache,
-  __requestCacheInternals,
 } from '../lib/requestCache';
 import { getAccessToken } from '../lib/auth';
 
@@ -45,18 +44,7 @@ const SUB_FRESHNESS_MS = 60_000
  * user. Call after entitlement-changing mutations (checkout, cancel, redeem).
  */
 function invalidateSubscriptionDomain(): void {
-  const userId = getAccessToken() || 'anon'
-  const { cachedKeys, inFlightKeys } = __requestCacheInternals.debugSnapshot()
-  for (const key of [...cachedKeys, ...inFlightKeys]) {
-    if (key.startsWith(`subscription:`) && key.endsWith(`:${userId}`)) {
-      invalidateRequest(key)
-    }
-  }
-}
-
-/** Clear all subscription/referral request-cache entries (logout / user switch). */
-export function resetSubscriptionRequestCache(): void {
-  clearRequestCache()
+  for (const resource of ['subscription', 'usage', 'plans']) invalidateRequest(subKey(resource))
 }
 
 /**
@@ -66,13 +54,7 @@ export function resetSubscriptionRequestCache(): void {
  * for the rest of the 60s freshness window (F1-10).
  */
 export function invalidateUsageCache(): void {
-  const userId = getAccessToken() || 'anon'
-  const { cachedKeys, inFlightKeys } = __requestCacheInternals.debugSnapshot()
-  for (const key of [...cachedKeys, ...inFlightKeys]) {
-    if (key.startsWith(`subscription:usage:`) && key.endsWith(`:${userId}`)) {
-      invalidateRequest(key)
-    }
-  }
+  invalidateRequest(subKey('usage'))
 }
 
 // ============================================================================

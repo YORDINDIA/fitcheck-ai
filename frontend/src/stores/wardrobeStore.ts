@@ -16,14 +16,16 @@ import { getApiError, type ApiError } from '../lib/errors';
 import {
   request as cacheRequest,
   invalidateRequest,
-  clearRequestCache,
-  __requestCacheInternals,
+  invalidateRequestsByPrefix,
+  trackSaves,
 } from '../lib/requestCache';
 import { getAccessToken } from '../lib/auth';
 
 // ============================================================================
 // REQUEST CACHE KEYS
 // ============================================================================
+
+const closetSaves = trackSaves();
 
 /**
  * Stable cache key for a wardrobe list request, scoped to the current user so
@@ -56,30 +58,8 @@ function closetDetailKey(id: string): string {
  * it only ever drops entries for the signed-in user.
  */
 function invalidateClosetList(): void {
-  const userId = getAccessToken() || 'anon'
-  const snapshot = __requestCacheInternals.debugSnapshot().cachedKeys
-  for (const key of snapshot) {
-    if (key.startsWith(`items:list:${userId}|`)) {
-      invalidateRequest(key)
-    }
-  }
-  const inFlightSnapshot = __requestCacheInternals.debugSnapshot().inFlightKeys
-  for (const key of inFlightSnapshot) {
-    if (key.startsWith(`items:list:${userId}|`)) {
-      // A list request in flight when a mutation lands will resolve with
-      // pre-mutation data; drop it so the next read re-fetches.
-      invalidateRequest(key)
-    }
-  }
-}
-
-/**
- * Clear all request-cache entries for the wardrobe domain. Called on logout
- * / auth user switch so one account's cached items can never leak into
- * another account's session.
- */
-export function resetWardrobeRequestCache(): void {
-  clearRequestCache()
+  closetSaves.saved();
+  invalidateRequestsByPrefix(`items:list:${getAccessToken() || 'anon'}|`)
 }
 
 // ============================================================================
@@ -293,6 +273,18 @@ function applyFiltersAndSort(
   return filtered;
 }
 
+/** State after the server deleted `ids`. An open detail pane must not keep showing one of them. */
+function withoutItems(state: ClosetState, ids: Set<string>): Partial<ClosetState> {
+  const items = state.items.filter((item) => !ids.has(item.id));
+  return {
+    items,
+    filteredItems: applyFiltersAndSort(items, state.filters, state.sortBy, state.sortOrder),
+    selectedItem: state.selectedItem && ids.has(state.selectedItem.id) ? null : state.selectedItem,
+    selectedItems: new Set([...state.selectedItems].filter((id) => !ids.has(id))),
+    totalItems: Math.max(0, state.totalItems - ids.size),
+  };
+}
+
 // ============================================================================
 // WARDROBE STORE
 // ============================================================================
@@ -323,7 +315,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
   // Reset every piece of in-memory wardrobe state (F1-04): logout / forced
   // logout / user switch must never leave the previous account's items,
   // filters, or pagination visible to the next sign-in. The wire cache is
-  // dropped separately (resetWardrobeRequestCache).
+  // dropped separately (clearRequestCache).
   reset: () => {
     set({
       items: [],
@@ -377,10 +369,12 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
     set({ listFetchEpoch: listGeneration });
 
     try {
-      const response = await cacheRequest(
-        cacheKey,
-        () => itemsApi.getItems(apiFilters),
-        { force: refresh, label: 'wardrobe.fetchItems' }
+      const response = await closetSaves.read(() =>
+        cacheRequest(
+          cacheKey,
+          () => itemsApi.getItems(apiFilters),
+          { force: refresh, label: 'wardrobe.fetchItems' }
+        )
       );
       if (get().resetEpoch !== generation) return;
       if (get().listFetchEpoch !== listGeneration) return;
@@ -439,7 +433,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
       // made page 2+ an unfiltered continuation of a search-filtered page 1,
       // stranding matching items past the unfiltered offset.
       const apiFilters = buildItemApiFilters(state.filters, nextPage, state.pageSize);
-      const response = await itemsApi.getItems(apiFilters);
+      const response = await closetSaves.read(() => itemsApi.getItems(apiFilters));
       // F1-11: drop the response if a logout/reset happened while in flight.
       if (get().resetEpoch !== generation) return;
       // Drop a stale page-2 response from a superseded query. Clear the
@@ -496,10 +490,12 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
     try {
       // Coalesce concurrent detail fetches for the same item (deep link
       // effect + detail pane) onto one request.
-      const item = await cacheRequest(
-        closetDetailKey(id),
-        () => itemsApi.getItem(id),
-        { label: 'wardrobe.fetchItemById' }
+      const item = await closetSaves.read(() =>
+        cacheRequest(
+          closetDetailKey(id),
+          () => itemsApi.getItem(id),
+          { label: 'wardrobe.fetchItemById' }
+        )
       );
       if (get().resetEpoch !== generation) return;
       const state = get();
@@ -671,6 +667,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
   markItemAsWorn: async (itemId: string) => {
     try {
       const result = await itemsApi.markItemAsWorn(itemId);
+      invalidateClosetList();
       invalidateRequest(closetDetailKey(itemId));
       const state = get();
       const wornAt = new Date().toISOString();
@@ -708,18 +705,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
       await itemsApi.deleteItem(itemId);
       invalidateClosetList();
       invalidateRequest(closetDetailKey(itemId));
-      const state = get();
-      const newItems = state.items.filter((i) => i.id !== itemId);
-      const newSelected = new Set(state.selectedItems);
-      newSelected.delete(itemId);
-
-      set({
-        items: newItems,
-        filteredItems: applyFiltersAndSort(newItems, state.filters, state.sortBy, state.sortOrder),
-        selectedItem: state.selectedItem?.id === itemId ? null : state.selectedItem,
-        selectedItems: newSelected,
-        totalItems: Math.max(0, state.totalItems - 1),
-      });
+      set((state) => withoutItems(state, new Set([itemId])));
     } catch (error) {
       const apiError = getApiError(error);
       set({ error: apiError });
@@ -729,27 +715,14 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
 
   // Delete selected items
   deleteSelectedItems: async () => {
-    const state = get();
-    const { selectedItems } = state;
+    const { selectedItems } = get();
     if (selectedItems.size === 0) return;
 
     try {
       await itemsApi.batchDeleteItems(Array.from(selectedItems));
       invalidateClosetList();
       Array.from(selectedItems).forEach((id) => invalidateRequest(closetDetailKey(id)));
-      const newItems = state.items.filter((i) => !selectedItems.has(i.id));
-      set({
-        items: newItems,
-        filteredItems: applyFiltersAndSort(newItems, state.filters, state.sortBy, state.sortOrder),
-        selectedItems: new Set(),
-        // If the open detail item was bulk-deleted, clear the pane selection
-        // too — otherwise the detail surface keeps showing a deleted garment.
-        selectedItem:
-          state.selectedItem && selectedItems.has(state.selectedItem.id)
-            ? null
-            : state.selectedItem,
-        totalItems: Math.max(0, state.totalItems - selectedItems.size),
-      });
+      set((state) => withoutItems(state, selectedItems));
     } catch (error) {
       const apiError = getApiError(error);
       set({ error: apiError });
