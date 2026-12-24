@@ -7,7 +7,8 @@ client (no ORM, no local DB — see ``app/db/connection.py``). Routes run
 through ``execute_with_reconnect`` (worker thread), so the fake only needs to
 be thread-safe for plain attribute access. It supports the filter operators
 the services use (eq/neq/gte/lte/gt/lt/ilike/like/in_/or_/not_.in_), the
-``maybe_single``/``single`` semantics, ``limit``/``range``, and records every
+``maybe_single``/``single`` semantics, SQL NULL semantics (a comparison on a
+NULL column matches nothing), ``limit``/``range``, and records every
 ``select``/``insert``/``update``/``delete``/``rpc`` call for assertions
 (``db.selects`` / ``db.inserts`` / ``db.updates`` / ``db.deletes`` /
 ``db.rpc_calls`` / ``db.filters``).
@@ -370,23 +371,25 @@ class FakeBuilder:
             keep = True
             for op, col, value in self._filters:
                 row_value = resolve_dotted(row, col.replace("->>", "."))
-                if op == "eq" and row_value != value:
+                if row_value is None and op not in ("is", "not_is", "or"):
+                    # SQL: NULL compared with anything is unknown, never a
+                    # match, and NOT unknown is still unknown.
+                    keep = False
+                elif op == "eq" and row_value != value:
                     keep = False
                 elif op == "neq" and row_value == value:
                     keep = False
-                elif op == "gte" and str(row_value or "") < str(value):
+                elif op == "gte" and str(row_value) < str(value):
                     keep = False
-                elif op == "lte" and str(row_value or "") > str(value):
+                elif op == "lte" and str(row_value) > str(value):
                     keep = False
-                elif op == "gt" and str(row_value or "") <= str(value):
+                elif op == "gt" and str(row_value) <= str(value):
                     keep = False
-                elif op == "lt" and str(row_value or "") >= str(value):
+                elif op == "lt" and str(row_value) >= str(value):
                     keep = False
-                elif op in ("ilike", "like", "not_ilike", "not_like") and row_value is None:
-                    keep = False  # NULL [NOT] LIKE anything is NULL
                 elif op in ("ilike", "like") and not _is_like(row_value, value, op == "ilike"):
                     keep = False
-                elif op == "in" and str(row_value or "") not in [str(v) for v in value]:
+                elif op == "in" and str(row_value) not in [str(v) for v in value]:
                     keep = False
                 elif op == "is":
                     want_null = value is None or str(value).lower() == "null"
@@ -400,7 +403,7 @@ class FakeBuilder:
                         keep = False
                     elif not want_null and row_value is not None:
                         keep = False
-                elif op == "not_in" and str(row_value or "") in [str(v) for v in value]:
+                elif op == "not_in" and str(row_value) in [str(v) for v in value]:
                     keep = False
                 elif op == "not_eq" and row_value == value:
                     keep = False

@@ -853,6 +853,7 @@ async def test_create_event_trims_ledger_to_newest_max(fake_db):
         }
         for i in range(1001, 1001 + EVENTS_PER_JOB_MAX + 10)
     ]
+    fake_db.insert_defaults = {"id": 1211}  # id is BIGSERIAL
 
     await SocialImportJobStore.create_event(
         fake_db,
@@ -863,16 +864,13 @@ async def test_create_event_trims_ledger_to_newest_max(fake_db):
     )
 
     # The newest EVENTS_PER_JOB_MAX ids are kept (the trim is scoped to this
-    # job and deletes everything older than the oldest kept id). The new
-    # event carries the newest timestamp, so it is part of the kept window.
+    # job and deletes everything older than the oldest kept id), the new event
+    # among them.
     rows = fake_db.rows["social_import_events"]
     assert len(rows) == EVENTS_PER_JOB_MAX
-    seeded_ids = [r["id"] for r in rows if r.get("id") is not None]
-    assert len(seeded_ids) == EVENTS_PER_JOB_MAX
-    assert seeded_ids[0] == 1011
-    assert seeded_ids[-1] == 1210
-    assert rows[-1]["event_type"] == "e1210"
-    assert ("social_import_events", "lt", "id", 1011) in fake_db.filters
+    assert (rows[0]["id"], rows[-1]["id"]) == (1012, 1211)
+    assert rows[-1]["event_type"] == "job_updated"
+    assert ("social_import_events", "lt", "id", 1012) in fake_db.filters
     assert len(fake_db.deletes) == 1
 
 

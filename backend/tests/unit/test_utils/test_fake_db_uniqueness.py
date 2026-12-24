@@ -115,3 +115,36 @@ def test_upsert_replaces_on_compound_key():
     rows = db.rows["shared_outfits"]
     assert len(rows) == 1
     assert rows[0]["caption"] == "new"
+
+
+NULL_FILTERS = {
+    "eq": lambda q: q.eq("col", "a"),
+    "eq none": lambda q: q.eq("col", None),
+    "neq": lambda q: q.neq("col", "a"),
+    "gt": lambda q: q.gt("col", ""),
+    "gte": lambda q: q.gte("col", ""),
+    "lt": lambda q: q.lt("col", "z"),
+    "lte": lambda q: q.lte("col", "z"),
+    "like": lambda q: q.like("col", "%%"),
+    "ilike": lambda q: q.ilike("col", "%%"),
+    "in": lambda q: q.in_("col", ["a", ""]),
+    "not eq": lambda q: q.not_.eq("col", "a"),
+    "not in": lambda q: q.not_.in_("col", ["a"]),
+    "not ilike": lambda q: q.not_.ilike("col", "%a%"),
+    "or": lambda q: q.or_("col.neq.a,col.lte.z,col.eq.null"),
+}
+
+
+@pytest.mark.parametrize("apply", NULL_FILTERS.values(), ids=NULL_FILTERS.keys())
+def test_comparison_never_matches_a_null_column(apply):
+    db = FakeDB(rows={"t": [{"id": 1, "col": None}, {"id": 2}]})
+
+    assert apply(db.table("t").select("*")).execute().data == []
+
+
+def test_is_null_and_a_true_or_branch_still_match_a_null_column():
+    db = FakeDB(rows={"t": [{"id": 1, "col": None}]})
+
+    assert len(db.table("t").select("*").is_("col", "null").execute().data) == 1
+    assert len(db.table("t").select("*").or_("col.is.null,col.gt.b").execute().data) == 1
+    assert db.table("t").select("*").not_.is_("col", "null").execute().data == []

@@ -145,6 +145,10 @@ def evaluate_predicate(row: Dict[str, Any], predicate: str) -> bool:
         return False
     value = resolve_dotted(row, column)
 
+    if value is None and op != "is":
+        # SQL: a comparison with NULL is unknown. In an ``or_`` list unknown
+        # keeps a row no more than false does.
+        return False
     if op == "eq":
         return value == _coerce_literal(raw)
     if op == "neq":
@@ -158,26 +162,26 @@ def evaluate_predicate(row: Dict[str, Any], predicate: str) -> bool:
             return value is not None
         return False
     if op == "gte":
-        return str(value or "") >= raw
+        return str(value) >= raw
     if op == "lte":
-        return str(value or "") <= raw
+        return str(value) <= raw
     if op == "gt":
-        return str(value or "") > raw
+        return str(value) > raw
     if op == "lt":
-        return str(value or "") < raw
+        return str(value) < raw
     if op == "ilike":
         pattern = raw.strip("%")
         if pattern == raw:  # no wildcards -> case-insensitive equality
-            return str(value or "").lower() == raw.lower()
-        return pattern.lower() in str(value or "").lower()
+            return str(value).lower() == raw.lower()
+        return pattern.lower() in str(value).lower()
     if op == "like":
         pattern = raw.strip("%")
         if pattern == raw:
-            return str(value or "") == raw
-        return pattern in str(value or "")
+            return str(value) == raw
+        return pattern in str(value)
     if op == "in":
         allowed = [item.strip() for item in raw.strip("()").split(",") if item.strip()]
-        return str(value or "") in allowed or value in allowed
+        return str(value) in allowed or value in allowed
     # Unreachable: ops not in _EVALUATABLE_OPS return False above, and every
     # evaluatable op is handled by one of the ifs.
     return False  # pragma: no cover - all evaluatable ops handled above
