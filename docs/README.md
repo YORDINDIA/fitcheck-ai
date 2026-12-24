@@ -18,6 +18,7 @@ This directory is the **system of record** for product intent, design decisions,
 | Admin console | `ADMIN.md` + `../admin/README.md` |
 | Product intent | `PRODUCT_SENSE.md` + `product-specs/` |
 | Quality / debt | `QUALITY_SCORE.md`, `exec-plans/tech-debt-tracker.md` |
+| Bug classes and their tests | `references/bug-ledger.md` |
 | SEO / GEO / AEO ops | `geo/measurement-and-monitoring.md`, `geo/data-study-blueprint.md` |
 
 ## Layout
