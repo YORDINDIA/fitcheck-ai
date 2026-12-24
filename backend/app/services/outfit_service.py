@@ -75,7 +75,7 @@ def normalize_outfit_images(outfit: Dict[str, Any]) -> Dict[str, Any]:
 # Migration 044 defines atomic RPCs for add/remove/toggle but no outfit
 # wear-count variant. worn_count is a read-modify-write on the outfit row;
 # two concurrent wear calls can both read N and write N+1. Serialize per
-# outfit with an in-process lock. KeyedLock (A3b-05) bounds the registry.
+# outfit with an in-process lock. KeyedLock (A3b-05) keeps only the locks in use.
 # ============================================================================
 
 _wear_locks = KeyedLock()
