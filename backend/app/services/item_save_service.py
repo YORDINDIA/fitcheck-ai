@@ -42,6 +42,7 @@ from app.services.storage_service import StorageService
 from app.services.vector_service import get_vector_service
 from app.utils.db import (
     execute_with_reconnect,
+    is_unique_violation,
     items_schema_migration_hint,
 )
 
@@ -90,16 +91,6 @@ def normalize_item_images(item: Dict[str, Any]) -> Dict[str, Any]:
     item = fill_nulls(ItemResponse, item)
     item["images"] = item.pop("item_images", None) or item.get("images") or []
     return item
-
-
-def is_unique_violation(error: Exception) -> bool:
-    """True when a postgrest error reports a unique-constraint violation (23505)."""
-    error_info = getattr(error, "json", lambda: {})() or {}
-    code = error_info.get("code") or getattr(error, "code", None)
-    if code == "23505":
-        return True
-    text = str(error).lower()
-    return "duplicate key" in text or "unique constraint" in text
 
 
 async def find_item_by_client_request_id(

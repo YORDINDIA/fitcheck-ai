@@ -28,6 +28,7 @@ from app.utils.datetime_util import utcnow_iso
 from app.utils.db import (
     execute_with_reconnect,
     is_pgrst202_missing_rpc,
+    is_unique_violation,
     jsonb_contains,
     safe_search_term,
 )
@@ -66,16 +67,6 @@ def normalize_outfit_images(outfit: Dict[str, Any]) -> Dict[str, Any]:
     outfit = fill_nulls(OutfitResponse, outfit)
     outfit["images"] = outfit.pop("outfit_images", None) or outfit.get("images") or []
     return outfit
-
-
-def is_unique_violation(error: Exception) -> bool:
-    """True when a postgrest error reports a unique-constraint violation (23505)."""
-    error_info = getattr(error, "json", lambda: {})() or {}
-    code = error_info.get("code") or getattr(error, "code", None)
-    if code == "23505":
-        return True
-    text = str(error).lower()
-    return "duplicate key" in text or "unique constraint" in text
 
 
 # ============================================================================

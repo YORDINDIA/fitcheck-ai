@@ -24,6 +24,7 @@ from app.services.google_play_service import (
     GooglePlayVerificationError,
 )
 from app.services.subscription_service import SubscriptionService
+from tests.utils.fake_db import FakeDB
 
 
 class _FakeRequest:
@@ -146,7 +147,7 @@ def _tx_info(**overrides):
 
 
 def _notification(**overrides):
-    notif = {"notificationId": "n-1", "notificationType": "SUBSCRIBED", "data": {}}
+    notif = {"notificationUUID": "n-1", "notificationType": "SUBSCRIBED", "data": {}}
     notif.update(overrides)
     return notif
 
@@ -230,7 +231,7 @@ async def test_apple_notifications_rejects_missing_notification_id():
         with pytest.raises(HTTPException) as exc_info:
             await iap.apple_notifications(_FakeRequest({"signedPayload": "jws"}), _LedgerDB())
     assert exc_info.value.status_code == 400
-    assert exc_info.value.detail == "Notification has no notificationId"
+    assert exc_info.value.detail == "Notification has no notificationUUID"
 
 
 # ---------------------------------------------------------------------------
@@ -243,7 +244,7 @@ async def test_apple_notification_unverifiable_renewal_info_is_ignored():
     """A bad-signature signedRenewalInfo means 'no claims to act on': the
     entitlement-loss arm must skip the downgrade and still ack."""
     notification = _notification(
-        notificationId="n-bad-renewal",
+        notificationUUID="n-bad-renewal",
         notificationType="EXPIRED",
         data={"signedRenewalInfo": "bad.jws"},
     )
@@ -267,7 +268,7 @@ async def test_apple_notification_entitlement_loss_without_transaction_id_is_ack
     """EXPIRED with no resolvable originalTransactionId must not downgrade
     anyone, but must still be acknowledged as processed."""
     notification = _notification(
-        notificationId="n-no-orig", notificationType="EXPIRED", data={}
+        notificationUUID="n-no-orig", notificationType="EXPIRED", data={}
     )
     with patch.object(
         AppleIAPService, "verify_notification", return_value=notification
@@ -285,7 +286,7 @@ async def test_apple_notification_entitlement_loss_without_user_is_acked():
     """The renewal info names a transaction, but no subscription row carries
     it: skip the downgrade rather than inventing an owner."""
     notification = _notification(
-        notificationId="n-no-user",
+        notificationUUID="n-no-user",
         notificationType="REVOKE",
         data={"signedRenewalInfo": "renewal.jws"},
     )
@@ -308,7 +309,7 @@ async def test_apple_notification_unknown_type_is_acked_without_side_effects():
     """Apple's TEST notification (and any unrecognized type) is a successful
     round trip, never a failure and never an entitlement change."""
     notification = _notification(
-        notificationId="n-test", notificationType="TEST", data={}
+        notificationUUID="n-test", notificationType="TEST", data={}
     )
     with patch.object(
         AppleIAPService, "verify_notification", return_value=notification
@@ -584,6 +585,45 @@ async def test_google_notification_http_exception_is_reraising():
     assert exc_info.value.status_code == 418
 
 
+@pytest.mark.asyncio
+async def test_apple_notification_id_field_used_before_is_still_accepted():
+    db = FakeDB()
+    with patch.object(
+        iap.AppleIAPService,
+        "verify_notification",
+        return_value={"notificationId": "n-old", "notificationType": "TEST"},
+    ):
+        result = await iap.apple_notifications(_FakeRequest({"signedPayload": "signed"}), db)
+    assert result == {"received": True}
+    assert db.rows["apple_iap_events"][0]["notification_id"] == "n-old"
+
+
+@pytest.mark.asyncio
+async def test_worker_that_lost_its_lease_cannot_finish_the_event():
+    """A slow worker must not mark the event of the worker that took over."""
+    db = FakeDB()
+    key = ("apple_iap_events", "notification_id", "n-1")
+    lease = await iap._claim_event(db, *key, "DID_RENEW")
+    row = db.rows["apple_iap_events"][0]
+    row["processing_started_at"] = "2026-01-01T00:00:00+00:00"  # stale: taken over below
+    new_lease = await iap._claim_event(db, *key, "DID_RENEW")
+    assert new_lease not in (None, lease)
+
+    await iap._finish_event(db, *key, lease, iap._WEBHOOK_STATUS_FAILED, "timed out")
+    assert db.rows["apple_iap_events"][0]["status"] == "processing"
+    await iap._finish_event(db, *key, new_lease, iap._WEBHOOK_STATUS_PROCESSED)
+    assert db.rows["apple_iap_events"][0]["status"] == "processed"
+
+
+@pytest.mark.asyncio
+async def test_ledger_error_that_only_mentions_unique_is_not_a_duplicate():
+    """Taken for a duplicate, the event would be acknowledged and lost."""
+    db = _ClaimDB(insert_error=Exception("could not generate a unique request id"))
+    with pytest.raises(HTTPException) as exc_info:
+        await iap._claim_event(db, "apple_iap_events", "notification_id", "n-1", "SUBSCRIBED")
+    assert exc_info.value.status_code == 500
+
+
 # ---------------------------------------------------------------------------
 # _claim_event reprocessing state machine (A1-06)
 # ---------------------------------------------------------------------------
@@ -669,7 +709,7 @@ def _duplicate_error():
 async def test_claim_event_fresh_insert_is_claimed():
     db = _ClaimDB()
     outcome = await iap._claim_event(db, "apple_iap_events", "notification_id", "n-1", "SUBSCRIBED")
-    assert outcome == iap._CLAIM_CLAIMED
+    assert outcome == db.last_payload["processing_started_at"]
     assert db.last_payload["status"] == iap._WEBHOOK_STATUS_PROCESSING
     assert db.last_payload["attempts"] == 1
 
@@ -681,7 +721,7 @@ async def test_claim_event_processed_duplicate_is_acked():
         row={"status": "processed", "processing_started_at": "2026-01-01T00:00:00+00:00"},
     )
     outcome = await iap._claim_event(db, "apple_iap_events", "notification_id", "n-1", "SUBSCRIBED")
-    assert outcome == iap._CLAIM_ACKED
+    assert outcome is None
 
 
 @pytest.mark.asyncio
@@ -697,7 +737,7 @@ async def test_claim_event_fresh_processing_lease_is_acked():
         },
     )
     outcome = await iap._claim_event(db, "apple_iap_events", "notification_id", "n-1", "SUBSCRIBED")
-    assert outcome == iap._CLAIM_ACKED
+    assert outcome is None
 
 
 @pytest.mark.asyncio
@@ -712,7 +752,7 @@ async def test_claim_event_failed_row_is_reclaimed():
         update_rows=[{"status": "processing"}],
     )
     outcome = await iap._claim_event(db, "apple_iap_events", "notification_id", "n-1", "SUBSCRIBED")
-    assert outcome == iap._CLAIM_CLAIMED
+    assert outcome == db.last_payload["processing_started_at"]
     assert db.last_payload["attempts"] == 4
     # The CAS predicated on the observed processing_started_at.
     assert ("processing_started_at", "2026-01-01T00:00:00+00:00") in db.eq_calls
@@ -734,7 +774,7 @@ async def test_claim_event_stale_processing_lease_is_reclaimed():
         update_rows=[{"status": "processing"}],
     )
     outcome = await iap._claim_event(db, "apple_iap_events", "notification_id", "n-1", "SUBSCRIBED")
-    assert outcome == iap._CLAIM_CLAIMED
+    assert outcome == db.last_payload["processing_started_at"]
 
 
 @pytest.mark.asyncio
@@ -775,7 +815,7 @@ async def test_claim_event_lost_cas_race_acks_live_winner_lease():
         },
     )
     outcome = await iap._claim_event(db, "apple_iap_events", "notification_id", "n-1", "SUBSCRIBED")
-    assert outcome == iap._CLAIM_ACKED
+    assert outcome is None
 
 
 @pytest.mark.asyncio
@@ -786,7 +826,7 @@ async def test_claim_event_legacy_row_without_lease_uses_null_predicate():
         update_rows=[{"status": "processing"}],
     )
     outcome = await iap._claim_event(db, "apple_iap_events", "notification_id", "n-1", "SUBSCRIBED")
-    assert outcome == iap._CLAIM_CLAIMED
+    assert outcome == db.last_payload["processing_started_at"]
     assert ("processing_started_at", "null") in db.is_calls
 
 

@@ -34,6 +34,7 @@ from app.services.subscription_service import (
 from app.services.gift_service import GiftService
 from app.utils import maybe_single_data
 from app.utils.datetime_util import parse_utc_datetime, utcnow, utcnow_iso
+from app.utils.db import is_unique_violation
 from app.utils.stripe_payload import (
     stripe_dict,
     stripe_id,
@@ -563,7 +564,7 @@ async def stripe_webhook(request: Request, db: Client = Depends(get_db)):
         try:
             await insert_webhook_event(db, event_id, event, _WEBHOOK_STATUS_PENDING)
         except Exception as exc:
-            if "duplicate" in str(exc).lower() or "unique" in str(exc).lower():
+            if is_unique_violation(exc):
                 existing = await fetch_webhook_event_row(db, event_id)
                 event_row = maybe_single_data(existing)
                 # Preserve the old safe acknowledgement when a legacy table

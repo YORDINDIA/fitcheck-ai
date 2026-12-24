@@ -643,65 +643,59 @@ class GiftService:
             return
         voucher = rows[0]
 
-        if event_type == "charge.dispute.created":
-            await asyncio.to_thread(
+        def update_open_voucher(changes: dict[str, Any]) -> Any:
+            # Deliveries repeat and arrive in any order; a full refund and a
+            # lost dispute are final.
+            return (
                 db.table("gift_vouchers")
-                .update({"payment_status": "review", "updated_at": utcnow_iso()})
+                .update({**changes, "updated_at": utcnow_iso()})
                 .eq("id", voucher["id"])
-                .execute
+                .neq("payment_status", "refunded")
+                .neq("payment_status", "disputed")
             )
-            return
-        dispute_status = str(obj.get("status", ""))
-        if event_type == "charge.dispute.closed" and dispute_status in {
-            "won",
-            "warning_closed",
-            "prevented",
-        }:
-            restored_state = "partially_refunded" if int(voucher.get("amount_refunded_cents") or 0) > 0 else "paid"
-            await asyncio.to_thread(
-                db.table("gift_vouchers")
-                .update({"payment_status": restored_state, "updated_at": utcnow_iso()})
-                .eq("id", voucher["id"])
-                .execute
-            )
-            return
 
         is_refund = event_type == "charge.refunded"
-        is_lost_dispute = event_type == "charge.dispute.closed" and dispute_status == "lost"
-        if not (is_refund or is_lost_dispute):
-            return
-
         if is_refund:
             amount = int(obj.get("amount", voucher.get("amount_paid_cents") or 0) or 0)
             amount_refunded = int(obj.get("amount_refunded", 0) or 0)
-            fully_refunded = bool(obj.get("refunded", False)) or (amount > 0 and amount_refunded >= amount)
-            if not fully_refunded:
+            if not obj.get("refunded") and not 0 < amount <= amount_refunded:
+                changes: dict[str, Any] = {"amount_refunded_cents": amount_refunded}
+                if voucher.get("payment_status") != "review":
+                    changes["payment_status"] = "partially_refunded"
+                # The amount is cumulative, so a lower one is an older event.
                 await asyncio.to_thread(
-                    db.table("gift_vouchers")
-                    .update(
-                        {
-                            "payment_status": "partially_refunded",
-                            "amount_refunded_cents": amount_refunded,
-                            "updated_at": utcnow_iso(),
-                        }
-                    )
-                    .eq("id", voucher["id"])
-                    .execute
+                    update_open_voucher(changes).lt("amount_refunded_cents", amount_refunded).execute
                 )
                 return
+            final_state = {
+                "payment_status": "refunded",
+                "amount_refunded_cents": amount_refunded or int(voucher.get("amount_paid_cents") or 0),
+            }
+        elif event_type in {"charge.dispute.created", "charge.dispute.closed"}:
+            if event_type == "charge.dispute.created":
+                # The dispute may already be closed, and that event handled.
+                stripe.api_key = settings.STRIPE_SECRET_KEY
+                try:
+                    obj = stripe_dict(await asyncio.to_thread(stripe.Dispute.retrieve, obj["id"]))
+                except stripe.error.StripeError as exc:
+                    raise ServiceError("Gift dispute could not be read", service_name="stripe") from exc
+            dispute_status = str(obj.get("status", ""))
+            if dispute_status != "lost":
+                if dispute_status in {"won", "warning_closed", "prevented"}:
+                    refunded = int(voucher.get("amount_refunded_cents") or 0) > 0
+                    state = "partially_refunded" if refunded else "paid"
+                elif event_type == "charge.dispute.created":
+                    state = "review"
+                else:
+                    return
+                await asyncio.to_thread(update_open_voucher({"payment_status": state}).execute)
+                return
+            final_state = {"payment_status": "disputed"}
+        else:
+            return
 
         lifecycle = "revoked" if voucher.get("status") == "claimed" else "voided"
-        payment_state = "refunded" if is_refund else "disputed"
-        update_payload: dict[str, Any] = {
-            "status": lifecycle,
-            "payment_status": payment_state,
-            "updated_at": utcnow_iso(),
-        }
-        if is_refund:
-            update_payload["amount_refunded_cents"] = int(
-                obj.get("amount_refunded", voucher.get("amount_paid_cents") or 0) or 0
-            )
-        await asyncio.to_thread(db.table("gift_vouchers").update(update_payload).eq("id", voucher["id"]).execute)
+        await asyncio.to_thread(update_open_voucher({"status": lifecycle, **final_state}).execute)
         await asyncio.to_thread(
             db.table("gift_entitlement_grants")
             .update(

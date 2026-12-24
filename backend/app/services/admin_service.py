@@ -64,7 +64,7 @@ from app.core.exceptions import (
 from app.core.permissions import ADMIN_ROLES, USER_ROLE, get_user_role
 from app.core.predicates import build_predicate
 from app.core import user_profile_cache
-from app.utils.db import execute_with_reconnect, maybe_single_data, safe_search_term
+from app.utils.db import execute_with_reconnect, is_unique_violation, maybe_single_data, safe_search_term
 from app.utils.datetime_util import parse_utc_datetime, utc_today, utcnow
 from app.utils.stripe_payload import stripe_dict, stripe_id
 
@@ -2514,7 +2514,7 @@ async def create_promo_code(db: Any, data: Dict[str, Any]) -> Dict[str, Any]:
             max_retries=0,
         )
     except Exception as exc:  # noqa: BLE001 - map DB constraint errors to validation
-        if "23505" in str(exc).lower() or "duplicate" in str(exc).lower():
+        if is_unique_violation(exc):
             raise ValidationError(message=f"Promo code '{code}' already exists", details={"field": "code"}) from exc
         raise
     created = _first_row(result) or row

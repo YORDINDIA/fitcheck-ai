@@ -317,7 +317,9 @@ def test_disputes_move_the_gift_payment_state(event_type, dispute_status, before
         {"id": "ch_1", "object": "charge", "payment_intent": "pi_gift", "metadata": {"purchase_kind": "gift_voucher"}},
     )
 
-    with patch("stripe.Charge.retrieve", return_value=charge):
+    with patch("stripe.Charge.retrieve", return_value=charge), patch(
+        "stripe.Dispute.retrieve", return_value=sdk(stripe.Dispute, dispute)
+    ):
         response = _deliver(db, event_type, dispute)
 
     _assert_processed(db, response, event_type)

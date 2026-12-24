@@ -24,7 +24,7 @@ from app.utils.datetime_util import utcnow_iso
 
 
 def insert_webhook_event(
-    d: Any, table: str, pk_column: str, pk_value: str, event_type: str, status: str
+    d: Any, table: str, pk_column: str, pk_value: str, event_type: str, status: str, claim_started: str
 ) -> Any:
     """Insert a new ledger row. Raises on a duplicate primary key."""
     return (
@@ -33,7 +33,7 @@ def insert_webhook_event(
             pk_column: pk_value,
             "event_type": event_type,
             "status": status,
-            "processing_started_at": utcnow_iso(),
+            "processing_started_at": claim_started,
             "attempts": 1,
         })
         .execute()
@@ -57,6 +57,7 @@ def claim_webhook_event(
     pk_column: str,
     pk_value: str,
     status: str,
+    claim_started: str,
     previous_started: Any,
     attempts: int,
 ) -> Any:
@@ -65,7 +66,7 @@ def claim_webhook_event(
         d.table(table)
         .update({
             "status": status,
-            "processing_started_at": utcnow_iso(),
+            "processing_started_at": claim_started,
             "attempts": attempts,
         })
         .eq(pk_column, pk_value)
@@ -77,42 +78,20 @@ def claim_webhook_event(
     return query.execute()
 
 
-def reclaim_webhook_event(
-    d: Any,
-    table: str,
-    pk_column: str,
-    pk_value: str,
-    status: str,
-    fresh_started: Any,
-    fresh_attempts: int,
-) -> Any:
-    """Second CAS after a lost claim race, keyed on the re-read lease."""
-    query = (
-        d.table(table)
-        .update({
-            "status": status,
-            "processing_started_at": utcnow_iso(),
-            "attempts": fresh_attempts,
-        })
-        .eq(pk_column, pk_value)
-    )
-    if fresh_started is not None:
-        query = query.eq("processing_started_at", fresh_started)
-    else:
-        query = query.is_("processing_started_at", "null")
-    return query.execute()
-
-
 async def mark_webhook_event_status(
     db: Any,
     table: str,
     pk_column: str,
     pk_value: str,
+    claim_started: str,
     status: str,
     processed_status: str,
     error: Any,
 ) -> Any:
-    """Write the final status of a ledger row. ``processed_status`` is the value that stamps processed_at."""
+    """Write the final status of a ledger row this worker still holds the lease of.
+
+    ``processed_status`` is the value that stamps processed_at.
+    """
     return await asyncio.to_thread(
         db.table(table)
         .update({
@@ -120,6 +99,7 @@ async def mark_webhook_event_status(
             "processed_at": utcnow_iso() if status == processed_status else None,
             "last_error": error,
         })
+        .eq("processing_started_at", claim_started)
         .eq(pk_column, pk_value)
         .execute
     )

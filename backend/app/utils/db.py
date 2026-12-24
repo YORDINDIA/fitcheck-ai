@@ -16,6 +16,16 @@ from postgrest.exceptions import APIError
 logger = logging.getLogger(__name__)
 
 
+def is_unique_violation(error: Exception) -> bool:
+    """True when a postgrest error reports a unique-constraint violation (23505)."""
+    error_info = getattr(error, "json", lambda: {})() or {}
+    code = error_info.get("code") or getattr(error, "code", None)
+    if code == "23505":
+        return True
+    text = str(error).lower()
+    return "duplicate key" in text or "unique constraint" in text
+
+
 def safe_search_term(term: str) -> str:
     """Strip characters that break postgrest's .or_() filter syntax.
 

@@ -689,9 +689,12 @@ async def test_webhook_duplicate_with_processed_row_is_acked():
 
 
 @pytest.mark.asyncio
-async def test_webhook_500_when_ledger_insert_fails_for_other_reasons():
+@pytest.mark.parametrize("error", ["ledger down", "could not generate a unique request id"])
+async def test_webhook_500_when_ledger_insert_fails_for_other_reasons(error):
+    """The second message only mentions "unique"; it is not a duplicate."""
     ledger = _WebhookDB()
-    ledger.insert_execute.side_effect = [RuntimeError("ledger down")]
+    ledger.insert_execute.side_effect = [RuntimeError(error)]
+    ledger.select_execute.return_value = Mock(data=None)
     event = {"id": "evt_1", "type": "invoice.payment_failed", "data": {"object": {}}}
 
     with patch.multiple(

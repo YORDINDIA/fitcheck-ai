@@ -605,7 +605,7 @@ Afterwards, `SELECT count(*) FROM photoshoot_jobs WHERE status = 'complete';` mu
 Three billing rails share one `subscriptions` row, identified by `billing_provider` (`stripe` | `apple` | `google`):
 
 - **Web** (`frontend/`): Stripe Checkout — `POST /api/v1/subscription/checkout`, portal, `cancel`, webhook (`/webhook`). Rails: `stripe_*` columns.
-- **iOS** (`flutter/`): Apple In-App Purchase. The app buys via StoreKit and calls `POST /api/v1/subscription/iap/transaction` with the StoreKit transaction ID; the backend verifies it with the App Store Server API (ES256 JWT signed with the App Store Connect API key) before granting entitlement. Renewals/expirations/refunds arrive as App Store Server Notifications V2 at `POST /api/v1/subscription/apple/notifications` (JWS verified against the Apple Root CA - G3 chain; `apple_iap_events` dedupes by `notificationId`). Rail columns: `apple_original_transaction_id`.
+- **iOS** (`flutter/`): Apple In-App Purchase. The app buys via StoreKit and calls `POST /api/v1/subscription/iap/transaction` with the StoreKit transaction ID; the backend verifies it with the App Store Server API (ES256 JWT signed with the App Store Connect API key) before granting entitlement. Renewals/expirations/refunds arrive as App Store Server Notifications V2 at `POST /api/v1/subscription/apple/notifications` (JWS verified against the Apple Root CA - G3 chain; `apple_iap_events` dedupes by `notificationUUID`). Rail columns: `apple_original_transaction_id`.
 - **Android** (`flutter/`): Play Billing. The app calls the same `/iap/transaction` with the Play purchase token; the backend verifies via the Play Developer API v3 (service-account JWT → OAuth token) and acknowledges the purchase. Play Real-time Developer Notifications arrive at `POST /api/v1/subscription/google/notifications` (Pub/Sub push, OIDC bearer verified against `GOOGLE_RTDN_AUDIENCE`; `google_rtdn_events` dedupes by `messageId`). Rail columns: `google_purchase_token`, `google_order_id`.
 
 Rules:
@@ -614,6 +614,7 @@ Rules:
 - `GET /api/v1/subscription/plans` returns `store_products` (per-variant product IDs per store) plus the display plans; product IDs are never hardcoded in the apps.
 - Rails are exclusive: store sync clears the other rails' identity columns, and Stripe checkout/cancel fail closed on store-billed rows (a store-billed account must not be steered to Stripe — App Store Guideline 3.1.1).
 - Stripe SDK objects are converted to plain dicts once, where they arrive (`stripe_dict` in `app/utils/stripe_payload.py`): since stripe-python 15 they are not dicts and have no `.get()`. SDK calls use the API version pinned by the SDK; webhook payloads use the version set on the endpoint, so the readers there accept `current_period_*` on the subscription or its item, and `invoice.subscription` or `invoice.parent.subscription_details.subscription`.
+- Webhook ledgers hand out a lease (`processing_started_at`). Finishing an event filters on that lease, so a slow worker cannot overwrite the status of the one that took over. A duplicate that arrives while a lease is live is acknowledged with 200.
 - Webhook handlers return 500 on processing failure so the store retries; signature failures are acknowledged without processing.
 - `cancel_at_period_end` comes only from a notification's `signedRenewalInfo`; a payload without it means *unknown* (`None`) and leaves the stored flag alone, so Restore Purchases cannot un-cancel a subscription.
 - A Stripe event only names the subscription that changed. `SubscriptionService.refresh_stripe_subscription` retrieves it and writes its current state, so late, repeated or reordered events cannot restore an old plan. If Stripe cannot be read, the event fails with 500 and Stripe retries it. The API key therefore needs read access to subscriptions, including listing them.
@@ -679,7 +680,10 @@ Paid gifts use Stripe Checkout `mode=payment`. Fulfillment verifies the
 authenticated owner, reserved session, one line item, quantity, configured
 Price ID, amount, and USD currency. The shared Stripe webhook ledger makes
 Checkout completion, asynchronous success/failure, expiry, refunds, and final
-dispute outcomes repeat safe. Paid value cannot be voided through the admin
+dispute outcomes repeat safe. Refund and dispute events may arrive in any order:
+a full refund or lost dispute is final, a partial refund applies only when its
+cumulative amount grows, and `charge.dispute.created` uses the dispute's current
+status read from Stripe. Paid value cannot be voided through the admin
 API. Pillow renders deterministic 1080x1350 portrait and 1200x630 social
 PNGs. Neither artwork variant contains a claim credential. Artwork layout 3
 uses a separate storage namespace and response URL. It adds an occasion
