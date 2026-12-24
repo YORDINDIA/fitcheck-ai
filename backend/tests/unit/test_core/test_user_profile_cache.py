@@ -24,6 +24,10 @@ def _clean_cache():
     user_profile_cache.clear()
 
 
+def _cached(user_id):
+    return user_profile_cache._get_entry(user_id)[1]
+
+
 def _token(sub="user-1", email="token@example.com"):
     token_data = TokenData(sub=sub, exp=1, aud="authenticated")
     token_data.email = email
@@ -42,42 +46,42 @@ def _profile_result(user_id="user-1", email="user@example.com", **extra):
 
 
 def test_get_returns_none_on_miss_and_after_expiry():
-    assert user_profile_cache.get("u1") is None
+    assert _cached("u1") is None
 
-    user_profile_cache.set_("u1", {"id": "u1"})
-    assert user_profile_cache.get("u1") == {"id": "u1"}
+    user_profile_cache._set_entry("u1", {"id": "u1"})
+    assert _cached("u1") == {"id": "u1"}
 
     # Force expiry without sleeping past the real TTL.
     user_profile_cache._expiry["u1"] = user_profile_cache._now() - 0.001
-    assert user_profile_cache.get("u1") is None
+    assert _cached("u1") is None
 
 
 def test_set_stores_copy_not_reference():
     profile = {"id": "u1", "full_name": "A"}
-    user_profile_cache.set_("u1", profile)
+    user_profile_cache._set_entry("u1", profile)
     profile["full_name"] = "B"
-    assert user_profile_cache.get("u1")["full_name"] == "A"
+    assert _cached("u1")["full_name"] == "A"
 
 
 def test_get_returns_fresh_copy_each_call():
-    user_profile_cache.set_("u1", {"id": "u1"})
-    first = user_profile_cache.get("u1")
+    user_profile_cache._set_entry("u1", {"id": "u1"})
+    first = _cached("u1")
     first["mutated"] = True
-    assert "mutated" not in user_profile_cache.get("u1")
+    assert "mutated" not in _cached("u1")
 
 
 def test_invalidate_drops_entry():
-    user_profile_cache.set_("u1", {"id": "u1"})
+    user_profile_cache._set_entry("u1", {"id": "u1"})
     user_profile_cache.invalidate("u1")
-    assert user_profile_cache.get("u1") is None
+    assert _cached("u1") is None
 
 
 def test_eviction_bounds_entries(monkeypatch):
     monkeypatch.setattr(user_profile_cache, "_MAX_ENTRIES", 4)
     for i in range(6):
-        user_profile_cache.set_(f"u{i}", {"id": f"u{i}"})
-    assert user_profile_cache.get("u0") is None
-    assert user_profile_cache.get("u5") == {"id": "u5"}
+        user_profile_cache._set_entry(f"u{i}", {"id": f"u{i}"})
+    assert _cached("u0") is None
+    assert _cached("u5") == {"id": "u5"}
 
 
 @pytest.mark.asyncio
@@ -145,7 +149,7 @@ async def test_invalidation_during_load_does_not_recache_stale_profile():
     result = await task
     assert result == {"id": "u1", "name": "fresh"}
     assert calls == 2
-    assert user_profile_cache.get("u1") == {"id": "u1", "name": "fresh"}
+    assert _cached("u1") == {"id": "u1", "name": "fresh"}
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +186,7 @@ async def test_email_injection_does_not_leak_into_cached_copy(monkeypatch):
     monkeypatch.setattr(user_service, "execute_with_reconnect", _lookup)
 
     first = await deps.get_current_user(db=Mock(), token_data=_token(email="a@x.com"))
-    cached = user_profile_cache.get("user-1")
+    cached = _cached("user-1")
     second = await deps.get_current_user(db=Mock(), token_data=_token(email="b@x.com"))
 
     assert first["email"] == "a@x.com"

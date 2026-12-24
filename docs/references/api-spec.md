@@ -132,7 +132,6 @@ Common domain error codes (full set in `backend/app/core/exceptions.py`):
 |------|--------|---------|
 | `AUTH_UNAUTHORIZED` | 401 | Missing/invalid credentials |
 | `AUTH_TOKEN_EXPIRED` | 401 | Access token has expired |
-| `AUTH_TOKEN_INVALID` | 401 | Access token is invalid or malformed |
 | `AUTH_EMAIL_EXISTS` | 409 | Email already registered |
 | `PERMISSION_DENIED` | 403 | User lacks permission (admin RBAC) |
 | `VALIDATION_ERROR` | 422 | Request body/query validation failed |
@@ -162,7 +161,7 @@ Common domain error codes (full set in `backend/app/core/exceptions.py`):
 | 204 | No Content — success with no body. |
 | 207 | Multi-Status — partial success (photoshoot sync mode). |
 | 400 | Bad Request — error envelope with a domain code. |
-| 401 | Unauthorized — `AUTH_UNAUTHORIZED` / `AUTH_TOKEN_EXPIRED` / `AUTH_TOKEN_INVALID`. |
+| 401 | Unauthorized — `AUTH_UNAUTHORIZED` / `AUTH_TOKEN_EXPIRED`. |
 | 403 | Forbidden — `PERMISSION_DENIED` (admin routes re-check RBAC server-side). |
 | 404 | Not Found — `NOT_FOUND` family (`ITEM_NOT_FOUND`, `OUTFIT_NOT_FOUND`, ...). |
 | 409 | Conflict — e.g. `AUTH_EMAIL_EXISTS`, `SOCIAL_IMPORT_MFA_REQUIRED`. |

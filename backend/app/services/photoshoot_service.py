@@ -423,24 +423,6 @@ class PhotoshootService:
                 error=str(error),
             )
 
-    @staticmethod
-    async def increment_usage(
-        user_id: str,
-        num_images: int,
-        db: Client,
-    ) -> None:
-        """Reserve daily photoshoot usage through the atomic hosted RPC."""
-        try:
-            reserved, _ = await PhotoshootService.reserve_daily_usage(user_id, num_images, db)
-            if not reserved:
-                raise RateLimitError("Daily photoshoot limit exceeded")
-
-        except RateLimitError:
-            raise
-        except Exception as e:
-            logger.error(f"Error incrementing photoshoot usage for user {user_id}: {e}")
-            raise DatabaseError("Failed to reserve photoshoot usage") from e
-
     # =========================================================================
     # Prompt Generation
     # =========================================================================

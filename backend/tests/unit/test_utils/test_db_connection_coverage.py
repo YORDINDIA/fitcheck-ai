@@ -101,4 +101,3 @@ async def test_db_dependency_helpers(monkeypatch):
 
     assert await connection.get_db() is service
     assert await connection.get_anon_db() is anon
-    assert await connection.get_service_db() is service

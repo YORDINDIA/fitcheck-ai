@@ -2,7 +2,7 @@
 Coverage for blog route branches the sibling test_blog_api.py misses.
 
 Siblings cover the public list/get/categories success paths + cache headers
-and the get-post NotFound path. This file covers verify_admin (allow + deny),
+and the get-post NotFound path. This file covers the in-handler permission gate,
 the public error branches, and the full admin surface: create/update/delete
 posts and the admin list-all endpoint, including duplicate-slug, empty-update,
 empty-write-result and generic-error branches.
@@ -17,7 +17,7 @@ import pytest
 from fastapi import Response
 
 import app.api.v1.blog as blog_module
-from app.api.v1.blog import verify_admin
+from app.api.v1.blog import _require_content_permission
 from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from app.models.blog import BlogPostCreate, BlogPostListParams, BlogPostUpdate
 from tests.utils.fake_db import FakeBuilder, FakeDB, FakeResult
@@ -116,31 +116,31 @@ def _failing_db(error=None):
 
 
 # =============================================================================
-# verify_admin
+# _require_content_permission
 # =============================================================================
 
 
-def test_verify_admin_allows_explicit_admin_role():
-    verify_admin({"id": "admin-1", "role": "admin"})
+def test_content_gate_allows_explicit_admin_role():
+    _require_content_permission({"id": "admin-1", "role": "admin"}, "content.write")
 
 
-def test_verify_admin_allows_legacy_is_admin_flag():
-    verify_admin({"id": "admin-1", "is_admin": True})
+def test_content_gate_allows_legacy_is_admin_flag():
+    _require_content_permission({"id": "admin-1", "is_admin": True}, "content.write")
 
 
-def test_verify_admin_denies_fitcheck_email_without_role():
+def test_content_gate_denies_fitcheck_email_without_role():
     """A @fitcheckaiapp.com email alone no longer grants admin access.
 
-    The email-domain fallback was removed 2026-08-08; verify_admin requires
+    The email-domain fallback was removed 2026-08-08; the gate requires
     an explicit admin role or the is_admin flag.
     """
     with pytest.raises(PermissionDeniedError):
-        verify_admin({"id": "admin-1", "email": "editor@fitcheckaiapp.com"})
+        _require_content_permission({"id": "admin-1", "email": "editor@fitcheckaiapp.com"}, "content.write")
 
 
-def test_verify_admin_denies_plain_user():
+def test_content_gate_denies_plain_user():
     with pytest.raises(PermissionDeniedError):
-        verify_admin({"id": "user-1", "role": "user"})
+        _require_content_permission({"id": "user-1", "role": "user"}, "content.write")
 
 
 # =============================================================================

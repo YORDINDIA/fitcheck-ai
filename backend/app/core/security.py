@@ -311,22 +311,6 @@ async def verify_token(
         raise _unauthorized() from e
 
 
-async def get_current_user_id(
-    token_data: TokenData = Depends(verify_token)
-) -> str:
-    """Extract user ID from verified token.
-
-    This is a convenience dependency for routes that only need the user ID.
-
-    Args:
-        token_data: Verified token data from verify_token
-
-    Returns:
-        User ID string
-    """
-    return token_data.sub
-
-
 async def get_current_user_email(
     token_data: TokenData = Depends(verify_token)
 ) -> Optional[str]:

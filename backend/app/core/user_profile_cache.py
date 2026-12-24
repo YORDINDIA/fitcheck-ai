@@ -69,12 +69,6 @@ def _get_entry(user_id: str) -> tuple[bool, Optional[Dict[str, Any]]]:
     return True, dict(entry)
 
 
-def get(user_id: str) -> Optional[Dict[str, Any]]:
-    """Return a copy of the cached profile, or None on miss/negative hit."""
-    _, profile = _get_entry(user_id)
-    return profile
-
-
 def _set_entry(user_id: str, profile: Optional[Dict[str, Any]]) -> None:
     """Store a positive or negative lookup result for the TTL window."""
     _cache[user_id] = dict(profile) if isinstance(profile, dict) else _MISSING
@@ -83,12 +77,6 @@ def _set_entry(user_id: str, profile: Optional[Dict[str, Any]]) -> None:
     while len(_cache) > _MAX_ENTRIES:
         evicted, _ = _cache.popitem(last=False)
         _expiry.pop(evicted, None)
-
-
-def set_(user_id: str, profile: Dict[str, Any]) -> None:
-    """Cache a copy of the profile for the TTL window."""
-    if isinstance(profile, dict):
-        _set_entry(user_id, profile)
 
 
 def invalidate(user_id: str) -> None:

@@ -10,7 +10,6 @@ from PIL import Image
 
 from app.utils import background_removal
 from app.utils import process_metrics
-from app.utils.background_removal import remove_white_background_base64
 from app.utils.image_processing import decode_and_validate_base64_image
 from app.utils.retry import with_retry
 
@@ -198,16 +197,6 @@ def test_log_memory_rate_limit_early_return(monkeypatch):
 # ---------------------------------------------------------------------------
 # app/utils/background_removal.py
 # ---------------------------------------------------------------------------
-
-
-def test_matte_extension_maps_webp():
-    assert background_removal.matte_extension() == ".webp"
-
-
-def test_base64_wrapper_decode_failure_echoes_input():
-    raw, status = remove_white_background_base64("!!!not-base64!!!")
-    assert raw == "!!!not-base64!!!"
-    assert status == background_removal.STATUS_ERROR
 
 
 def test_mask_fraction_counts_set_pixels():

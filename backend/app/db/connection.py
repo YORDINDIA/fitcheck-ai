@@ -323,12 +323,3 @@ async def get_db() -> Client:
 async def get_anon_db() -> Client:
     """Dependency: a fresh publishable-key client for this request's auth flow."""
     return SupabaseDB.get_auth_client()
-
-
-async def get_service_db() -> Client:
-    """Dependency function to get the Supabase service client with elevated privileges.
-
-    Usage in FastAPI routes:
-        db: Client = Depends(get_service_db)
-    """
-    return SupabaseDB.get_service_client()

@@ -37,7 +37,6 @@ from app.utils.background_removal import (
     STATUS_SKIPPED_NO_BACKGROUND,
     matte_content_type,
     remove_white_background,
-    remove_white_background_base64,
 )
 from app.utils.image_processing import downscale_base64_image
 
@@ -361,22 +360,6 @@ def test_malformed_bytes_return_error_status_and_do_not_raise():
     assert result.status == STATUS_ERROR
     assert result.image_bytes == b"definitely not image bytes"
     assert result.width is None and result.height is None
-
-
-def test_base64_wrapper_echoes_input_on_error():
-    junk = base64.b64encode(b"not an image").decode("utf-8")
-    out, status = remove_white_background_base64(junk)
-    assert status == STATUS_ERROR
-    assert out == junk
-
-
-def test_base64_wrapper_returns_new_bytes_on_success():
-    source = _b64(_dark_garment_on_white())
-    out, status = remove_white_background_base64(source)
-    assert status == STATUS_MATTED
-    assert out != source
-    with Image.open(io.BytesIO(base64.b64decode(out))) as img:
-        assert img.mode == "RGBA"
 
 
 @pytest.mark.parametrize("fmt", ["WEBP", "PNG"])

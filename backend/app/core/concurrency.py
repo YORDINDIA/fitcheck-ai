@@ -2,8 +2,7 @@
 Process-wide concurrency gates for AI extraction and generation.
 
 Single source of truth for the asyncio.Semaphore singletons shared across all
-concurrent batch jobs (batch_extraction_service.py) and the outfit-variation
-fan-out (image_generation_agent.generate_variations). Caps are configurable via
+concurrent batch jobs (batch_extraction_service.py). Caps are configurable via
 AI_EXTRACTION_CONCURRENCY / AI_GENERATION_CONCURRENCY /
 AI_IMAGE_PROVIDER_CONCURRENCY (see app/core/config.py).
 
@@ -68,7 +67,7 @@ class _ReentrantSemaphoreSlot:
     """Reentrant per-task acquisition of one process-wide semaphore.
 
     ``asyncio.Semaphore`` is not reentrant, and every image-generation entry
-    point nests (variations -> generate_outfit -> _generate_with_references;
+    point nests (generate_outfit -> _generate_with_references;
     batch -> generate_product_image -> _generate_image). Held-state is tracked
     per ``asyncio.Task`` (not a ContextVar): the outermost acquisition by a
     task takes the slot, nested acquisitions from the SAME task are no-ops.
@@ -124,7 +123,7 @@ class ImageGenSlot(_ReentrantSemaphoreSlot):
     """Reentrant per-task acquisition of GENERATION_SEMAPHORE.
 
     Every image-generation entry point (try-on, outfit, product, photoshoot,
-    batch items, variations) acquires the process-wide GENERATION_SEMAPHORE
+    batch items) acquires the process-wide GENERATION_SEMAPHORE
     through this manager so ALL callers share ONE concurrency budget instead
     of each running unbounded (2026-08-03: container OOM during a try-on /
     image-gen storm - TD-044; each in-flight request buffers multi-MB base64).

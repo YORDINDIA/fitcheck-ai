@@ -297,32 +297,6 @@ async def ip_rate_limited_operation(request: Request, operation_type: str):
         raise
 
 
-async def get_ip_usage_stats(ip_address: str) -> dict:
-    """
-    Get current usage stats for an IP address.
-
-    Useful for displaying remaining quota to users.
-    """
-    stats = {}
-    cutoff = utcnow() - RATE_LIMIT_WINDOW
-
-    async with _lock:
-        for operation_type, limit in DEMO_RATE_LIMITS.items():
-            usage_list = _ip_usage[ip_address][operation_type]
-            # Clean old entries
-            usage_list[:] = [ts for ts in usage_list if ts > cutoff]
-            current_count = len(usage_list)
-
-            stats[operation_type] = {
-                "used": current_count,
-                "limit": limit,
-                "remaining": max(0, limit - current_count),
-            }
-        _prune_ip_usage_locked(cutoff)
-
-    return stats
-
-
 async def check_auth_rate_limit(
     ip_address: str,
     operation_type: str,

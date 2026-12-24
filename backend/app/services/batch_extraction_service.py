@@ -112,8 +112,7 @@ def _avatar_host_allowed(url: str) -> bool:
     return any(host == base or host.endswith("." + base) for base in _AVATAR_HOST_ALLOWLIST)
 
 # EXTRACTION_SEMAPHORE / GENERATION_SEMAPHORE live in app.core.concurrency so
-# they are shared process-wide across all concurrent jobs AND the variation
-# fan-out in image_generation_agent. Cap is configurable via
+# they are shared process-wide across all concurrent jobs. Cap is configurable via
 # AI_EXTRACTION_CONCURRENCY / AI_GENERATION_CONCURRENCY env vars (default 30).
 
 OnItemsReady = Optional[Callable[[List[DetectedItemData]], Awaitable[None]]]

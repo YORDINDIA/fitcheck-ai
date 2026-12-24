@@ -390,20 +390,6 @@ class TestPhotoshootUsageTracking:
 
         assert pro_limit > free_limit
 
-    @pytest.mark.asyncio
-    async def test_usage_increment(self, mock_db):
-        """The compatibility wrapper delegates to the atomic reservation path."""
-        with patch.object(
-            PhotoshootService,
-            "reserve_daily_usage",
-            new_callable=AsyncMock,
-            return_value=(True, Mock()),
-        ) as reserve:
-            await PhotoshootService.increment_usage("user-123", 3, mock_db)
-
-        reserve.assert_awaited_once_with("user-123", 3, mock_db)
-
-
 class TestSceneLabels:
     """Scene labels broadcast in SSE events so clients show what's generating."""
 

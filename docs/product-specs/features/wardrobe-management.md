@@ -198,7 +198,7 @@ POST /api/v1/items
 **Item images and flat-lay outfit looks are transparent. Model/avatar looks are opaque on flat white.**
 
 - No AI provider we use can return an alpha channel, so the backdrop is removed **after** generation by `app/utils/background_removal.py` (Pillow only: a near-white channel test at full resolution plus a border-seeded flood fill at 256px for connectivity). Output is **WebP q85 with alpha**, roughly half the bytes of the opaque JPEG it replaces.
-- Matting is wired at exactly two places in `app/agents/image_generation_agent.py`: the `generate_product_image` return and `generate_outfit`'s flat-lay branch. `generate_flat_lay` and any `include_model=False` request inherit it.
+- Matting is wired at exactly two places in `app/agents/image_generation_agent.py`: the `generate_product_image` return and `generate_outfit`'s flat-lay branch. Any `include_model=False` request inherits it.
 - **Transparency for person shots is deliberately out of scope.** A hard-threshold matte cannot cut hair — wisps and the hairline are a sub-pixel alpha problem — and the guards would not catch the failure, because a full-body figure lands around 0.70–0.80 transparent, under `MAX_TRANSPARENT_FRACTION`. That needs a real segmentation model.
 - Model/avatar looks are still forced onto **flat white** so they read consistently beside the transparent item tiles, and so the corpus is matte-ready if a segmenter is ever added.
 - Three guards make the failure mode **"some white items keep their white background", never "some white items are destroyed"**: no white backdrop found → the original is kept; the matte ate the subject → the original is kept; the centre of the frame went transparent → the original is kept.

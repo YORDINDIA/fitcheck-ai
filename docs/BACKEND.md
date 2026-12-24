@@ -154,7 +154,7 @@ required by the `/ready` schema check only when `ENABLE_GAMIFICATION=true`
 File storage is a **private S3-compatible bucket** — Railway Bucket (since the 2026-08-04 migration) or Cloudflare R2 (2026-08-05 egress RCA; R2 egress is $0). The S3 layer is provider-agnostic; moving providers is an env repoint + object copy, no storage code change. The DB (Postgres) + Auth stay on Supabase; only file storage changes.
 
 - **S3 backend** — `app/services/object_storage.py` implements `S3StorageBackend`, a thin `aioboto3` wrapper (upload / download / copy / delete / delete_many / presigned GET / list_keys / close). `get_storage_backend()` returns a process-wide lazy singleton; `close_storage_backend()` releases it at shutdown. The constructor accepts explicit endpoint/region/keys/bucket overrides — used by `storage_inventory.py`'s `--endpoint/--bucket` flags to inspect a bucket other than the configured one (e.g. the old bucket after a provider cutover).
-- **Service layer** — `app/services/storage_service.py` keeps its existing public method signatures and return shapes so callers change as little as possible; internals now talk to `S3StorageBackend`. `_build_key(user_id, category, ext)` replaces the old filename generator.
+- **Service layer** — `app/services/storage_service.py` keeps its existing public method signatures and return shapes so callers change as little as possible; internals now talk to `S3StorageBackend`. `mint_key(user_id, category, ext)` (`app/core/storage_keys.py`) replaces the old filename generator.
 - **Key layout** — `{user_id}/{category}/{uuid4hex}.{ext}` (no timestamps). Categories: `items`, `outfits`, `avatars`, `sources`, `feedback`. Temporary previews and user-saved renders live in shared **top-level folders** — `tmp/{user_id}/{source}/...` (photoshoot / batch / social-import review previews) and `generated/{user_id}/{image_type}/...` (try-on / outfit / product renders — `save_to_storage` defaults to **true** since 2026-08-09, so generation responses are URL-first and the multi-MB inline `image_base64` only appears as a storage-failure fallback) — so every preview in the bucket shares ONE common prefix and the whole folder can be listed or cleared in a single pass (`scripts/cleanup_temp_assets.py`). Extensions derive from sniffed bytes (`EXTENSION_BY_MIME`). `promote_temp_image_to_item` moves `tmp/...` → `items/...` via an S3 server-side copy. The serving allowlist (`app/api/v1/images.py`, `infra/images-worker/worker.js`) accepts both the top-level form and the legacy per-user form (`{user_id}/tmp|generated/...`) until `scripts/migrate_temp_keys_layout.py` has converted every old key.
 - **Accepted upload formats** — `SUPPORTED_UPLOAD_MIME_TYPES` (`app/utils/image_processing.py`) and `ALLOWED_IMAGE_EXTENSIONS` (`app/services/storage_service.py`) gate every upload: JPEG, PNG, WebP, GIF, AVIF, plus HEIC/HEIF, BMP, TIFF. Every stored image is normalized by `StorageService._normalize_upload_bytes` (run on the bounded image executor after `_validate_image`) to the **storage compression profile**: HEIC/HEIF/BMP/TIFF are transcoded to WebP (browsers cannot render them), and everything is downscaled to `STORAGE_MAX_EDGE` (2048px) and re-encoded as WebP at `STORAGE_QUALITY` (82) whenever that is strictly smaller than the input (keep-smaller — an already-optimized WebP or small PNG passes through byte-identical). Animated GIFs pass through untouched. Alpha survives (WebP), so background-removed cutouts stay transparent. The key/content-type are minted from the sniffed final bytes, so converted objects carry `.webp` / `image/webp`. Nothing downstream consumes more than 2048px (AI references are capped at 1568px before leaving the app), so this is lossless at display sizes while cutting stored bytes ~3-4x.
 - **Thumbnails** — every canonical upload (items/outfits/avatars/sources/feedback) writes a deterministic `{storage_path}_thumb.webp` sibling (downscaled to `THUMB_MAX_EDGE` and re-encoded as WebP at `THUMB_QUALITY` 75 — `THUMB_EXTENSION = ".webp"` / `image/webp`; transparency survives, and the key extension, stored bytes and Content-Type always agree). Promote, delete, delete-multiple and account deletion (`resolve_owned_storage_paths`) all handle thumbs; the inventory script treats `_thumb` keys as referenced. `generate_thumbnails.py` backfills the legacy corpus.
@@ -245,8 +245,8 @@ trust boundary** — the UI's permission gating is cosmetic.
   explorer +
   per-entity history), `search`, `settings` (read-only deployment info).
   Blog admin writes stay in `blog.py` (`/api/v1/blog/admin/posts`, …) guarded
-  by its local `verify_admin` — now a thin wrapper over the shared role
-  resolution; the admin app's content feature is the UI for them.
+  by the shared `content.write` permission; the admin app's content feature is
+  the UI for them.
 - **Dashboards aggregates are SQL RPCs, not PostgREST selects** — this
   project's PostgREST has select-side aggregates disabled
   (`db-aggregates-enabled = false`) and the legacy bare-`count` select
@@ -404,7 +404,7 @@ Server-generated prose that is *not* model output — weather `notes`, astrology
 recommendation `reasons`, photoshoot use-case `description`s — is still English and still
 returned to the client. Moving it into the client's own locale files is the fix; do not add a
 second translation system here. The complete list, with the Flutter file that renders each one,
-is `store/i18n/backend-strings.json` (46 strings: 22 prose, 12 label, 9 template, 3 `freetext`).
+is `store/i18n/backend-strings.json` (45 strings: 22 prose, 12 label, 8 template, 3 `freetext`).
 **Rule: any new user-visible English literal added to a response payload gets a row in that
 inventory in the same change.** `freetext` entries are model output (`image_description`,
 `person_label`, item `description`) and cannot be ARB entries at all; the inventory says what the
@@ -503,12 +503,12 @@ Synchronous helpers still exist for one-offs (`POST /ai/extract-items`, `POST /a
 
 #### Batch concurrency caps
 
-The pipeline enforces two **process-wide** `asyncio.Semaphore` ceilings (singletons in `app/core/concurrency.py`, shared across all concurrent jobs on the worker and the outfit-variation fan-out in `image_generation_agent`):
+The pipeline enforces two **process-wide** `asyncio.Semaphore` ceilings (singletons in `app/core/concurrency.py`, shared across all concurrent jobs on the worker):
 
 | Env var | Default | Caps |
 |---------|---------|------|
 | `AI_EXTRACTION_CONCURRENCY` | 30 | concurrent per-image vision extraction calls |
-| `AI_GENERATION_CONCURRENCY` | 30 | concurrent per-item product-image generations (also gates `generate_variations`) |
+| `AI_GENERATION_CONCURRENCY` | 30 | concurrent per-item product-image generations |
 | `AI_IMAGE_PROVIDER_CONCURRENCY` | 15 | concurrent image requests in flight at the shared gateway, nested INSIDE `AI_GENERATION_CONCURRENCY` |
 
 Each matte adds ~110ms of GIL-held C work per generated image, run via `asyncio.to_thread` so it never sits on the event loop serving the SSE stream (a full-resolution flood fill would have been ~562ms and, at 30-wide, ~17s of serialized CPU).
@@ -535,7 +535,7 @@ No provider we use can return an alpha channel (`_generate_image_via_images_api`
 | Path | Matted? |
 |------|---------|
 | `generate_product_image` | yes, and **cropped** to the item plus a ~3% transparent pad (`crop=True`) |
-| `generate_outfit` flat-lay branch (incl. `generate_flat_lay`, `include_model=False`) | yes, full-frame (outfit tiles use `object-cover`; a tight flat-lay would lose its top and bottom) |
+| `generate_outfit` flat-lay branch (`include_model=False`) | yes, full-frame (outfit tiles use `object-cover`; a tight flat-lay would lose its top and bottom) |
 | `generate_outfit` avatar branch, generic-model branch, `generate_try_on` | **no** — a threshold matte cannot cut hair, and the guards do not catch it (a full-body figure lands ~0.70–0.80 transparent, under `MAX_TRANSPARENT_FRACTION`) |
 
 - Crop rule (`CROP_*` constants): bbox of alpha ≥ 8, grown by `max(8px, 3% of the long edge)`, clamped to the frame. Tiles show the item instead of a 1024px empty field, so clients render cutouts `object-contain` / `BoxFit.contain` and never `cover`. With `crop=True`, already-transparent input is cropped the same way (`cropped`) or left alone when already tight (`skipped_no_background`), so a re-run is a no-op.

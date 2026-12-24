@@ -169,19 +169,6 @@ def mint_export_key(user_id: str) -> str:
     return f"{USERS_FOLDER}/{user_id}/{EXPORT_CATEGORY}/data.json"
 
 
-def mint_public_key(group: str, slug: str, ext: str) -> str:
-    """Mint a public asset key ``public/{group}/{slug}/{uuid4hex}.{ext}``.
-
-    Public assets are owned by nobody and served without auth (banners,
-    landing-page images, blog art, static assets). ``group`` must be one of
-    ``PUBLIC_GROUPS``.
-    """
-    if group not in PUBLIC_GROUPS:
-        raise ValueError(f"not a public asset group: {group!r}")
-    ext = ext if ext.startswith(".") else f".{ext}"
-    return f"{PUBLIC_FOLDER}/{group}/{slug}/{uuid.uuid4().hex}{ext}"
-
-
 def thumb_key_for(storage_path: Optional[str]) -> Optional[str]:
     """Derive the thumbnail object key for a canonical ``storage_path``.
 
@@ -453,9 +440,3 @@ def is_preview_key(key: Optional[str]) -> bool:
     """
     ref = parse_key(key)
     return ref is not None and ref.layout == "preview"
-
-
-def is_public_key(key: Optional[str]) -> bool:
-    """True when ``key`` is a public (no-auth) asset under ``public/``."""
-    ref = parse_key(key)
-    return ref is not None and ref.layout == "public"

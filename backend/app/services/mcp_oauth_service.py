@@ -449,13 +449,3 @@ def _seconds_from_now(seconds: int) -> str:
     from datetime import timedelta
 
     return (utcnow() + timedelta(seconds=seconds)).isoformat()
-
-
-def _is_expired(iso_timestamp: str) -> bool:
-    from datetime import datetime, timedelta
-
-    try:
-        parsed = datetime.fromisoformat(iso_timestamp.replace("Z", "+00:00"))
-    except ValueError:
-        return True
-    return parsed < (utcnow() - timedelta(seconds=1))

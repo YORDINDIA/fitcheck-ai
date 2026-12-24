@@ -2,7 +2,7 @@
 
 The sibling test_ip_rate_limit_client_ip.py covers client-IP resolution and
 auth-rate-limit checks; this file covers the demo-operation context manager's
-limit-exceeded raise and the usage-stats reader.
+limit-exceeded raise and the pruning of stale usage.
 """
 
 from datetime import timedelta
@@ -13,7 +13,7 @@ from app.core import ip_rate_limit
 from app.core.exceptions import RateLimitError
 from app.core.ip_rate_limit import (
     RATE_LIMIT_WINDOW,
-    get_ip_usage_stats,
+    check_ip_rate_limit,
     increment_ip_usage,
     ip_rate_limited_operation,
 )
@@ -48,22 +48,24 @@ async def test_ip_rate_limited_operation_yields_on_allowed():
         assert check["remaining"] == 3
 
     # The usage was incremented once the block ran.
-    assert (await get_ip_usage_stats(ip))["extraction"]["used"] == 1
+    assert (await check_ip_rate_limit(ip, "extraction"))["current_count"] == 1
 
 
 @pytest.mark.asyncio
-async def test_get_ip_usage_stats_prunes_stale_entries():
+async def test_check_ip_rate_limit_prunes_stale_entries():
     ip = "203.0.113.9"
     # One fresh usage and one older than the 24h window.
     await increment_ip_usage(ip, "extraction")
     ip_rate_limit._ip_usage[ip]["try_on"].append(utcnow() - RATE_LIMIT_WINDOW - timedelta(minutes=1))
 
-    stats = await get_ip_usage_stats(ip)
+    async def usage(operation):
+        check = await check_ip_rate_limit(ip, operation)
+        return check["current_count"], check["limit"], check["remaining"]
 
-    assert stats["extraction"] == {"used": 1, "limit": 3, "remaining": 2}
+    assert await usage("extraction") == (1, 3, 2)
     # The stale try_on entry was pruned.
-    assert stats["try_on"] == {"used": 0, "limit": 2, "remaining": 2}
-    assert stats["photoshoot"] == {"used": 0, "limit": 1, "remaining": 1}
+    assert await usage("try_on") == (0, 2, 2)
+    assert await usage("photoshoot") == (0, 1, 1)
 
 
 def _request(ip: str):

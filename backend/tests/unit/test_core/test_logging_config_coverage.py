@@ -16,8 +16,6 @@ from app.core.logging_config import (
     ContextLogger,
     JsonFormatter,
     PrettyFormatter,
-    get_logger,
-    sanitize_for_logging,
     setup_session_logging,
 )
 from app.core.middleware import CorrelationIdLogFilter
@@ -209,24 +207,3 @@ def test_setup_session_logging_respects_invalid_log_level(monkeypatch, tmp_path)
     setup_session_logging()
 
     assert root.level == logging.INFO  # falls back to INFO
-
-
-# ---------------------------------------------------------------------------
-# get_logger / sanitize_for_logging
-# ---------------------------------------------------------------------------
-
-
-def test_get_logger_returns_standard_logger():
-    assert get_logger("coverage.plain").name == "coverage.plain"
-
-
-def test_sanitize_for_logging_truncates_long_strings_recursively():
-    long_str = "x" * 500
-    assert "truncated 500 chars" in sanitize_for_logging(long_str)
-    assert sanitize_for_logging("short") == "short"
-    assert sanitize_for_logging({"a": long_str, "b": "ok"})["b"] == "ok"
-    assert "truncated" in sanitize_for_logging({"a": long_str})["a"]
-    assert "truncated" in sanitize_for_logging([long_str, "fine"])[0]
-    assert sanitize_for_logging([long_str, "fine"])[1] == "fine"
-    assert sanitize_for_logging(42) == 42
-    assert sanitize_for_logging(None) is None

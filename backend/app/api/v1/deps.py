@@ -307,7 +307,7 @@ async def get_current_user(
 # =============================================================================
 # ACTIVE-USER DEPENDENCY
 #
-# Token-only routes (get_current_user_id) never checked the suspension flag:
+# Token-only routes never checked the suspension flag:
 # a suspended account could keep calling every route that resolved the token
 # without loading the profile. get_active_user_id is the same cheap token
 # dependency PLUS the is_active gate — one PK select on users.is_active, same
@@ -379,8 +379,7 @@ async def get_active_user_id(
 async def require_admin(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
     """Require an admin role (super_admin | admin | ops | support | content_editor).
 
-    Replaces the legacy per-route ``verify_admin`` checks (blog.py) with one
-    shared dependency; a plain ``user`` role gets 403.
+    A plain ``user`` role gets 403.
     """
     from app.core.permissions import ADMIN_ROLES, get_user_role
 

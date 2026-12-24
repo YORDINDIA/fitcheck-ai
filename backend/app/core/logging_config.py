@@ -166,7 +166,6 @@ class PrettyFormatter(logging.Formatter):
     }
 
     RESET = "\033[0m"
-    DIM = "\033[2m"
     DIM_WHITE = "\033[2;37m"
     BLUE = "\033[34m"
     DIM_CYAN = "\033[2;36m"
@@ -328,39 +327,3 @@ def setup_session_logging() -> str:
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 
     return log_file_path
-
-
-def get_logger(name: str) -> logging.Logger:
-    """Get a logger instance with the given name.
-
-    Convenience function that ensures loggers are properly namespaced.
-
-    Args:
-        name: Logger name (typically __name__ from the calling module)
-
-    Returns:
-        Configured logger instance
-    """
-    return logging.getLogger(name)
-
-
-def sanitize_for_logging(data: Any, max_str_length: int = 100) -> Any:
-    """
-    Recursively sanitize data for logging by truncating long strings (like base64 images).
-
-    Args:
-        data: The data to sanitize (dict, list, str, or other)
-        max_str_length: Maximum length for string values before truncation
-
-    Returns:
-        Sanitized copy of the data with long strings truncated
-    """
-    if isinstance(data, str):
-        if len(data) > max_str_length:
-            return f"{data[:50]}...[truncated {len(data)} chars]"
-        return data
-    elif isinstance(data, dict):
-        return {k: sanitize_for_logging(v, max_str_length) for k, v in data.items()}
-    elif isinstance(data, list):
-        return [sanitize_for_logging(item, max_str_length) for item in data]
-    return data

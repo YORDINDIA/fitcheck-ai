@@ -599,28 +599,6 @@ async def test_release_daily_usage_tolerates_rpc_failure():
     await PhotoshootService.release_daily_usage("u1", 2, db)
 
 
-@pytest.mark.asyncio
-async def test_increment_usage_raises_rate_limit_when_not_reserved():
-    with patch.object(
-        PhotoshootService,
-        "reserve_daily_usage",
-        new=AsyncMock(return_value=(False, _usage())),
-    ):
-        with pytest.raises(RateLimitError, match="Daily photoshoot limit exceeded"):
-            await PhotoshootService.increment_usage("u1", 3, Mock())
-
-
-@pytest.mark.asyncio
-async def test_increment_usage_wraps_reservation_failure():
-    with patch.object(
-        PhotoshootService,
-        "reserve_daily_usage",
-        new=AsyncMock(side_effect=DatabaseError("reserve down")),
-    ):
-        with pytest.raises(DatabaseError):
-            await PhotoshootService.increment_usage("u1", 3, Mock())
-
-
 # --------------------------------------------------------------------------- #
 # generate_prompts
 # --------------------------------------------------------------------------- #

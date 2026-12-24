@@ -38,31 +38,11 @@ router = APIRouter()
 # =============================================================================
 
 
-def verify_admin(user: Dict[str, Any]) -> None:
-    """
-    Verify that the user has admin privileges.
-
-    Thin wrapper over the shared RBAC gate (app.core.permissions.get_user_role):
-    an explicit admin ``role`` wins; otherwise the legacy ``is_admin`` flag
-    grants admin (the email-domain bootstrap was removed 2026-08-08).
-
-    Legacy: admin CRUD routes now use the fine-grained
-    ``require_permission("content.read"/"content.write")`` dependency (A8-02);
-    this helper remains for the direct-call tests and as the coarse gate.
-    """
-    from app.core.permissions import ADMIN_ROLES, get_user_role
-
-    if get_user_role(user) not in ADMIN_ROLES:
-        logger.warning(f"Non-admin user {user.get('id')} attempted admin operation")
-        raise PermissionDeniedError("Admin access required for this operation")
-
-
 def _require_content_permission(user: Dict[str, Any], permission: str) -> None:
     """Fine-grained gate used inside the handlers (A8-02).
 
     The router-level ``Depends(require_permission(...))`` enforces this at
-    request time; the in-handler check keeps direct calls (and tests) honest
-    and mirrors the old ``verify_admin`` placement.
+    request time; the in-handler check keeps direct calls (and tests) honest.
     """
     from app.core.permissions import has_permission
 
