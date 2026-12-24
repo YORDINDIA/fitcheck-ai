@@ -112,7 +112,7 @@ reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
   — `DELETE /{outfit_id}`, `/{outfit_id}/items/{item_id}`,
   `/{outfit_id}/images/{image_id}`; reconnected 2026-08-07), `get_subscription`
   (also the shared choke point behind `/subscription`, `/referral/*`,
-  `/users/dashboard`), usage check/increment + `reserve/release_ai_usage`,
+  `/users/dashboard`), usage check/increment,
   AI settings, `/users/me` + `/settings` + `/preferences`, referral service,
   and object-storage uploads via the S3 backend (2026-08-01 + 2026-08-03 incidents).
 - **Null in a partial update** (`sent_fields` in `app/models/common.py`): a null
@@ -584,7 +584,7 @@ Subscription-aware AI limits live in `app.services.rate_limit` (`rate_limited_op
 
 ### Quota reservation migrations (hosted Supabase)
 
-AI admission is enforced by atomic DB RPCs, not read-then-write counters: `reserve_ai_usage` / `release_ai_usage` for the daily AI quotas (`AISettingsService.reserve_usage`), `reserve_usage` for the monthly subscription quotas (`SubscriptionService.increment_usage`), and `reserve_daily_photoshoot_usage` for photoshoot. All three live in migrations **022** (`backend/db/supabase/migrations/022_wave_b_hardening.sql`), **024** (`024_atomic_daily_quota_reservations.sql`), and **026** (`026_harden_rpc_privileges.sql`, which revokes them from browser roles and grants to `service_role`). If the hosted DB is missing them, PostgREST answers every `rpc()` with `PGRST202` and admission fails closed.
+AI admission is enforced by atomic DB RPCs, not read-then-write counters: `reserve_ai_usage` / `release_ai_usage` for the daily AI quotas (`AISettingsService.reserve_usage`), `reserve_usage` for the monthly subscription quotas (`SubscriptionService.increment_usage`), and `reserve_daily_photoshoot_usage` for photoshoot. All three live in migrations **022** (`backend/db/supabase/migrations/022_wave_b_hardening.sql`), **024** (`024_atomic_daily_quota_reservations.sql`), and **026** (`026_harden_rpc_privileges.sql`, which revokes them from browser roles and grants to `service_role`). If the hosted DB is missing them, PostgREST answers every `rpc()` with `PGRST202` and admission fails closed. Neither `reserve_ai_usage` nor `release_ai_usage` is retried after a connection error, because the first call may have committed. The read path (`get_user_settings`) resets a stale day only while `last_reset_date` still holds the value it read, and creates a missing row with DO NOTHING, so it cannot erase a concurrent reservation. `users.custom_daily_quota` drives both enforcement and the usage screen (`_effective_daily_limits`).
 
 That failure mode hit production on 2026-07-31: every `POST /api/v1/ai/batch-extract-multipart` returned 500 ("Failed to reserve AI usage") and related quota paths 503 because the migrations had never been applied to the hosted project. The services now log the actionable detail — which function is missing and which migrations create it (via `is_pgrst202_missing_rpc` / `missing_rpc_log_hint` in `app/utils/db.py`) — and return a **friendly** 503 (`AI_SERVICE_ERROR`) to the client; raw DB/RPC text is never sent to users (regression-tested in `backend/tests/test_wave_b_hardening.py`). Apply the migrations in order on the hosted DB whenever the backend is deployed past a124226 (verify-before-apply checklist in `docs/exec-plans/active/2026-08-01-batch-quota-rpc-outage-fix.md`).
 

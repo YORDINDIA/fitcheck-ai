@@ -93,11 +93,11 @@ class TestGetUserSettingsProvisioning:
             result = await AISettingsService.get_user_settings("u1", db=FakeDb())
 
         assert upsert_seen["seen"] is True
-        assert upsert_seen["kwargs"] == {"on_conflict": "user_id"}
+        assert upsert_seen["kwargs"] == {"on_conflict": "user_id", "ignore_duplicates": True}
         assert operations == [
             "get_user_ai_settings.select",
-            "get_user_ai_settings.upsert_default",
-            "get_user_ai_settings.reselect_default",
+            "user_ai_settings.insert_default",
+            "get_user_ai_settings.reselect",
         ]
         assert result["user_id"] == "u1"
 

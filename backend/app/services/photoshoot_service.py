@@ -11,7 +11,7 @@ import json
 import uuid
 from datetime import datetime, date, timedelta, timezone
 from app.utils.datetime_util import utcnow, utcnow_iso, utc_today
-from app.utils.db import execute_with_reconnect, unwrap_rpc_bool
+from app.utils.db import execute_with_reconnect, is_request_not_sent_error, unwrap_rpc_bool
 from app.utils.json_utils import extract_json_block
 from app.core.concurrency import image_gen_slot
 from app.utils.image_processing import to_data_url
@@ -299,16 +299,22 @@ class PhotoshootService:
                         else last_reset
                     )
                     if last_reset_date < today:
+                        # Reset only if the row still carries the stale date we
+                        # read: reserve_daily_photoshoot_usage resets it too, and
+                        # an unconditional write would erase what it reserved.
                         period_start = SubscriptionService._get_current_period_start()
-                        await asyncio.to_thread(db.table("subscription_usage").update(
+                        reset = await asyncio.to_thread(db.table("subscription_usage").update(
                             {
                                 "daily_photoshoot_images": 0,
                                 "last_photoshoot_reset": today.isoformat(),
                             }
                         ).eq("user_id", user_id).eq(
                             "period_start", period_start.isoformat()
-                        ).execute)
+                        ).eq("last_photoshoot_reset", str(last_reset)).execute)
                         used_today = 0
+                        if not reset.data:
+                            usage_record = await PhotoshootService.get_or_create_daily_usage(user_id, db)
+                            used_today = usage_record.get("daily_photoshoot_images", 0) or 0
                 except Exception as e:
                     logger.debug(f"Failed to parse last_photoshoot_reset date: {e}")
 
@@ -356,8 +362,8 @@ class PhotoshootService:
         await PhotoshootService.get_or_create_daily_usage(user_id, db)
         period_start = SubscriptionService._get_current_period_start()
         try:
-            result = await asyncio.to_thread(
-                db.rpc(
+            result = await execute_with_reconnect(
+                lambda d: d.rpc(
                     "reserve_daily_photoshoot_usage",
                     {
                         "p_user_id": user_id,
@@ -365,7 +371,10 @@ class PhotoshootService:
                         "p_count": num_images,
                         "p_limit": daily_limit,
                     },
-                ).execute
+                ).execute(),
+                db,
+                extra={"operation": "reserve_daily_photoshoot_usage", "user_id": user_id},
+                should_retry=is_request_not_sent_error,
             )
         except Exception as error:
             logger.error("Failed to reserve photoshoot usage", user_id=user_id, error=str(error))
@@ -394,15 +403,18 @@ class PhotoshootService:
             return
         try:
             period_start = SubscriptionService._get_current_period_start()
-            await asyncio.to_thread(
-                db.rpc(
+            await execute_with_reconnect(
+                lambda d: d.rpc(
                     "release_daily_photoshoot_usage",
                     {
                         "p_user_id": user_id,
                         "p_period_start": period_start.isoformat(),
                         "p_count": num_images,
                     },
-                ).execute
+                ).execute(),
+                db,
+                extra={"operation": "release_daily_photoshoot_usage", "user_id": user_id},
+                should_retry=is_request_not_sent_error,
             )
         except Exception as error:
             logger.error(

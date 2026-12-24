@@ -205,6 +205,18 @@ def is_db_connection_error(exc: Exception) -> bool:
     return any(marker in text for marker in _DB_CONNECTION_TEXT_MARKERS)
 
 
+def is_request_not_sent_error(exc: Exception) -> bool:
+    """True when the request provably never left this process.
+
+    Narrower than :func:`is_db_connection_error`, which also accepts a response
+    lost after the server committed. Only this class may retry a write that
+    must not be applied twice.
+    """
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+        return True
+    return isinstance(exc, RuntimeError) and "as the client has been closed" in str(exc)
+
+
 def is_pool_saturation_error(exc: Exception) -> bool:
     """True when the connection failed because the local pool was empty, not dead.
 
@@ -227,6 +239,7 @@ async def execute_with_reconnect(
     extra: Optional[Dict[str, Any]] = None,
     max_retries: int = 1,
     backoff_seconds: float = 0.4,
+    should_retry: Callable[[Exception], bool] = is_db_connection_error,
 ) -> Any:
     """Run ``builder(db)`` in a worker thread; on a pooled-connection error,
     rebuild the Supabase singleton client and retry with the fresh client.
@@ -264,7 +277,9 @@ async def execute_with_reconnect(
       duplicate: either the row carries a client-generated primary key and the
       insert is expressed as ``upsert(..., on_conflict="<pk>")`` (a lost-response
       retry then replays onto the same key), or the caller passes
-      ``max_retries=0`` and accepts fail-closed behaviour.
+      ``max_retries=0`` and accepts fail-closed behaviour;
+    - a counter change is never safe to repeat after a lost response: pass
+      ``should_retry=is_request_not_sent_error``.
 
     The 2026-09-17 production log is what this contract exists for: the item
     create retried a plain ``item_images`` insert with fixed client-generated
@@ -294,7 +309,7 @@ async def execute_with_reconnect(
         try:
             return await _attempt(attempt_db)
         except Exception as exc:
-            if not is_db_connection_error(exc):
+            if not should_retry(exc):
                 raise
             if attempt_no == max_retries:
                 logger.warning(

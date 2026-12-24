@@ -64,6 +64,7 @@ from app.core.exceptions import (
 from app.core.permissions import ADMIN_ROLES, USER_ROLE, get_user_role
 from app.core.predicates import build_predicate
 from app.core import user_profile_cache
+from app.services.ai_settings_service import effective_daily_limits
 from app.utils.db import execute_with_reconnect, is_unique_violation, maybe_single_data, safe_search_term
 from app.utils.datetime_util import parse_utc_datetime, utc_today, utcnow
 from app.utils.stripe_payload import stripe_dict, stripe_id
@@ -1615,28 +1616,6 @@ _QUOTA_SORT_COLUMNS = {
 }
 
 
-def _effective_daily_quota_limits(custom_daily_quota: Any) -> Dict[str, int]:
-    """Effective per-operation limits used by ``AISettingsService`` today."""
-    try:
-        override = int(custom_daily_quota) if custom_daily_quota is not None else None
-    except (TypeError, ValueError):
-        override = None
-    if override is not None:
-        # The write endpoint requires >= 1, but a defensive floor keeps an
-        # unexpected legacy value from creating a negative UI limit.
-        limit = max(0, override)
-        return {
-            "effective_extraction_limit": limit,
-            "effective_generation_limit": limit,
-            "effective_embedding_limit": limit,
-        }
-    return {
-        "effective_extraction_limit": settings.AI_DAILY_EXTRACTION_LIMIT,
-        "effective_generation_limit": settings.AI_DAILY_GENERATION_LIMIT,
-        "effective_embedding_limit": settings.AI_DAILY_EMBEDDING_LIMIT,
-    }
-
-
 def _quota_usage_builder(
     d: Any, *, q: Optional[str], plan: Optional[str], sort_col: str, sort_dir: str
 ) -> Any:
@@ -1720,7 +1699,10 @@ async def list_quota_usage(
                 "full_name": user.get("full_name") if isinstance(user, dict) else None,
                 "custom_daily_quota": custom_daily_quota,
                 "plan_type": sub.get("plan_type") if isinstance(sub, dict) else None,
-                **_effective_daily_quota_limits(custom_daily_quota),
+                **{
+                    f"effective_{operation}_limit": limit
+                    for operation, limit in effective_daily_limits(custom_daily_quota).items()
+                },
             }
         )
     return {"items": items, "total": total, "page": page, "page_size": page_size}
