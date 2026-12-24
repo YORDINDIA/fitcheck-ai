@@ -395,13 +395,15 @@ export function useSocialImportQueue(): UseSocialImportQueue {
       if (!state.jobId) return
       try {
         await patchSocialImportItem(state.jobId, photoId, itemId, updates)
-        await refreshStatus()
       } catch (error) {
         setState((prev) => ({
           ...prev,
           error: error instanceof Error ? error.message : 'Failed to update item',
         }))
+        throw error
       }
+      // Best effort: the edit itself is saved.
+      await refreshStatus().catch(() => {})
     },
     [refreshStatus, state.jobId]
   )
