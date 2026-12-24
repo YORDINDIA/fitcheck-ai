@@ -263,7 +263,8 @@ class FakeBuilder:
         return self
 
     def ilike(self, col: str, value: Any):
-        self._add_filter("ilike", col, str(value))
+        # PostgREST reads * as %, and offers no way to escape it.
+        self._add_filter("ilike", col, str(value).replace("*", "%"))
         return self
 
     def like(self, col: str, value: Any):
