@@ -5,6 +5,23 @@ import 'package:dio/dio.dart';
 import 'package:fitcheck_ai/core/network/api_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// Routes [ApiClient] to [adapter] until the test ends. Interceptors are
+/// dropped so no stored token is read.
+void replaceNetwork(HttpClientAdapter adapter) {
+  final dio = ApiClient.instance.dio;
+  final interceptors = List<Interceptor>.of(dio.interceptors);
+  final saved = dio.httpClientAdapter;
+  dio.interceptors.clear();
+  dio.httpClientAdapter = adapter;
+  addTearDown(() {
+    dio.interceptors
+      // The saved list has Dio's built-in interceptor too.
+      ..clear(keepImplyContentTypeInterceptor: false)
+      ..addAll(interceptors);
+    dio.httpClientAdapter = saved;
+  });
+}
+
 /// The failure Dio reports for an answer with [status].
 DioException refused(RequestOptions request, int status) =>
     DioException.badResponse(
@@ -25,24 +42,12 @@ class RecordingApi implements HttpClientAdapter {
   Map<String, Object?>? meta;
 
   final List<Object?> putBodies = [];
+  final List<Object?> postBodies = [];
 
-  /// Routes [ApiClient] here until the test ends. Interceptors are dropped so
-  /// no stored token is read.
+  /// Answers [ApiClient] with [respond] until the test ends.
   static RecordingApi install(Object? Function(RequestOptions) respond) {
     final api = RecordingApi(respond);
-    final dio = ApiClient.instance.dio;
-    final interceptors = List<Interceptor>.of(dio.interceptors);
-    final adapter = dio.httpClientAdapter;
-    dio.interceptors.clear();
-    dio.httpClientAdapter = api;
-    addTearDown(() {
-      dio.interceptors
-        // The saved list has the built-in interceptor too; keeping it here
-        // would double it on every test.
-        ..clear(keepImplyContentTypeInterceptor: false)
-        ..addAll(interceptors);
-      dio.httpClientAdapter = adapter;
-    });
+    replaceNetwork(api);
     return api;
   }
 
@@ -52,8 +57,10 @@ class RecordingApi implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
-    if (options.method == 'PUT') {
-      putBodies.add(jsonDecode(jsonEncode(options.data)));
+    if (options.method case 'PUT' || 'POST') {
+      (options.method == 'PUT' ? putBodies : postBodies).add(
+        jsonDecode(jsonEncode(options.data)),
+      );
     }
     return ResponseBody.fromString(
       jsonEncode({'data': respond(options), 'meta': ?meta}),

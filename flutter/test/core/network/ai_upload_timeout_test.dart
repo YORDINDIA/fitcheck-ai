@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:fitcheck_ai/core/constants/api_constants.dart';
 import 'package:fitcheck_ai/core/exceptions/app_exceptions.dart';
-import 'package:fitcheck_ai/core/network/api_client.dart';
 import 'package:fitcheck_ai/core/network/job_start.dart';
 import 'package:fitcheck_ai/features/photoshoot/models/photoshoot_models.dart';
 import 'package:fitcheck_ai/features/photoshoot/repositories/photoshoot_repository.dart';
@@ -13,6 +12,8 @@ import 'package:fitcheck_ai/features/wardrobe/models/batch_extraction_models.dar
 import 'package:fitcheck_ai/features/wardrobe/repositories/batch_extraction_repository.dart';
 import 'package:fitcheck_ai/features/wardrobe/repositories/item_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../support/recording_api.dart';
 
 /// Records each request and answers with a started job.
 class _RecordingAdapter implements HttpClientAdapter {
@@ -45,27 +46,13 @@ class _RecordingAdapter implements HttpClientAdapter {
 }
 
 void main() {
-  late List<Interceptor> savedInterceptors;
-  late HttpClientAdapter savedAdapter;
   final adapter = _RecordingAdapter();
 
   setUp(() {
-    final dio = ApiClient.instance.dio;
-    savedInterceptors = List<Interceptor>.of(dio.interceptors);
-    savedAdapter = dio.httpClientAdapter;
-    // Drop auth and refresh interceptors so the test never reads stored tokens.
-    dio.interceptors.clear();
-    dio.httpClientAdapter = adapter;
+    replaceNetwork(adapter);
     adapter
       ..requests.clear()
       ..onBody = null;
-  });
-
-  tearDown(() {
-    ApiClient.instance.dio
-      ..interceptors.clear()
-      ..interceptors.addAll(savedInterceptors)
-      ..httpClientAdapter = savedAdapter;
   });
 
   final photo = File('${Directory.systemTemp.path}/ai_upload_timeout.jpg');
