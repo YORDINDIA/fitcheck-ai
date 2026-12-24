@@ -365,7 +365,7 @@ class TestPhotoshootJobLifecycle:
         await PhotoshootJobService.broadcast_event(job.job_id, "test_event", {"data": 2})
 
         # Get history
-        history = await PhotoshootJobService.get_event_history(job.job_id)
+        history = job.event_history
 
         assert len(history) == 2
         assert history[0]["data"]["data"] == 1
@@ -521,7 +521,7 @@ class TestPhotoshootStreamingEvents:
             service = PhotoshootStreamingService(user_id="user-123", db=Mock())
             await service._generate_images_streaming(job, prompts)
 
-            history = await PhotoshootJobService.get_event_history(job.job_id)
+            history = job.event_history
 
             batch_started = next(e for e in history if e["type"] == "batch_started")
             assert "scene_labels" in batch_started["data"]
@@ -1108,10 +1108,10 @@ class TestDemoPhotoshootJob:
             ),
         ):
             service = PhotoshootStreamingService(user_id="user-123", db=Mock())
-            # The except arm's own job_failed broadcast raises too, so the
-            # failure escapes the pipeline.
-            with pytest.raises(RuntimeError, match="sse down"):
-                await service.run_pipeline(job)
+            # The job has already ended as failed, so the except arm neither
+            # announces it a second time nor lets the error escape.
+            await service.run_pipeline(job)
+        assert job.status == PhotoshootJobStatus.FAILED
 
         # Exactly ONE release (the full reservation, mid-pipeline): the
         # generic except found nothing left to refund.

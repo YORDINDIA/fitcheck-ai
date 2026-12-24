@@ -1260,7 +1260,7 @@ class PhotoshootStreamingService:
             await self._generate_images_streaming(job, prompts)
 
             # Reference photos are no longer needed after generation
-            await PhotoshootJobService.release_reference_photos(job.job_id)
+            await PhotoshootJobService.release_inputs(job.job_id)
 
             # Reconcile the reservation with what was actually produced:
             # failed and cancelled images must not consume daily quota so the
@@ -1272,6 +1272,7 @@ class PhotoshootStreamingService:
 
             # Check cancellation
             if job.is_cancelled():
+                await PhotoshootJobService.release_payloads(job.job_id)
                 return
 
             # Read the POST-RELEASE usage so completion/failure payloads never
@@ -1311,39 +1312,28 @@ class PhotoshootStreamingService:
                     f"No images were generated (0 of {job.num_images})."
                     + (f" Provider error: {first_error}" if first_error else "")
                 )
-                await PhotoshootJobService.set_error(job.job_id, error_msg)
-                await PhotoshootJobService.broadcast_event(job.job_id, "job_failed", {
-                    "job_id": job.job_id,
-                    "error": error_msg,
-                    "usage": usage_dict,
-                    "failed_indices": sorted(job.failed_indices),
-                    "timestamp": utcnow_iso(),
-                })
-                await PhotoshootJobService.clear_event_history(job.job_id)
-                await PhotoshootJobService.release_generated_payloads(job.job_id)
+                await PhotoshootJobService.fail_job(
+                    job.job_id,
+                    error_msg,
+                    usage=usage_dict,
+                    failed_indices=sorted(job.failed_indices),
+                )
                 return
 
-            # Mark complete
-            await PhotoshootJobService.update_status(job.job_id, PhotoshootJobStatus.COMPLETE)
-
-            # Broadcast completion
-            generated_count = job.generated_count
-            await PhotoshootJobService.broadcast_event(job.job_id, "job_complete", {
-                "job_id": job.job_id,
-                "session_id": job.session_id,
-                "generated_count": generated_count,
-                "failed_count": job.failed_count,
-                "failed_indices": sorted(job.failed_indices),
-                "partial_success": job.failed_count > 0,
-                "usage": usage_dict,
-                "timestamp": utcnow_iso(),
-            })
-            # Keep generated images for GET status / poll fallback; drop
-            # the SSE replay buffer which duplicates base64 payloads. Images
-            # with a durable URL also drop their base64 now — a finished job
-            # no longer pins multi-MB payloads for the whole finished TTL.
-            await PhotoshootJobService.clear_event_history(job.job_id)
-            await PhotoshootJobService.release_generated_payloads(job.job_id)
+            # False when another worker ended the job first: then there is no
+            # completion to announce.
+            if await PhotoshootJobService.update_status(job.job_id, PhotoshootJobStatus.COMPLETE):
+                await PhotoshootJobService.broadcast_event(job.job_id, "job_complete", {
+                    "job_id": job.job_id,
+                    "session_id": job.session_id,
+                    "generated_count": job.generated_count,
+                    "failed_count": job.failed_count,
+                    "failed_indices": sorted(job.failed_indices),
+                    "partial_success": job.failed_count > 0,
+                    "usage": usage_dict,
+                    "timestamp": utcnow_iso(),
+                })
+            await PhotoshootJobService.release_payloads(job.job_id)
 
         except asyncio.CancelledError:
             # Same BaseException trap as the sync path: a cancelled background
@@ -1362,18 +1352,8 @@ class PhotoshootStreamingService:
                     )
             raise
         except RateLimitError as e:
-            from app.services.photoshoot_job_service import PhotoshootJobService
-            await PhotoshootJobService.set_error(job.job_id, str(e))
-            await PhotoshootJobService.broadcast_event(job.job_id, "job_failed", {
-                "job_id": job.job_id,
-                "error": str(e),
-                "timestamp": utcnow_iso(),
-            })
-            await PhotoshootJobService.release_reference_photos(job.job_id)
-            await PhotoshootJobService.clear_event_history(job.job_id)
-            await PhotoshootJobService.release_generated_payloads(job.job_id)
+            await PhotoshootJobService.fail_job(job.job_id, str(e))
         except Exception as e:
-            from app.services.photoshoot_job_service import PhotoshootJobService
             # PostgREST errors can include the complete failed row, including
             # prompts and private asset URLs. Never copy raw errors to logs,
             # persisted user-facing messages, or the terminal SSE event.
@@ -1391,15 +1371,7 @@ class PhotoshootStreamingService:
                 remaining = job.num_images - released
                 if remaining > 0 and reserved_on == utc_today():
                     await PhotoshootService.release_daily_usage(self.user_id, remaining, self.db)
-            await PhotoshootJobService.set_error(job.job_id, public_error)
-            await PhotoshootJobService.broadcast_event(job.job_id, "job_failed", {
-                "job_id": job.job_id,
-                "error": public_error,
-                "timestamp": utcnow_iso(),
-            })
-            await PhotoshootJobService.release_reference_photos(job.job_id)
-            await PhotoshootJobService.clear_event_history(job.job_id)
-            await PhotoshootJobService.release_generated_payloads(job.job_id)
+            await PhotoshootJobService.fail_job(job.job_id, public_error)
 
     async def _generate_images_streaming(
         self,

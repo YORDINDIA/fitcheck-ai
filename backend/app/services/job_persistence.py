@@ -11,18 +11,27 @@ builder:
   successfully wrote, so a late write from an unwinding pipeline phase (or a
   second worker) can never overwrite a terminal row.
 - **Coalesced flushing** - progress mutations only mark the job dirty; the
-  cleanup-loop tick, terminal transitions, and reads flush the row. This avoids
+  cleanup-loop tick and terminal transitions write the row. This avoids
   the O(n^2) full-row write amplification of persisting on every SSE event.
 - **External-terminal adoption** - when a CAS loses to another writer that
   already moved the row to a terminal state, the in-memory job adopts that
-  state instead of silently diverging.
+  state instead of silently diverging. A job that already ended here keeps the
+  end it announced; only its progress is still written.
+- **One write at a time** - ``job.persistence_lock`` is held for the whole of
+  every update. Without it "not dirty" could mean "being written right now",
+  and the quota release counted images in a row that did not show them yet.
+- **Reconnect** - a job outlives the pooled client it was created with, so every
+  statement goes through ``execute_with_reconnect``.
 """
 
-import asyncio
 from datetime import datetime
 from typing import Any, Callable, Dict, FrozenSet, Iterable, Optional
 
 from app.utils.datetime_util import parse_utc_datetime, utcnow
+from app.utils.db import execute_with_reconnect
+
+
+_END_COLUMNS = ("status", "error_message", "completed_at")
 
 
 def _payload_ok(result: Any) -> bool:
@@ -41,12 +50,15 @@ class JobPersistenceStore:
         terminal_statuses: FrozenSet[Any],
         build_payload: Callable[..., Dict[str, Any]],
         cancelled_member: Any = None,
+        create_only: FrozenSet[str] = frozenset(),
         logger: Any,
     ):
-        self._table = table
-        self._terminal_statuses = terminal_statuses
+        self.table = table
+        self.terminal_statuses = terminal_statuses
         self._build_payload = build_payload
         self._cancelled_member = cancelled_member
+        # Columns another writer owns once the row exists.
+        self._create_only = create_only
         self._logger = logger
 
     # ------------------------------------------------------------------
@@ -73,13 +85,10 @@ class JobPersistenceStore:
         Exceptions propagate: a failed create is a real admission failure that
         routes already compensate for by releasing reserved quota.
         """
-        db = job.persistence_db
-        if db is None:
+        if job.persistence_db is None:
             return True
         payload = self._build_payload(job)
-        result = await asyncio.to_thread(
-            db.table(self._table).upsert(payload, on_conflict="id").execute
-        )
+        result = await self._execute(job, lambda t: t.upsert(payload, on_conflict="id"))
         ok = _payload_ok(result)
         if ok:
             job._persisted_status = job.status
@@ -98,39 +107,18 @@ class JobPersistenceStore:
         Callers in read paths wrap this to stay best-effort; the cleanup loop
         calls it via :meth:`flush_all`.
         """
-        db = job.persistence_db
-        if db is None:
+        async with job.persistence_lock:
+            return await self.flush_locked(job)
+
+    async def flush_locked(self, job: Any) -> bool:
+        """:meth:`flush` for a caller that holds ``job.persistence_lock``."""
+        if job.persistence_db is None:
             job.persistence_dirty = False
             return True
         if not job.persistence_dirty:
             return True
 
-        payload = self._build_payload(job)
-        expected = job._persisted_status or job.status
-        if await self._cas_update(job, payload, expected):
-            job._persisted_status = job.status
-            job.persistence_dirty = False
-            return True
-
-        # CAS lost: another writer moved the row. Re-read the authoritative
-        # status and reconcile instead of silently diverging.
-        db_status = await self._read_status(job)
-        if db_status is None:
-            # Row never created (e.g. the initial upsert failed); stop trying.
-            job.persistence_dirty = False
-            return False
-        if db_status in self._terminal_statuses and db_status != job.status:
-            self._adopt_external_terminal(job, db_status)
-            return True
-
-        job._persisted_status = db_status
-        if await self._cas_update(job, payload, db_status):
-            job._persisted_status = job.status
-            job.persistence_dirty = False
-            return True
-
-        # Still losing the race; stay dirty so the next flush tick retries.
-        return False
+        return bool(await self._write(job))
 
     async def transition(
         self,
@@ -139,36 +127,33 @@ class JobPersistenceStore:
         status: Any,
         error_message: Optional[str] = None,
     ) -> bool:
-        """Synchronous, required write for terminal transitions.
+        """Required write for a terminal transition. Persistence lock held.
 
-        The caller only mutates in-memory state when this returns True, so a
-        lost CAS can never leave memory and the durable row diverged.
+        Returns False when the row does not hold ``status`` afterwards: another
+        writer ended the job first (that status is then adopted into memory),
+        or the write could not be made. Exceptions propagate. Memory is the
+        caller's to mutate; see ``InMemoryJobService._finish``.
         """
-        db = job.persistence_db
-        if db is None:
+        if job.persistence_db is None:
             return True
-        payload = self._build_payload(job, status=status, error_message=error_message)
-        expected = job._persisted_status or job.status
-        if await self._cas_update(job, payload, expected):
-            job._persisted_status = status
-            job.persistence_dirty = False
-            return True
-
-        db_status = await self._read_status(job)
-        if db_status is None:
-            job.persistence_dirty = False
+        if not await self._write(job, status=status, error_message=error_message):
             return False
-        if db_status in self._terminal_statuses and db_status != job.status:
-            self._adopt_external_terminal(job, db_status)
-            return False
+        return job._persisted_status == status
 
-        job._persisted_status = db_status
-        if await self._cas_update(job, payload, db_status):
-            job._persisted_status = status
-            job.persistence_dirty = False
-            return True
-        job.persistence_dirty = False
-        return False
+    async def read(self, job: Any, columns: str) -> Optional[Dict[str, Any]]:
+        """Columns of the job's row. None means the row does not exist.
+
+        A failed read raises: treating it as a missing row made callers give up
+        on a row that is there and still says the job is running.
+        """
+        result = await self._execute(
+            job,
+            lambda t: t.select(columns)
+            .eq("id", job.job_id)
+            .eq("user_id", job.user_id)
+            .maybe_single(),
+        )
+        return (getattr(result, "data", None) if result else None) or None
 
     async def flush_all(self, jobs: Iterable[Any]) -> None:
         """Flush every dirty job. Never raises (cleanup-loop tick)."""
@@ -188,50 +173,94 @@ class JobPersistenceStore:
     # Internals
     # ------------------------------------------------------------------
 
+    async def _write(
+        self, job: Any, *, status: Any = None, error_message: Optional[str] = None
+    ) -> Optional[bool]:
+        """Write the job; it stays dirty unless this succeeds or the row is gone.
+
+        CAS the row to the job's state, re-anchoring once on its real status.
+
+        True: the row holds the job's progress. False: the row does not exist.
+        None: the CAS lost twice.
+
+        A terminal status in the row is final. When another worker put it there
+        the job adopts it, unless the job already ended (and said so) itself;
+        either way the progress made here is written next to that status.
+        """
+        # Cleared before the write, not after: a mutation that lands while the
+        # request is in flight must mark the job dirty again.
+        job.persistence_dirty = False
+        try:
+            written = await self._compare_and_set(job, status, error_message)
+        except Exception:
+            job.persistence_dirty = True
+            raise
+        if written is None:
+            job.persistence_dirty = True
+        return written
+
+    async def _compare_and_set(
+        self, job: Any, status: Any, error_message: Optional[str]
+    ) -> Optional[bool]:
+        for _attempt in range(2):
+            # Built per attempt: the job may have moved on during the re-read,
+            # and a payload from before that would overwrite a newer row.
+            anchor = job._persisted_status or job.status
+            target = anchor if anchor in self.terminal_statuses else status or job.status
+            payload = self._build_payload(job, status=target, error_message=error_message)
+            if job.recovered_from_persistence:
+                # A shell only ever changes how the job ended. Its progress is
+                # a copy from the moment it was read; the row may be ahead.
+                payload = {key: payload[key] for key in _END_COLUMNS if key in payload}
+            for column in self._create_only:
+                payload.pop(column, None)
+            if await self._cas_update(job, payload, anchor):
+                job._persisted_status = target
+                return True
+            db_status = await self._read_status(job)
+            if db_status is None:
+                return False
+            if db_status in self.terminal_statuses and job.status not in self.terminal_statuses:
+                self._adopt_external_terminal(job, db_status)
+            job._persisted_status = self._normalize_adopted_status(job, db_status)
+            if job.recovered_from_persistence and job._persisted_status in self.terminal_statuses:
+                return True
+        return None
+
+    async def _execute(self, job: Any, build: Callable[[Any], Any]) -> Any:
+        def attempt(db: Any) -> Any:
+            result = build(db.table(self.table)).execute()
+            job.persistence_db = db  # the client that works, for the next write
+            return result
+
+        return await execute_with_reconnect(
+            attempt,
+            job.persistence_db,
+            extra={"operation": f"persist_{self.table}", "job_id": job.job_id},
+        )
+
     async def _cas_update(self, job: Any, payload: Dict[str, Any], expected_status: Any) -> bool:
         """Compare-and-set update against the expected row status.
 
         Exceptions propagate so required writes surface real DB failures.
         """
-        result = await asyncio.to_thread(
-            job.persistence_db.table(self._table)
-            .update(payload)
+        result = await self._execute(
+            job,
+            lambda t: t.update(payload)
             .eq("id", job.job_id)
             .eq("user_id", job.user_id)
-            .eq("status", _status_value(expected_status))
-            .execute
+            .eq("status", _status_value(expected_status)),
         )
         return _payload_ok(result)
 
     async def _read_status(self, job: Any) -> Optional[Any]:
-        """Read just the status column (never the full payload row)."""
-        try:
-            result = await asyncio.to_thread(
-                job.persistence_db.table(self._table)
-                .select("status")
-                .eq("id", job.job_id)
-                .eq("user_id", job.user_id)
-                .maybe_single()
-                .execute
-            )
-        except Exception as exc:
-            self._logger.warning(
-                "Failed to re-read persisted job status",
-                job_id=job.job_id,
-                error_type=type(exc).__name__,
-            )
-            return None
-        row = getattr(result, "data", None) if result else None
-        if not row:
-            return None
-        return row.get("status")
+        return (await self.read(job, "status") or {}).get("status")
 
     def _adopt_external_terminal(self, job: Any, db_status: Any) -> None:
         """Adopt a terminal status a second worker already persisted."""
         db_status = self._normalize_adopted_status(job, db_status)
         job.status = db_status
         job._persisted_status = db_status
-        job.persistence_dirty = False
         if self._cancelled_member is not None and db_status == self._cancelled_member:
             job.cancelled = True
             job.cancel_event.set()
@@ -251,7 +280,7 @@ class JobPersistenceStore:
                 return type(job.status)(db_status)
             except ValueError:
                 pass
-        for member in self._terminal_statuses:
+        for member in self.terminal_statuses:
             if _status_value(member) == db_status:
                 return member
         return db_status

@@ -19,13 +19,13 @@ import io
 import json
 from datetime import datetime, timezone
 
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from fastapi import HTTPException
 from PIL import Image
 
-from app.api.v1 import batch_processing as bp
+from app.api.v1 import batch_processing as bp, job_events
 from app.core.exceptions import (
     InvalidInputError,
     RateLimitError,
@@ -599,12 +599,12 @@ async def test_batch_events_accepts_invalid_last_event_id(monkeypatch):
 
     async def fake_add_subscriber(job_id, queue, replay_after):
         seen["replay_after"] = replay_after
-        return False
+        return None
 
     monkeypatch.setattr(BatchJobService, "get_job", AsyncMock(return_value=_make_job()))
     monkeypatch.setattr(BatchJobService, "add_subscriber", fake_add_subscriber)
     monkeypatch.setattr(BatchJobService, "remove_subscriber", AsyncMock())
-    monkeypatch.setattr(bp, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await bp.batch_job_events(
         job_id=JOB_ID, user_id=USER_ID, db=Mock(), last_event_id="not-an-int"
@@ -623,10 +623,10 @@ async def test_batch_events_terminal_job_without_status_data(monkeypatch):
     """A terminal job whose status snapshot vanished still closes the stream
     cleanly after the connected event."""
     monkeypatch.setattr(BatchJobService, "get_job", AsyncMock(return_value=_make_job(BatchJobStatus.COMPLETED)))
-    monkeypatch.setattr(BatchJobService, "add_subscriber", AsyncMock(return_value=True))
+    monkeypatch.setattr(BatchJobService, "add_subscriber", AsyncMock(return_value=[]))
     monkeypatch.setattr(BatchJobService, "get_job_status", AsyncMock(return_value=None))
     monkeypatch.setattr(BatchJobService, "remove_subscriber", AsyncMock())
-    monkeypatch.setattr(bp, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await bp.batch_job_events(job_id=JOB_ID, user_id=USER_ID, db=Mock())
     events = await _drain(response.content)
@@ -642,12 +642,12 @@ async def test_batch_events_recovered_job_emits_job_failed(monkeypatch):
     job = _make_job()
     job.recovered_from_persistence = True
     monkeypatch.setattr(BatchJobService, "get_job", AsyncMock(return_value=job))
-    monkeypatch.setattr(BatchJobService, "add_subscriber", AsyncMock(return_value=True))
+    monkeypatch.setattr(BatchJobService, "add_subscriber", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         BatchJobService, "get_job_status", AsyncMock(return_value={"status": "pending", "error": None})
     )
     monkeypatch.setattr(BatchJobService, "remove_subscriber", AsyncMock())
-    monkeypatch.setattr(bp, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await bp.batch_job_events(job_id=JOB_ID, user_id=USER_ID, db=Mock())
     events = await _drain(response.content)
@@ -668,12 +668,12 @@ async def test_batch_events_streams_events_until_terminal(monkeypatch):
         captured["queue"] = queue
         queue.put_nowait(({"type": "image_extraction_complete", "data": {"image_id": "i1"}, "id": 5}, 10))
         queue.put_nowait(({"type": "job_complete", "data": {"status": "completed"}}, 5))
-        return True
+        return []
 
     monkeypatch.setattr(BatchJobService, "get_job", AsyncMock(return_value=_make_job()))
     monkeypatch.setattr(BatchJobService, "add_subscriber", fake_add_subscriber)
     monkeypatch.setattr(BatchJobService, "remove_subscriber", AsyncMock())
-    monkeypatch.setattr(bp, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await bp.batch_job_events(job_id=JOB_ID, user_id=USER_ID, db=Mock())
     events = await _drain(response.content)
@@ -699,12 +699,66 @@ class _HeartbeatQueue:
 
 
 @pytest.mark.asyncio
+async def test_batch_events_close_when_another_worker_ended_the_job(monkeypatch):
+    job = _make_job()
+    monkeypatch.setattr(BatchJobService, "get_job", AsyncMock(return_value=job))
+    monkeypatch.setattr(BatchJobService, "add_subscriber", AsyncMock(return_value=[]))
+    monkeypatch.setattr(BatchJobService, "remove_subscriber", AsyncMock())
+    monkeypatch.setattr(
+        BatchJobService, "get_job_status", AsyncMock(return_value={"status": "cancelled"})
+    )
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
+
+    async def _idle(coro, timeout):
+        coro.close()
+        job.status = BatchJobStatus.CANCELLED
+        raise asyncio.TimeoutError()
+
+    response = await bp.batch_job_events(job_id=JOB_ID, user_id=USER_ID, db=Mock())
+    with patch.object(job_events.asyncio, "wait_for", _idle):
+        events = await _drain(response.content)
+
+    assert _event_types(events) == ["connected", "job_cancelled"]
+
+
+@pytest.mark.asyncio
+async def test_batch_reconnect_replays_images_larger_than_the_live_budget(monkeypatch):
+    """Images whose upload failed stay in the history with their base64. They
+    are sent directly; through the bounded queue every reconnect was dropped."""
+    from app.utils import sse_queue
+
+    monkeypatch.setattr(sse_queue, "SSE_QUEUE_MAX_BUFFERED_BYTES", 1024 * 1024)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
+    job = await BatchJobService.create_job(
+        USER_ID, [{"image_id": "i1", "image_base64": "abc"}], db=None
+    )
+    try:
+        for i in range(12):
+            await BatchJobService.broadcast_event(
+                job.job_id, "item_generation_complete", {"generated_image_base64": "x" * 200_000}
+            )
+        response = await bp.batch_job_events(
+            job_id=job.job_id, user_id=USER_ID, db=None, last_event_id="2"
+        )
+        stream = response.content
+        events = [await anext(stream), await anext(stream)]
+        await BatchJobService.broadcast_event(job.job_id, "job_complete", {})
+        events += await _drain(stream)
+    finally:
+        BatchJobService._jobs.clear()
+
+    assert [event.get("id") for event in events] == [None, *map(str, range(3, 14))]
+    assert _event_types(events)[-1] == "job_complete"
+    assert all(len(event["data"]) > 200_000 for event in events[1:-1])
+
+
+@pytest.mark.asyncio
 async def test_batch_events_heartbeat_then_terminal(monkeypatch):
     monkeypatch.setattr(BatchJobService, "get_job", AsyncMock(return_value=_make_job()))
-    monkeypatch.setattr(BatchJobService, "add_subscriber", AsyncMock(return_value=True))
+    monkeypatch.setattr(BatchJobService, "add_subscriber", AsyncMock(return_value=[]))
     monkeypatch.setattr(BatchJobService, "remove_subscriber", AsyncMock())
-    monkeypatch.setattr(bp.asyncio, "Queue", _HeartbeatQueue)
-    monkeypatch.setattr(bp, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events.asyncio, "Queue", _HeartbeatQueue)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await bp.batch_job_events(job_id=JOB_ID, user_id=USER_ID, db=Mock())
     events = await _drain(response.content)
@@ -727,10 +781,10 @@ class _CancelQueue:
 @pytest.mark.asyncio
 async def test_batch_events_client_disconnect_closes_stream(monkeypatch):
     monkeypatch.setattr(BatchJobService, "get_job", AsyncMock(return_value=_make_job()))
-    monkeypatch.setattr(BatchJobService, "add_subscriber", AsyncMock(return_value=True))
+    monkeypatch.setattr(BatchJobService, "add_subscriber", AsyncMock(return_value=[]))
     monkeypatch.setattr(BatchJobService, "remove_subscriber", AsyncMock())
-    monkeypatch.setattr(bp.asyncio, "Queue", _CancelQueue)
-    monkeypatch.setattr(bp, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events.asyncio, "Queue", _CancelQueue)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await bp.batch_job_events(job_id=JOB_ID, user_id=USER_ID, db=Mock())
     events = await _drain(response.content)
@@ -1066,7 +1120,7 @@ def test_batch_pipeline_task_set_starts_empty():
 def test_terminal_sse_events_are_known():
     from app.utils.sse_queue import STREAM_OVERFLOW
 
-    assert "job_complete" in bp._TERMINAL_SSE_EVENTS
-    assert "job_failed" in bp._TERMINAL_SSE_EVENTS
-    assert "job_cancelled" in bp._TERMINAL_SSE_EVENTS
-    assert STREAM_OVERFLOW in bp._TERMINAL_SSE_EVENTS
+    assert "job_complete" in job_events._LAST_EVENTS
+    assert "job_failed" in job_events._LAST_EVENTS
+    assert "job_cancelled" in job_events._LAST_EVENTS
+    assert STREAM_OVERFLOW in job_events._LAST_EVENTS

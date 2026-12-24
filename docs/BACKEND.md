@@ -48,7 +48,7 @@ Forbidden: services/models/core importing `app.api`. See `scripts/check_architec
 Services not named in their own sections: `social_auth_service.py`,
 `social_oauth_service.py`, `social_scraper_service.py`, `social_url_service.py`
 (social import), `token_refresh_service.py` (OAuth token refresh),
-`job_persistence.py` (durable job mirror rows), `extraction_cache_service.py`
+`in_memory_job_service.py` (lifecycle shared by batch and photoshoot jobs), `job_persistence.py` (durable job mirror rows), `extraction_cache_service.py`
 (extraction result cache), `outfit_service.py` (outfit lifecycle, incl. the
 reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
 `astrology_service.py`.

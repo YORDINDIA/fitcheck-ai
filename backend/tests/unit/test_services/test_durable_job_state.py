@@ -247,7 +247,7 @@ async def test_photoshoot_terminal_transition_uses_persisted_compare_and_set():
 
 
 @pytest.mark.asyncio
-async def test_terminal_transition_does_not_mutate_when_persisted_cas_loses():
+async def test_terminal_transition_ends_the_job_when_its_row_is_gone():
     db = _db_with_rows(None, update_data=[])
     batch_job = await BatchJobService.create_job(
         USER_ID,
@@ -255,7 +255,7 @@ async def test_terminal_transition_does_not_mutate_when_persisted_cas_loses():
         db=db,
     )
     await BatchJobService.update_status(batch_job.job_id, BatchJobStatus.COMPLETED)
-    assert batch_job.status == BatchJobStatus.PENDING
+    assert batch_job.status == BatchJobStatus.COMPLETED
 
     PhotoshootJobService._jobs.clear()
     photo_job = await PhotoshootJobService.create_job(
@@ -266,7 +266,7 @@ async def test_terminal_transition_does_not_mutate_when_persisted_cas_loses():
         db=db,
     )
     await PhotoshootJobService.update_status(photo_job.job_id, PhotoshootJobStatus.COMPLETE)
-    assert photo_job.status == PhotoshootJobStatus.PENDING
+    assert photo_job.status == PhotoshootJobStatus.COMPLETE
 
 
 @pytest.mark.asyncio

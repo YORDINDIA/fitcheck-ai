@@ -1624,7 +1624,7 @@ async def test_generate_images_streaming_demo_batches_success():
 
         assert job.generated_count == 2
         assert ai.closed is True
-        history = await PhotoshootJobService.get_event_history(job.job_id)
+        history = job.event_history
         assert len([e for e in history if e["type"] == "image_complete"]) == 2
         assert len([e for e in history if e["type"] == "batch_started"]) == 2
     finally:
@@ -1688,7 +1688,7 @@ async def test_generate_images_streaming_no_image_response_marks_failed():
 
         assert job.failed_count == 1
         assert 0 in job.failed_indices
-        history = await PhotoshootJobService.get_event_history(job.job_id)
+        history = job.event_history
         assert len([e for e in history if e["type"] == "image_failed"]) == 1
     finally:
         await _cleanup_job(job.job_id)
@@ -1717,7 +1717,7 @@ async def test_generate_single_image_persists_durable_url():
         upload.assert_awaited_once()
         assert upload.await_args.kwargs["source"] == "photoshoot"
         assert upload.await_args.kwargs["user_id"] == "u1"
-        history = await PhotoshootJobService.get_event_history(job.job_id)
+        history = job.event_history
         complete = [e for e in history if e["type"] == "image_complete"]
         assert complete[0]["data"]["image_url"] == "https://cdn.example/x.png"
     finally:

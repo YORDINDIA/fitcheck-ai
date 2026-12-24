@@ -10,6 +10,7 @@ underlying service call to raise, asserting a terminal event is still produced.
 
 import pytest
 
+from app.api.v1 import job_events
 from app.services.batch_job_service import (
     BatchJobService,
     BatchJobStatus,
@@ -72,7 +73,7 @@ async def test_batch_sse_happy_path_emits_terminal_event(monkeypatch):
     )
     await BatchJobService.update_status(job.job_id, BatchJobStatus.COMPLETED)
 
-    monkeypatch.setattr(bp, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
     response = await bp.batch_job_events(job_id=job.job_id, user_id="u1")
 
     events = await _drain(response.content)
@@ -93,7 +94,7 @@ async def test_batch_sse_emits_terminal_event_on_unexpected_error(monkeypatch):
         raise RuntimeError("status store exploded")
 
     monkeypatch.setattr(BatchJobService, "get_job_status", staticmethod(_boom))
-    monkeypatch.setattr(bp, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await bp.batch_job_events(job_id=job.job_id, user_id="u1")
 
@@ -121,11 +122,12 @@ async def test_photoshoot_sse_emits_terminal_event_on_unexpected_error(monkeypat
         num_images=1,
     )
 
-    async def _boom(job_id, up_to_index=None):
-        raise RuntimeError("event history exploded")
+    async def _broken_history(job_id, queue, last_event_id=0):
+        job.subscribers.append(queue)
+        return [{"type": "image_complete"}]  # no "data": replaying it raises
 
-    monkeypatch.setattr(PhotoshootJobService, "get_event_history", staticmethod(_boom))
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(PhotoshootJobService, "add_subscriber", staticmethod(_broken_history))
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": "u1"})
 

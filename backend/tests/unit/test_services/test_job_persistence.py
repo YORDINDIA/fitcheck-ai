@@ -52,6 +52,8 @@ class _FakeJob:
         self.cancel_event = asyncio.Event()
         self.persistence_db = persistence_db
         self.persistence_dirty = persistence_dirty
+        self.persistence_lock = asyncio.Lock()
+        self.recovered_from_persistence = False
         self._persisted_status = persisted_status
 
 
@@ -472,7 +474,7 @@ async def test_transition_retry_cas_lost_returns_false(fake_db, monkeypatch):
     ok = await store.transition(job, status=_Status.COMPLETED)
 
     assert ok is False
-    assert job.persistence_dirty is False
+    assert job.persistence_dirty is True  # retried by the next flush
 
 
 # =============================================================================
@@ -583,7 +585,7 @@ async def test_read_status_returns_none_when_row_missing(fake_db):
 
 
 @pytest.mark.asyncio
-async def test_read_status_returns_none_and_logs_on_db_error():
+async def test_read_status_raises_on_db_error_instead_of_reporting_a_missing_row():
     store = _make_store()
     db = Mock()
     db.table.return_value.select.return_value.eq.return_value.eq.return_value.maybe_single.return_value.execute.side_effect = (
@@ -591,10 +593,8 @@ async def test_read_status_returns_none_and_logs_on_db_error():
     )
     job = _FakeJob(_Status.RUNNING, persistence_db=db)
 
-    status = await store._read_status(job)
-
-    assert status is None
-    store._logger.warning.assert_called_once()
+    with pytest.raises(RuntimeError):
+        await store._read_status(job)
 
 
 def test_adopt_external_terminal_cancelled_sets_event():
@@ -664,3 +664,63 @@ def test_normalize_adopted_status_plain_string_unknown():
 def test_status_value_handles_enums_and_raw_strings():
     assert _status_value(_Status.PENDING) == "pending"
     assert _status_value("raw") == "raw"
+
+
+# =============================================================================
+# flush racing other writes
+# =============================================================================
+
+
+def _race_store(monkeypatch, during_first_write):
+    """A store whose first CAS write runs ``during_first_write`` before landing."""
+    store = _make_store()
+    real_update = store._cas_update
+    pending = [during_first_write]
+
+    async def racing_update(job, payload, expected):
+        if pending:
+            await pending.pop()()
+        return await real_update(job, payload, expected)
+
+    monkeypatch.setattr(store, "_cas_update", racing_update)
+    return store
+
+
+def _running_job(fake_db):
+    fake_db.rows["extraction_jobs"] = [{"id": "job-1", "user_id": "user-1", "status": "running"}]
+    return _FakeJob(
+        _Status.RUNNING,
+        persistence_db=fake_db,
+        persistence_dirty=True,
+        persisted_status=_Status.RUNNING,
+    )
+
+
+@pytest.mark.asyncio
+async def test_flush_never_writes_its_stale_payload_over_a_terminal_row(fake_db, monkeypatch):
+    """The job ends while a progress flush is in flight. The flush loses its
+    CAS, sees the row already matches memory, and must not then write back the
+    "running" payload it built before the job ended."""
+    job = _running_job(fake_db)
+
+    async def job_ends():
+        assert await store.transition(job, status=_Status.COMPLETED)
+        job.status = _Status.COMPLETED
+
+    store = _race_store(monkeypatch, job_ends)
+    await store.flush(job)
+
+    assert fake_db.rows["extraction_jobs"][0]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_flush_keeps_a_mutation_that_happens_during_the_write(fake_db, monkeypatch):
+    job = _running_job(fake_db)
+
+    async def progress():
+        store.mark_dirty(job)
+
+    store = _race_store(monkeypatch, progress)
+    await store.flush(job)
+
+    assert job.persistence_dirty is True

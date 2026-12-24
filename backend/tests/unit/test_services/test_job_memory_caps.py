@@ -42,19 +42,19 @@ async def test_batch_job_cap_rejects_when_full():
 
 
 @pytest.mark.asyncio
-async def test_batch_release_image_payloads_clears_base64():
+async def test_batch_release_inputs_clears_base64():
     job = await BatchJobService.create_job(
         user_id="u1",
         images=[{"image_id": "img1", "image_base64": "dGVzdA=="}],
     )
     assert job.images["img1"].image_base64 == "dGVzdA=="
 
-    await BatchJobService.release_image_payloads(job.job_id)
+    await BatchJobService.release_inputs(job.job_id)
     assert BatchJobService._jobs[job.job_id].images["img1"].image_base64 == ""
 
 
 @pytest.mark.asyncio
-async def test_batch_clear_event_history_keeps_generated_for_status():
+async def test_batch_release_payloads_clears_event_history():
     job = await BatchJobService.create_job(
         user_id="u1",
         images=[{"image_id": "img1", "image_base64": "dGVzdA=="}],
@@ -66,7 +66,7 @@ async def test_batch_clear_event_history_keeps_generated_for_status():
     )
     assert len(BatchJobService._jobs[job.job_id].event_history) == 1
 
-    await BatchJobService.clear_event_history(job.job_id)
+    await BatchJobService.release_payloads(job.job_id)
     assert BatchJobService._jobs[job.job_id].event_history == []
 
 
@@ -90,7 +90,7 @@ async def test_photoshoot_job_cap_rejects_when_full():
 
 
 @pytest.mark.asyncio
-async def test_photoshoot_release_reference_photos():
+async def test_photoshoot_release_inputs():
     job = await PhotoshootJobService.create_job(
         user_id="u1",
         photos=["dGVzdA==", "YWJj"],
@@ -99,7 +99,7 @@ async def test_photoshoot_release_reference_photos():
     )
     assert len(job.photos) == 2
 
-    await PhotoshootJobService.release_reference_photos(job.job_id)
+    await PhotoshootJobService.release_inputs(job.job_id)
     assert PhotoshootJobService._jobs[job.job_id].photos == []
 
 

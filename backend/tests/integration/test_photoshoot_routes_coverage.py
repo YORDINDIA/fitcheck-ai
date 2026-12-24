@@ -19,7 +19,7 @@ import pytest
 from fastapi import HTTPException
 from PIL import Image
 
-from app.api.v1 import photoshoot as ps
+from app.api.v1 import job_events, photoshoot as ps
 from app.core.exceptions import AIServiceError, RateLimitError, ServiceError, ValidationError
 from app.models.photoshoot import (
     DemoPhotoshootRequest,
@@ -368,7 +368,7 @@ async def test_cancel_job_404_when_job_cannot_be_cancelled():
 @pytest.mark.asyncio
 async def test_get_job_status_returns_the_status_payload():
     with patch.object(
-        PhotoshootJobService, "get_job", new=AsyncMock(return_value=Mock())
+        PhotoshootJobService, "get_job", new=AsyncMock(return_value=Mock(recovered_from_persistence=False))
     ), patch.object(
         PhotoshootJobService,
         "get_job_status",
@@ -418,9 +418,9 @@ async def test_events_route_404_when_job_is_unknown():
 async def test_events_generator_emits_error_when_subscription_is_rejected(monkeypatch):
     job = await _seed_job()
     monkeypatch.setattr(
-        PhotoshootJobService, "add_subscriber", AsyncMock(return_value=(False, 0))
+        PhotoshootJobService, "add_subscriber", AsyncMock(return_value=None)
     )
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     events = await _drain(response.content)
@@ -441,7 +441,7 @@ async def test_events_generator_emits_error_when_subscription_is_rejected(monkey
 async def test_events_generator_replays_terminal_jobs(monkeypatch, status, expected_event):
     job = await _seed_job()
     job.status = status
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     events = await _drain(response.content)
@@ -457,7 +457,7 @@ async def test_events_generator_replays_terminal_jobs(monkeypatch, status, expec
 async def test_events_generator_skips_an_acknowledged_synthetic_terminal_event(monkeypatch):
     job = await _seed_job()
     job.status = PhotoshootJobStatus.COMPLETE
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     first_response = await ps.photoshoot_job_events(
         job_id=job.job_id,
@@ -489,7 +489,7 @@ async def test_events_generator_resends_recovered_terminal_after_prior_worker_ev
     job = await _seed_job()
     job.status = PhotoshootJobStatus.COMPLETE
     job.recovered_from_persistence = True
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(
         job_id=job.job_id,
@@ -530,7 +530,7 @@ async def test_events_generator_terminal_job_without_status_data(monkeypatch):
     job = await _seed_job()
     job.status = PhotoshootJobStatus.COMPLETE
     monkeypatch.setattr(PhotoshootJobService, "get_job_status", AsyncMock(return_value=None))
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     events = await _drain(response.content)
@@ -545,7 +545,7 @@ async def test_events_generator_recovered_job_without_status_data(monkeypatch):
     job = await _seed_job()
     job.recovered_from_persistence = True
     monkeypatch.setattr(PhotoshootJobService, "get_job_status", AsyncMock(return_value=None))
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     events = await _drain(response.content)
@@ -554,17 +554,36 @@ async def test_events_generator_recovered_job_without_status_data(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_events_generator_emits_recovered_event_for_hydrated_jobs(monkeypatch):
+async def test_events_generator_ends_interrupted_job_with_job_failed(monkeypatch):
     job = await _seed_job()
     job.recovered_from_persistence = True
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     events = await _drain(response.content)
 
-    types = _event_types(events)
-    assert types[0] == "connected"
-    assert "job_recovered" in types
+    # job_recovered had no handler in any client, which kept waiting.
+    assert _event_types(events) == ["connected", "job_failed"]
+    assert "cannot resume" in json.loads(events[1]["data"])["error"]
+
+
+@pytest.mark.asyncio
+async def test_events_generator_closes_when_another_worker_ended_the_job(monkeypatch):
+    """Adopting an external status broadcasts nothing here; the idle tick must
+    notice it instead of sending heartbeats forever."""
+    job = await _seed_job()
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
+
+    async def _idle(coro, timeout):
+        coro.close()
+        job.status = PhotoshootJobStatus.CANCELLED
+        raise asyncio.TimeoutError()
+
+    response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
+    with patch.object(job_events.asyncio, "wait_for", _idle):
+        events = await _drain(response.content)
+
+    assert _event_types(events) == ["connected", "job_cancelled"]
 
 
 @pytest.mark.asyncio
@@ -574,7 +593,7 @@ async def test_events_generator_replays_buffered_history_including_ids(monkeypat
         {"type": "generation_started", "data": {"total_batches": 1}, "id": 1},
         {"type": "job_complete", "data": {"done": True}, "id": 2},
     ]
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     events = await _drain(response.content)
@@ -592,7 +611,7 @@ async def test_events_generator_honors_last_event_id_header(monkeypatch):
         {"type": "generation_started", "data": {"total_batches": 1}, "id": 1},
         {"type": "job_complete", "data": {"done": True}, "id": 2},
     ]
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(
         job_id=job.job_id,
@@ -609,7 +628,7 @@ async def test_events_generator_honors_last_event_id_header(monkeypatch):
 @pytest.mark.asyncio
 async def test_events_generator_streams_live_events_until_terminal(monkeypatch):
     job = await _seed_job()
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     task = asyncio.create_task(_collect_in_task(response.content))
@@ -633,7 +652,7 @@ async def test_events_generator_streams_live_events_until_terminal(monkeypatch):
 @pytest.mark.asyncio
 async def test_events_generator_heartbeats_on_idle_queue_then_streams(monkeypatch):
     job = await _seed_job()
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
     real_wait_for = asyncio.wait_for
     state = {"n": 0}
 
@@ -644,7 +663,7 @@ async def test_events_generator_heartbeats_on_idle_queue_then_streams(monkeypatc
             raise asyncio.TimeoutError()
         return await real_wait_for(coro, timeout)
 
-    monkeypatch.setattr(ps.asyncio, "wait_for", _fake_wait_for)
+    monkeypatch.setattr(job_events.asyncio, "wait_for", _fake_wait_for)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     task = asyncio.create_task(_collect_in_task(response.content))
@@ -666,7 +685,7 @@ async def test_events_generator_handles_client_disconnect_cleanly(monkeypatch):
     """Cancelling the consuming task (client disconnect) must unwind the
     generator through the CancelledError arm and drop the subscriber."""
     job = await _seed_job()
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     task = asyncio.create_task(_collect_in_task(response.content))
@@ -691,8 +710,8 @@ async def test_events_generator_emits_terminal_failure_on_internal_error(monkeyp
     def _boom(queue, event_size):  # noqa: ANN001
         raise RuntimeError("ledger exploded")
 
-    monkeypatch.setattr(ps, "note_consumed", _boom)
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "note_consumed", _boom)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
 
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": USER_ID}, db=None)
     task = asyncio.create_task(_collect_in_task(response.content))

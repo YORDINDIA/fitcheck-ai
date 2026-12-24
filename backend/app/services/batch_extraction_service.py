@@ -203,18 +203,11 @@ class BatchExtractionService:
                 raise consumer_task.exception()
 
             if not job.is_cancelled():
-                await BatchJobService.update_status(job.job_id, BatchJobStatus.COMPLETED)
-                await self._broadcast_job_complete(job)
-                # Keep generated_image_base64 on items until job TTL so
-                # GET status / Flutter poll fallback still works. Free the
-                # SSE replay buffer which duplicates those payloads.
-                await BatchJobService.clear_event_history(job.job_id)
-                # Every successfully generated image was also persisted to a
-                # durable storage URL; drop the in-memory base64 so a finished
-                # job no longer pins multi-MB payloads for the whole finished
-                # TTL. Items whose upload failed keep their base64 (the URL is
-                # absent), so they still render from status polls.
-                await BatchJobService.release_generated_payloads(job.job_id)
+                # False when another worker ended the job first: then there is
+                # no completion to announce.
+                if await BatchJobService.update_status(job.job_id, BatchJobStatus.COMPLETED):
+                    await self._broadcast_job_complete(job)
+                await BatchJobService.release_payloads(job.job_id)
                 # Admission reserved total_images*3 generation slots up front;
                 # hand back whatever this run did not consume (A2-02).
                 await BatchJobService.release_unused_generation_quota(job, db=self.db)
@@ -226,7 +219,7 @@ class BatchExtractionService:
             # Best-effort: free whatever completed generation payloads have
             # durable URLs so a shutdown-triggered cancellation does not leave
             # the job store pinning multi-MB base64 until its TTL.
-            await BatchJobService.release_generated_payloads(job.job_id)
+            await BatchJobService.release_payloads(job.job_id)
             raise
         except Exception as e:
             logger.error(
@@ -245,15 +238,7 @@ class BatchExtractionService:
                 consumer_exc = consumer_task.exception()
                 if consumer_exc is not None and consumer_exc is not e:
                     error_msg = f"{e} (generation consumer also failed: {consumer_exc})"
-            await BatchJobService.set_error(job.job_id, error_msg)
-            await BatchJobService.broadcast_event(job.job_id, "job_failed", {
-                "job_id": job.job_id,
-                "error": error_msg,
-                "timestamp": utcnow_iso(),
-            })
-            await BatchJobService.release_image_payloads(job.job_id)
-            await BatchJobService.clear_event_history(job.job_id)
-            await BatchJobService.release_generated_payloads(job.job_id)
+            await BatchJobService.fail_job(job.job_id, error_msg)
             # The failed run never consumed its full generation reservation;
             # hand the unused remainder back so the user's daily quota is not
             # burned by a pipeline that did not finish (A2-02).
@@ -322,7 +307,7 @@ class BatchExtractionService:
         # _extract_single_image already freed each finished image (including
         # the single-image cache write, which runs there before the release);
         # this is the phase-end backstop for cancelled/never-started images.
-        await BatchJobService.release_image_payloads(job.job_id)
+        await BatchJobService.release_inputs(job.job_id)
 
     async def _skip_due_to_capacity(self, job: BatchJob, image_id: str) -> bool:
         """Mark an image skipped when upstream AI capacity is exhausted.
@@ -947,7 +932,7 @@ class BatchExtractionService:
                 image_base64 = result.image_base64
 
                 # Persist a durable URL so the item's base64 can be freed at
-                # job end (see release_generated_payloads), status polls and
+                # job end (see release_payloads), status polls and
                 # SSE history stay base64-free, and a recovered/reloaded job
                 # still returns the image. Best-effort: a failed upload
                 # degrades to base64-only delivery, exactly like photoshoot.
@@ -1089,7 +1074,7 @@ class BatchExtractionService:
         Items with a persisted storage URL ship without their base64 (the URL
         is authoritative and already uploaded; clients render URL-first). Items
         whose upload failed keep base64 so their image still reaches the
-        client — see release_generated_payloads for the matching memory rule.
+        client — see release_payloads for the matching memory rule.
         """
         await BatchJobService.broadcast_event(job.job_id, "job_complete", {
             "job_id": job.job_id,

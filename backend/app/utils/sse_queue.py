@@ -33,7 +33,7 @@ unbounded), because the decision lived in three places.
 """
 
 import asyncio
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from app.core.config import settings
 
@@ -59,23 +59,17 @@ EVENT_HISTORY_MAX = 200
 
 
 # Base64 payload fields that must never be retained in replay history, each
-# mapped to the sibling field whose presence proves a durable copy exists.
-# ``None`` means the producer guarantees a durable copy, so strip unconditionally.
+# mapped to the sibling URL field whose presence proves a durable copy exists.
+# An image whose upload failed has no URL: its base64 is the only copy, and
+# stripping it would leave a late joiner with a blank image.
 #
 # A registry rather than a chain of per-producer branches inside the walker: this
 # helper is shared by the batch and photoshoot stores precisely so they cannot
 # drift, and a third job type with a differently-named base64 field would
 # otherwise fall through untouched and silently re-introduce the multi-MB history
 # pinning this exists to prevent. Adding a producer is one entry here.
-_BASE64_FIELD_GUARDS: Dict[str, Optional[str]] = {
-    # Batch-store events always carry a durable URL, so the base64 copy is
-    # redundant for late-join replay.
-    "generated_image_base64": None,
-    # Photoshoot image events carry base64 AND a durable URL; the URL alone
-    # renders in clients, so replays drop the multi-hundred-KB payload (a single
-    # oversized event can also blow the client-side SSE buffer). URL-less images
-    # (upload failed) KEEP base64 — stripping it would leave a blank image with
-    # no way to render it.
+_BASE64_FIELD_GUARDS: Dict[str, str] = {
+    "generated_image_base64": "generated_image_url",
     "image_base64": "image_url",
 }
 
@@ -88,8 +82,8 @@ def strip_history_base64(event: Dict[str, Any]) -> Dict[str, Any]:
     generated image is also persisted to a durable storage URL at generation
     time, so the stripped copy still carries everything a late joiner needs.
     The one exception is a generated image whose durable upload FAILED: its
-    base64 is the only copy, so it is retained in history (the cost is
-    bounded — upload failures are rare and images are dropped at job TTL).
+    base64 is the only copy, so it is retained in history. History events can
+    therefore be large, and must not be pushed through a bounded queue.
     Keeps finished jobs from pinning multi-MB strings for the whole finished
     TTL. Shared by the batch and photoshoot stores so they cannot drift.
     """
@@ -102,9 +96,7 @@ def strip_history_base64(event: Dict[str, Any]) -> Dict[str, Any]:
             stripped: Dict[str, Any] = {}
             for key, value in node.items():
                 if key in _BASE64_FIELD_GUARDS:
-                    guard = _BASE64_FIELD_GUARDS[key]
-                    keep = guard is not None and not node.get(guard)
-                    stripped[key] = _strip(value) if keep else None
+                    stripped[key] = None if node.get(_BASE64_FIELD_GUARDS[key]) else value
                 else:
                     stripped[key] = _strip(value)
             return stripped

@@ -12,16 +12,14 @@ Provides endpoints for:
 
 import asyncio
 import hashlib
-import json
-from app.utils.datetime_util import utcnow_iso
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
-from sse_starlette.sse import EventSourceResponse
 from supabase import Client
 
 from app.api.v1.deps import get_current_user, get_db
+from app.api.v1.job_events import job_event_response
 from app.core.exceptions import AIServiceError, FitCheckException, RateLimitError, ServiceError, ValidationError
 from app.core.ip_rate_limit import get_client_ip, ip_rate_limited_operation
 from app.core.logging_config import get_context_logger
@@ -30,12 +28,10 @@ from app.models.photoshoot import (
     DemoPhotoshootRequest,
     UseCasesResponse,
     PhotoshootUseCase,
-    PhotoshootJobStatus,
     PhotoshootJobResponse,
 )
 from app.services.photoshoot_service import PhotoshootService, PhotoshootStreamingService
 from app.services.photoshoot_job_service import PhotoshootJobService
-from app.utils.sse_queue import SSE_QUEUE_MAXSIZE, STREAM_OVERFLOW, note_consumed
 from app.utils.db import persistence_db as _persistence_db
 from app.utils.tasks import spawn_background_task
 
@@ -49,8 +45,6 @@ router = APIRouter()
 # 404ing, and the user's daily quota was already spent. Same pattern as
 # batch_processing._pipeline_tasks and SocialImportPipelineService._tasks.
 _pipeline_tasks: "set[asyncio.Task]" = set()
-
-_TERMINAL_SSE_EVENTS = ("job_complete", "job_failed", "job_cancelled", STREAM_OVERFLOW)
 
 
 def _spawn_pipeline(service: PhotoshootStreamingService, job) -> None:
@@ -373,144 +367,8 @@ async def photoshoot_job_events(
     job = await PhotoshootJobService.get_job(job_id, user_id, db=persistence_db)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    try:
-        replay_after = max(0, int(last_event_id or 0))
-    except (TypeError, ValueError):
-        replay_after = 0
-
-    async def event_generator():
-        queue: asyncio.Queue = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
-
-        # Add subscriber and get replay index to avoid duplicate events
-        success, replay_up_to = await PhotoshootJobService.add_subscriber(job_id, queue)
-        if not success:
-            yield {
-                "event": "error",
-                "data": json.dumps({"error": "Job not found"}),
-            }
-            return
-
-        try:
-            # Send connected event with current status
-            yield {
-                "event": "connected",
-                "data": json.dumps({
-                    "job_id": job_id,
-                    "status": job.status.value,
-                    "total_images": job.num_images,
-                    "timestamp": utcnow_iso(),
-                }),
-            }
-
-            # If job already completed, send final status
-            if job.status in (PhotoshootJobStatus.COMPLETE, PhotoshootJobStatus.FAILED, PhotoshootJobStatus.CANCELLED):
-                status_data = await PhotoshootJobService.get_job_status(job_id)
-                terminal_event_id = await PhotoshootJobService.get_terminal_event_id(job_id)
-                if status_data and (
-                    terminal_event_id is None or terminal_event_id > replay_after
-                ):
-                    event_map = {
-                        PhotoshootJobStatus.COMPLETE: "job_complete",
-                        PhotoshootJobStatus.FAILED: "job_failed",
-                        PhotoshootJobStatus.CANCELLED: "job_cancelled",
-                    }
-                    payload = {
-                        "event": event_map.get(job.status, "job_complete"),
-                        "data": json.dumps(status_data),
-                    }
-                    if terminal_event_id is not None:
-                        payload["id"] = str(terminal_event_id)
-                    yield payload
-                return
-
-            if job.recovered_from_persistence:
-                status_data = await PhotoshootJobService.get_job_status(job_id)
-                if status_data:
-                    yield {
-                        "event": "job_recovered",
-                        "data": json.dumps(status_data),
-                    }
-                return
-
-            # Replay buffered events for late-connecting subscribers
-            # This ensures no events are missed due to race condition between
-            # job start and SSE connection
-            # Only replay up to replay_up_to index to avoid duplicates with live queue
-            event_history = await PhotoshootJobService.get_event_history(job_id, up_to_index=replay_up_to)
-            for event in event_history:
-                event_id = event.get("id")
-                try:
-                    if event_id is not None and int(event_id) <= replay_after:
-                        continue
-                except (TypeError, ValueError):
-                    pass
-                payload = {
-                    "event": event["type"],
-                    "data": json.dumps(event["data"]),
-                }
-                if event.get("id") is not None:  # pragma: no cover - events always carry ids
-                    payload["id"] = str(event["id"])
-                yield payload
-
-                # If we replayed a terminal event, we're done
-                if event["type"] in _TERMINAL_SSE_EVENTS:
-                    return
-
-            # Stream live events from queue (items are (event, size) tuples;
-            # report consumption so the byte budget tracks only buffered data)
-            while True:
-                try:
-                    event, event_size = await asyncio.wait_for(queue.get(), timeout=30)
-                    note_consumed(queue, event_size)
-                    payload = {
-                        "event": event["type"],
-                        "data": json.dumps(event["data"]),
-                    }
-                    if event.get("id") is not None:  # pragma: no cover - events always carry ids
-                        payload["id"] = str(event["id"])
-                    yield payload
-
-                    # Check for terminal events
-                    if event["type"] in _TERMINAL_SSE_EVENTS:
-                        break
-
-                except asyncio.TimeoutError:
-                    # Send heartbeat
-                    yield {
-                        "event": "heartbeat",
-                        "data": json.dumps({
-                            "timestamp": utcnow_iso(),
-                        }),
-                    }
-
-        except asyncio.CancelledError:
-            # Client disconnected; no one left to receive a terminal event.
-            pass
-        except Exception:
-            # Guarantee a terminal SSE event so clients never hang on a
-            # silently-closed stream when an unexpected error occurs.
-            logger.exception(
-                "Unexpected error in photoshoot SSE generator",
-                extra={"job_id": job_id},
-            )
-            yield {
-                "event": "job_failed",
-                "data": json.dumps({
-                    "error": "Internal error while streaming photoshoot events",
-                    "timestamp": utcnow_iso(),
-                }),
-            }
-        finally:
-            await PhotoshootJobService.remove_subscriber(job_id, queue)
-
-    return EventSourceResponse(
-        event_generator(),
-        headers={
-            "X-Accel-Buffering": "no",
-            "Cache-Control": "no-cache, no-transform",
-        },
-        ping=15,  # SSE comment keep-alive; the app-level heartbeat is every 30s,
-                  # longer than many proxy idle timeouts.
+    return job_event_response(
+        PhotoshootJobService, job, total_images=job.num_images, last_event_id=last_event_id
     )
 
 
@@ -558,7 +416,7 @@ async def get_photoshoot_job_status(
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    status_data = await PhotoshootJobService.get_job_status(job_id)
+    status_data = await PhotoshootJobService.poll_status(job)
     if not status_data:
         raise HTTPException(status_code=404, detail="Job not found")
 

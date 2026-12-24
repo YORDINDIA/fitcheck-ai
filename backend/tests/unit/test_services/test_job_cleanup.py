@@ -7,7 +7,7 @@ bound (the historical OOM driver on single-worker deploys). These tests assert
 that:
   * a failure marks the job terminal (so the TTL sweep can reclaim it),
   * finished jobs are evicted after the finished TTL,
-  * stale ACTIVE batch jobs are kept past the active TTL (the pipeline owns
+  * stale ACTIVE jobs are kept past the active TTL (the pipeline owns
     the terminal transition; eviction would strand the durable row
     non-terminal forever - A2-03),
   * finished jobs free their base64 payloads/history promptly on sweep.
@@ -19,16 +19,11 @@ import pytest
 
 from app.models.photoshoot import PhotoshootJobStatus
 from app.services.batch_job_service import (
-    _ACTIVE_JOB_TTL as BATCH_ACTIVE_TTL,
-    _FINISHED_JOB_TTL as BATCH_FINISHED_TTL,
     BatchJobService,
     BatchJobStatus,
 )
-from app.services.photoshoot_job_service import (
-    _ACTIVE_JOB_TTL as PHOTOSHOOT_ACTIVE_TTL,
-    _FINISHED_JOB_TTL as PHOTOSHOOT_FINISHED_TTL,
-    PhotoshootJobService,
-)
+from app.services.in_memory_job_service import ACTIVE_JOB_TTL, FINISHED_JOB_TTL
+from app.services.photoshoot_job_service import PhotoshootJobService
 
 
 @pytest.fixture(autouse=True)
@@ -70,7 +65,7 @@ async def test_batch_failed_job_evicted_after_finished_ttl():
         images=[{"image_id": "img1", "image_base64": "abc"}],
     )
     await BatchJobService.set_error(job.job_id, "kaboom")
-    _age(BatchJobService, job.job_id, BATCH_FINISHED_TTL)
+    _age(BatchJobService, job.job_id, FINISHED_JOB_TTL)
 
     await BatchJobService._cleanup_expired_jobs()
 
@@ -87,7 +82,7 @@ async def test_batch_stale_active_job_kept_after_active_ttl():
         images=[{"image_id": "img1", "image_base64": "abc"}],
     )
     # Job remains PENDING (active) but is backdated past the active TTL.
-    _age(BatchJobService, job.job_id, BATCH_ACTIVE_TTL)
+    _age(BatchJobService, job.job_id, ACTIVE_JOB_TTL)
 
     await BatchJobService._cleanup_expired_jobs()
 
@@ -139,7 +134,7 @@ async def test_photoshoot_failed_job_evicted_after_finished_ttl():
         num_images=1,
     )
     await PhotoshootJobService.set_error(job.job_id, "kaboom")
-    _age(PhotoshootJobService, job.job_id, PHOTOSHOOT_FINISHED_TTL)
+    _age(PhotoshootJobService, job.job_id, FINISHED_JOB_TTL)
 
     await PhotoshootJobService._cleanup_expired_jobs()
 
@@ -147,18 +142,19 @@ async def test_photoshoot_failed_job_evicted_after_finished_ttl():
 
 
 @pytest.mark.asyncio
-async def test_photoshoot_stale_active_job_evicted_after_active_ttl():
+async def test_photoshoot_stale_active_job_kept_after_active_ttl():
+    """Same rule as batch: evicting a live job strands its row non-terminal."""
     job = await PhotoshootJobService.create_job(
         user_id="u1",
         photos=["abc"],
         use_case="aesthetic",
         num_images=1,
     )
-    _age(PhotoshootJobService, job.job_id, PHOTOSHOOT_ACTIVE_TTL)
+    _age(PhotoshootJobService, job.job_id, ACTIVE_JOB_TTL)
 
     await PhotoshootJobService._cleanup_expired_jobs()
 
-    assert job.job_id not in PhotoshootJobService._jobs
+    assert job.job_id in PhotoshootJobService._jobs
 
 
 @pytest.mark.asyncio

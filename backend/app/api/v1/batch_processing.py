@@ -8,13 +8,12 @@ Supports JSON (base64) for Flutter and multipart/form-data for web.
 import asyncio
 import base64
 import json
-from app.utils.datetime_util import utcnow, utcnow_iso
+from app.utils.datetime_util import utcnow
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
-from sse_starlette.sse import EventSourceResponse
 from supabase import Client
 
 from app.core.config import settings
@@ -26,13 +25,13 @@ from app.core.exceptions import (
 )
 from app.core.logging_config import get_context_logger
 from app.api.v1.deps import get_active_user_id
+from app.api.v1.job_events import job_event_response
 from app.core.uploads import MAX_UPLOAD_FILES, read_upload_capped
 from app.db.connection import get_db
 from app.models.subscription import OperationType
 from app.services.ai_settings_service import AISettingsService
 from app.services.batch_job_service import BatchJobService, BatchJobStatus
 from app.services.batch_extraction_service import BatchExtractionService
-from app.utils.sse_queue import SSE_QUEUE_MAXSIZE, STREAM_OVERFLOW, note_consumed
 from app.utils.image_processing import (
     SUPPORTED_UPLOAD_MIME_TYPES,
     make_base64_image_validator,
@@ -64,8 +63,6 @@ _READ_CHUNK_BYTES = 1024 * 1024
 # references, so a discarded create_task() result can be GC'd mid-run and the
 # job silently stalls. Same pattern as SocialImportPipelineService._tasks.
 _pipeline_tasks: "set[asyncio.Task]" = set()
-
-_TERMINAL_SSE_EVENTS = ("job_complete", "job_failed", "job_cancelled", STREAM_OVERFLOW)
 
 
 def _spawn_pipeline(service: BatchExtractionService, job) -> None:
@@ -598,125 +595,11 @@ async def batch_job_events(
     - job_cancelled: User cancelled job
     """
     persistence_db = _persistence_db(db)
-    try:
-        replay_after = max(0, int(last_event_id or 0))
-    except (TypeError, ValueError):
-        replay_after = 0
     job = await BatchJobService.get_job(job_id, user_id, db=persistence_db)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-
-    async def event_generator():
-        queue: asyncio.Queue = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
-
-        # Add subscriber
-        if not await BatchJobService.add_subscriber(job_id, queue, replay_after):
-            yield {
-                "event": "error",
-                "data": json.dumps({"error": "Job not found"}),
-            }
-            return
-
-        try:
-            # Send connected event with current status
-            yield {
-                "event": "connected",
-                "data": json.dumps({
-                    "job_id": job_id,
-                    "status": job.status.value,
-                    "total_images": job.total_images,
-                    "timestamp": utcnow_iso(),
-                }),
-            }
-
-            # If job already completed, send final status
-            if job.status in (BatchJobStatus.COMPLETED, BatchJobStatus.FAILED, BatchJobStatus.CANCELLED):
-                status_data = await BatchJobService.get_job_status(job_id)
-                if status_data:
-                    status_event_map = {
-                        BatchJobStatus.COMPLETED: "job_complete",
-                        BatchJobStatus.FAILED: "job_failed",
-                        BatchJobStatus.CANCELLED: "job_cancelled",
-                    }
-                    yield {
-                        "event": status_event_map.get(job.status, f"job_{job.status.value}"),
-                        "data": json.dumps(status_data),
-                    }
-                return
-
-            if job.recovered_from_persistence:
-                status_data = await BatchJobService.get_job_status(job_id)
-                if status_data:  # pragma: no cover - job row exists if recovered
-                    # Recovered jobs are pollable but never resumed by a
-                    # worker, so a client-unsupported `job_recovered` event
-                    # would leave clients polling an unchanged snapshot.
-                    # Emit the terminal event clients understand.
-                    status_data["error"] = (
-                        "This job was interrupted by a server restart and cannot resume. "
-                        "Please start a new batch."
-                    )
-                    yield {
-                        "event": "job_failed",
-                        "data": json.dumps(status_data),
-                    }
-                return
-
-            # Stream events from queue (items are (event, size) tuples;
-            # report consumption so the byte budget tracks only buffered data)
-            while True:
-                try:
-                    event, event_size = await asyncio.wait_for(queue.get(), timeout=30)
-                    note_consumed(queue, event_size)
-                    payload = {
-                        "event": event["type"],
-                        "data": json.dumps(event["data"]),
-                    }
-                    # Preserve the monotonic ID so browsers send it back as
-                    # Last-Event-ID if the stream reconnects.
-                    if event.get("id") is not None:
-                        payload["id"] = str(event["id"])
-                    yield payload
-
-                    # Check for terminal events
-                    if event["type"] in _TERMINAL_SSE_EVENTS:
-                        break
-
-                except asyncio.TimeoutError:
-                    # Send heartbeat
-                    yield {
-                        "event": "heartbeat",
-                        "data": json.dumps({
-                            "timestamp": utcnow_iso(),
-                        }),
-                    }
-
-        except asyncio.CancelledError:
-            # Client disconnected; no one left to receive a terminal event.
-            pass
-        except Exception:
-            # Guarantee a terminal SSE event so clients never hang on a
-            # silently-closed stream when an unexpected error occurs.
-            logger.exception(
-                "Unexpected error in batch SSE generator",
-                extra={"job_id": job_id},
-            )
-            yield {
-                "event": "job_failed",
-                "data": json.dumps({
-                    "error": "Internal error while streaming batch events",
-                    "timestamp": utcnow_iso(),
-                }),
-            }
-        finally:
-            await BatchJobService.remove_subscriber(job_id, queue)
-
-    return EventSourceResponse(
-        event_generator(),
-        headers={
-            "X-Accel-Buffering": "no",
-            "Cache-Control": "no-cache, no-transform",
-        },
-        ping=15,  # SSE comment keep-alive; keeps HTTP/2 streams alive through proxies
+    return job_event_response(
+        BatchJobService, job, total_images=job.total_images, last_event_id=last_event_id
     )
 
 
@@ -765,7 +648,7 @@ async def get_batch_job_status(
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    status_data = await BatchJobService.get_job_status(job_id)
+    status_data = await BatchJobService.poll_status(job)
     if not status_data:
         raise HTTPException(status_code=404, detail="Job not found")
 
