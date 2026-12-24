@@ -107,37 +107,6 @@ Map<String, dynamic> _$CreateOutfitRequestToJson(
   'tags': instance.tags,
 };
 
-_UpdateOutfitRequest _$UpdateOutfitRequestFromJson(Map<String, dynamic> json) =>
-    _UpdateOutfitRequest(
-      name: json['name'] as String?,
-      description: json['description'] as String?,
-      itemIds: (json['item_ids'] as List<dynamic>?)
-          ?.map((e) => e as String)
-          .toList(),
-      style: const TolerantStyleConverter().fromJson(json['style'] as String?),
-      season: const SeasonApiConverter().fromJson(json['season'] as String?),
-      occasion: json['occasion'] as String?,
-      tags: (json['tags'] as List<dynamic>?)?.map((e) => e as String).toList(),
-      isFavorite: json['is_favorite'] as bool?,
-      isDraft: json['is_draft'] as bool?,
-      isPublic: json['is_public'] as bool?,
-    );
-
-Map<String, dynamic> _$UpdateOutfitRequestToJson(
-  _UpdateOutfitRequest instance,
-) => <String, dynamic>{
-  'name': instance.name,
-  'description': instance.description,
-  'item_ids': instance.itemIds,
-  'style': const TolerantStyleConverter().toJson(instance.style),
-  'season': const SeasonApiConverter().toJson(instance.season),
-  'occasion': instance.occasion,
-  'tags': instance.tags,
-  'is_favorite': instance.isFavorite,
-  'is_draft': instance.isDraft,
-  'is_public': instance.isPublic,
-};
-
 _OutfitsListResponse _$OutfitsListResponseFromJson(Map<String, dynamic> json) =>
     _OutfitsListResponse(
       outfits: (json['outfits'] as List<dynamic>)

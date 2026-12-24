@@ -73,15 +73,16 @@ class OutfitRepository {
     });
   }
 
-  /// Update outfit
+  /// Update outfit. [changes] is the request body: a field it leaves out
+  /// keeps its value, a null clears it.
   Future<OutfitModel> updateOutfit(
     String outfitId,
-    UpdateOutfitRequest request,
+    Map<String, Object?> changes,
   ) async {
     return runDioRequest(() async {
       final response = await _apiClient.put(
         '${ApiConstants.outfits}/$outfitId',
-        data: request.toJson(),
+        data: changes,
       );
       return _parseOutfit(response.data);
     });

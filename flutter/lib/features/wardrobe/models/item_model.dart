@@ -1,6 +1,8 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../../core/utils/changed_fields.dart';
 import '../../../core/utils/server_timestamp.dart';
+import '../../../domain/constants/use_cases.dart';
 import '../../../domain/enums/category.dart';
 import '../../../domain/enums/condition.dart';
 import 'extraction_events.dart';
@@ -100,29 +102,37 @@ abstract class CreateItemRequest with _$CreateItemRequest {
       _$CreateItemRequestFromJson(json);
 }
 
-/// Update item request model
-@freezed
-abstract class UpdateItemRequest with _$UpdateItemRequest {
-  const factory UpdateItemRequest({
-    String? name,
-    String? description,
-    Category? category,
-    List<String>? colors,
-    String? brand,
-    String? size,
-    String? material,
-    String? pattern,
-    Condition? condition,
-    double? price,
-    DateTime? purchaseDate,
-    String? location,
-    List<String>? tags,
-    @JsonKey(name: 'occasion_tags') List<String>? occasionTags,
-  }) = _UpdateItemRequest;
-
-  factory UpdateItemRequest.fromJson(Map<String, dynamic> json) =>
-      _$UpdateItemRequestFromJson(json);
-}
+/// The fields of an item its edit form shows, as `PUT /items/{id}` names them.
+/// Null (or an empty list) clears a field. Build one from the item and one from
+/// the form, and send their `changedFields`.
+Map<String, Object?> itemEditFields({
+  required String name,
+  required String? description,
+  required Category category,
+  required Iterable<String>? colors,
+  required String? brand,
+  required String? size,
+  required String? material,
+  required String? pattern,
+  required Condition condition,
+  required double? price,
+  required String? location,
+  required Iterable<String>? occasionTags,
+}) => {
+  'name': name.trim(),
+  'notes': textOrNull(description),
+  'category': category.value,
+  // The server stores both lists in this form.
+  'colors': UseCases.normalizeList(colors),
+  'brand': textOrNull(brand),
+  'size': textOrNull(size),
+  'material': textOrNull(material),
+  'pattern': textOrNull(pattern),
+  'condition': condition.value,
+  'price': price,
+  'purchase_location': textOrNull(location),
+  'occasion_tags': UseCases.normalizeList(occasionTags),
+};
 
 /// Items list response model
 @freezed

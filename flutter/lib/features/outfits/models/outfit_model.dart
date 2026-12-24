@@ -1,5 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../../core/utils/changed_fields.dart';
 import '../../../core/utils/server_timestamp.dart';
 import '../../../domain/enums/style.dart';
 import '../../../domain/enums/season.dart';
@@ -103,31 +104,34 @@ extension CreateOutfitRequestExtension on CreateOutfitRequest {
   }
 }
 
-/// Update outfit request model
-///
-/// Key names must match the backend OutfitUpdate schema
-/// (backend/app/models/outfit.py): the API expects snake_case and ignores
-/// unknown keys, so camelCase flags silently no-op while the UI reports
-/// success.
-@freezed
-abstract class UpdateOutfitRequest with _$UpdateOutfitRequest {
-  const factory UpdateOutfitRequest({
-    String? name,
-    String? description,
-    @JsonKey(name: 'item_ids') List<String>? itemIds,
-    // toJson emits the backend-canonical 'all-season' spelling.
-    @TolerantStyleConverter() Style? style,
-    @SeasonApiConverter() Season? season,
-    String? occasion,
-    List<String>? tags,
-    @JsonKey(name: 'is_favorite') bool? isFavorite,
-    @JsonKey(name: 'is_draft') bool? isDraft,
-    @JsonKey(name: 'is_public') bool? isPublic,
-  }) = _UpdateOutfitRequest;
-
-  factory UpdateOutfitRequest.fromJson(Map<String, dynamic> json) =>
-      _$UpdateOutfitRequestFromJson(json);
-}
+/// The fields of an outfit its edit form shows, as `PUT /outfits/{id}` names
+/// them. Null (or an empty list) clears a field. [tags] is comma-separated.
+/// Build one from the outfit and one from the form, and send their
+/// `changedFields`.
+Map<String, Object?> outfitEditFields({
+  required String name,
+  required String? description,
+  required Style? style,
+  required Season? season,
+  required String? occasion,
+  required String tags,
+  required bool isFavorite,
+  required bool isDraft,
+  required bool isPublic,
+}) => {
+  'name': name.trim(),
+  'description': textOrNull(description),
+  'style': const TolerantStyleConverter().toJson(style),
+  'season': const SeasonApiConverter().toJson(season),
+  'occasion': textOrNull(occasion),
+  'tags': [
+    for (final tag in tags.split(','))
+      if (tag.trim().isNotEmpty) tag.trim(),
+  ],
+  'is_favorite': isFavorite,
+  'is_draft': isDraft,
+  'is_public': isPublic,
+};
 
 /// Outfits list response model
 @freezed

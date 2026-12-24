@@ -405,13 +405,16 @@ class ItemRepository {
     });
   }
 
-  /// Update item
-  Future<ItemModel> updateItem(String itemId, UpdateItemRequest request) async {
+  /// Update item. [changes] is the request body: a field it leaves out keeps
+  /// its value, a null clears it.
+  Future<ItemModel> updateItem(
+    String itemId,
+    Map<String, Object?> changes,
+  ) async {
     return runDioRequest(() async {
-      final payload = _normalizeUpdateItemPayload(request.toJson());
       final response = await _apiClient.put(
         '${ApiConstants.items}/$itemId',
-        data: payload,
+        data: changes,
       );
       return _parseItem(response.data);
     });
@@ -821,47 +824,8 @@ class ItemRepository {
     return normalized;
   }
 
-  /// Optional fields the edit form manages; an explicit null means the user
-  /// cleared the field and must reach the backend so the column is nulled
-  /// (the update endpoint uses exclude_unset, so an absent key would keep
-  /// the old value).
-  static const _clearableOptionalKeys = <String>{
-    'notes',
-    'brand',
-    'size',
-    'material',
-    'pattern',
-    'price',
-    'purchase_location',
-    'colors',
-    'tags',
-    'occasion_tags',
-  };
-
-  Map<String, dynamic> _normalizeUpdateItemPayload(
-    Map<String, dynamic> payload,
-  ) {
-    final normalized = Map<String, dynamic>.from(payload);
-    if (normalized.containsKey('purchaseDate')) {
-      normalized['purchase_date'] = normalized.remove('purchaseDate');
-    }
-    _remapKey(normalized, 'location', 'purchase_location');
-    _remapKey(normalized, 'description', 'notes');
-    // Forward explicit nulls only for optional fields the edit form manages,
-    // so clearing a field clears the column. Required fields (name, category,
-    // condition) and fields the form never sends (purchase_date) keep the
-    // old null-stripping so they can never be wiped incidentally.
-    normalized.removeWhere(
-      (key, value) => value == null && !_clearableOptionalKeys.contains(key),
-    );
-    return normalized;
-  }
-
   void _remapKey(Map<String, dynamic> payload, String from, String to) {
     if (!payload.containsKey(from)) return;
-    // Transfer null values too: the update path forwards explicit nulls for
-    // clearable optional fields. The create path strips them afterwards, so
-    // create behavior is unchanged.
     payload[to] = payload.remove(from);
   }
 

@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart' show toBeginningOfSentenceCase;
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/i18n/l10n.dart';
 import '../../../core/i18n/taxonomy_l10n.dart';
 import '../../../core/utils/error_handler.dart';
+import '../../../core/utils/price.dart';
 import '../../../core/utils/request_id.dart';
 import '../../../core/widgets/app_ui.dart';
 import '../../../domain/constants/use_cases.dart';
@@ -95,6 +97,72 @@ class _UseCasePickerState extends State<UseCasePicker> {
       ],
     );
   }
+}
+
+/// Colour tags: the common ones plus any other the piece already has.
+class ColourPicker extends StatelessWidget {
+  const ColourPicker({
+    super.key,
+    required this.selected,
+    required this.onToggle,
+  });
+
+  /// In lower case, as the server stores them.
+  static const _common = [
+    'black', 'white', 'gray', 'red', 'blue', 'green', 'yellow', //
+    'pink', 'purple', 'orange', 'brown', 'beige', 'navy', 'cream',
+  ];
+
+  final Set<String> selected;
+  final ValueChanged<String> onToggle;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        context.l10n.itemColours,
+        style: Theme.of(context).textTheme.titleSmall,
+      ),
+      const SizedBox(height: AppConstants.spacing8),
+      Wrap(
+        spacing: AppConstants.spacing8,
+        runSpacing: AppConstants.spacing8,
+        children: [
+          for (final color in {..._common, ...selected})
+            FilterChip(
+              label: Text(
+                toBeginningOfSentenceCase(
+                  localizedTaxonomy(context.l10n, color),
+                ),
+              ),
+              selected: selected.contains(color),
+              onSelected: (_) => onToggle(color),
+            ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// An optional price, read with [tryParsePrice].
+class PriceField extends StatelessWidget {
+  const PriceField({super.key, required this.controller});
+
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) => TextFormField(
+    controller: controller,
+    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+    decoration: InputDecoration(labelText: context.l10n.itemPrice),
+    validator: (v) {
+      final text = v?.trim() ?? '';
+      return text.isEmpty || tryParsePrice(text) != null
+          ? null
+          : context.l10n.itemManualEnterNumber;
+    },
+  );
 }
 
 /// The add-details form, shown in the add page body. With [image] (a photo

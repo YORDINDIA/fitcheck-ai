@@ -779,8 +779,8 @@ return $default(_that.name,_that.heightCm,_that.weightKg,_that.bodyShape,_that.s
 }
 
 /// @nodoc
-@JsonSerializable()
 
+@JsonSerializable(includeIfNull: false)
 class _UpdateBodyProfileRequest implements UpdateBodyProfileRequest {
   const _UpdateBodyProfileRequest({this.name, @JsonKey(name: 'height_cm') this.heightCm, @JsonKey(name: 'weight_kg') this.weightKg, @JsonKey(name: 'body_shape') this.bodyShape, @JsonKey(name: 'skin_tone') this.skinTone, @JsonKey(name: 'is_default') this.isDefault});
   factory _UpdateBodyProfileRequest.fromJson(Map<String, dynamic> json) => _$UpdateBodyProfileRequestFromJson(json);

@@ -73,6 +73,7 @@ lib/
 - **Per-user data**: a session-wide provider must `ref.watch(sessionUserIdProvider)` in `build`, so the next account never sees the previous account's data.
 - **Services** (Supabase, network, theme, code push, persistence) are plain singletons (`X.instance`) with `ValueNotifier` fields. Use `listenValue(ref, notifier, onChange)` to react to one inside a provider.
 - **No `ref`**: code outside the widget tree (interceptors, the router redirect) reads providers through `appContainer`. Tests that pump the whole app must use `UncontrolledProviderScope(container: appContainer)`.
+- **Edit forms** send only what the user changed. The API keeps a field that is absent and stores one that is present, null included, so a request model that writes every field erases the ones its form does not show. Describe the form once (`itemEditFields`, `outfitEditFields`), build it from the loaded model and from the form, and send `changedFields(before, after)` (`lib/core/utils/changed_fields.dart`). A cleared text is null, a cleared list is `[]`. Pass the fields of a save that failed as `unconfirmed`, because the server may have applied it, and clear them once a save succeeds. Validate with `validateAndReveal` and keep every field mounted (`SingleChildScrollView`, not `ListView`). Read prices with `tryParsePrice`.
 
 ## Routing (go_router)
 

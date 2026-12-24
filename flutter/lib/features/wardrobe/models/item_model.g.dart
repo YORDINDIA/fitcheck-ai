@@ -147,48 +147,6 @@ Map<String, dynamic> _$CreateItemRequestToJson(_CreateItemRequest instance) =>
       'occasion_tags': instance.occasionTags,
     };
 
-_UpdateItemRequest _$UpdateItemRequestFromJson(Map<String, dynamic> json) =>
-    _UpdateItemRequest(
-      name: json['name'] as String?,
-      description: json['description'] as String?,
-      category: $enumDecodeNullable(_$CategoryEnumMap, json['category']),
-      colors: (json['colors'] as List<dynamic>?)
-          ?.map((e) => e as String)
-          .toList(),
-      brand: json['brand'] as String?,
-      size: json['size'] as String?,
-      material: json['material'] as String?,
-      pattern: json['pattern'] as String?,
-      condition: $enumDecodeNullable(_$ConditionEnumMap, json['condition']),
-      price: (json['price'] as num?)?.toDouble(),
-      purchaseDate: json['purchaseDate'] == null
-          ? null
-          : DateTime.parse(json['purchaseDate'] as String),
-      location: json['location'] as String?,
-      tags: (json['tags'] as List<dynamic>?)?.map((e) => e as String).toList(),
-      occasionTags: (json['occasion_tags'] as List<dynamic>?)
-          ?.map((e) => e as String)
-          .toList(),
-    );
-
-Map<String, dynamic> _$UpdateItemRequestToJson(_UpdateItemRequest instance) =>
-    <String, dynamic>{
-      'name': instance.name,
-      'description': instance.description,
-      'category': _$CategoryEnumMap[instance.category],
-      'colors': instance.colors,
-      'brand': instance.brand,
-      'size': instance.size,
-      'material': instance.material,
-      'pattern': instance.pattern,
-      'condition': _$ConditionEnumMap[instance.condition],
-      'price': instance.price,
-      'purchaseDate': instance.purchaseDate?.toIso8601String(),
-      'location': instance.location,
-      'tags': instance.tags,
-      'occasion_tags': instance.occasionTags,
-    };
-
 _ItemsListResponse _$ItemsListResponseFromJson(Map<String, dynamic> json) =>
     _ItemsListResponse(
       items: (json['items'] as List<dynamic>)

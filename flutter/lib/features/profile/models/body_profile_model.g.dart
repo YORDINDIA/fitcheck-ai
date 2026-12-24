@@ -70,10 +70,10 @@ _UpdateBodyProfileRequest _$UpdateBodyProfileRequestFromJson(
 Map<String, dynamic> _$UpdateBodyProfileRequestToJson(
   _UpdateBodyProfileRequest instance,
 ) => <String, dynamic>{
-  'name': instance.name,
-  'height_cm': instance.heightCm,
-  'weight_kg': instance.weightKg,
-  'body_shape': instance.bodyShape,
-  'skin_tone': instance.skinTone,
-  'is_default': instance.isDefault,
+  'name': ?instance.name,
+  'height_cm': ?instance.heightCm,
+  'weight_kg': ?instance.weightKg,
+  'body_shape': ?instance.bodyShape,
+  'skin_tone': ?instance.skinTone,
+  'is_default': ?instance.isDefault,
 };

@@ -44,9 +44,11 @@ abstract class CreateBodyProfileRequest with _$CreateBodyProfileRequest {
       _$CreateBodyProfileRequestFromJson(json);
 }
 
-/// Request model for updating a body profile
+/// Request model for updating a body profile. A null field is left out of the
+/// body, so it keeps its value.
 @freezed
 abstract class UpdateBodyProfileRequest with _$UpdateBodyProfileRequest {
+  @JsonSerializable(includeIfNull: false)
   const factory UpdateBodyProfileRequest({
     String? name,
     @JsonKey(name: 'height_cm') double? heightCm,

@@ -16,24 +16,6 @@ void main() {
       expect(json.containsKey('itemIds'), isFalse,
           reason: 'camelCase key would be dropped by the backend');
     });
-
-    test('UpdateOutfitRequest.toJson emits backend snake_case keys', () {
-      final json = UpdateOutfitRequest(
-        itemIds: ['a'],
-        isFavorite: true,
-        isDraft: false,
-        isPublic: true,
-      ).toJson();
-
-      expect(json['item_ids'], ['a']);
-      expect(json['is_favorite'], isTrue);
-      expect(json['is_draft'], isFalse);
-      expect(json['is_public'], isTrue);
-      for (final camel in ['itemIds', 'isFavorite', 'isDraft', 'isPublic']) {
-        expect(json.containsKey(camel), isFalse,
-            reason: '$camel would be dropped by the backend');
-      }
-    });
   });
 
   group('tolerant enum decode', () {
@@ -109,14 +91,10 @@ void main() {
       expect(Season.winter.seasonApiValue, 'winter');
     });
 
-    test('CreateOutfitRequest/UpdateOutfitRequest emit all-season', () {
+    test('CreateOutfitRequest emits all-season', () {
       expect(
         CreateOutfitRequest(name: 'L', itemIds: ['a'], season: Season.allSeason)
             .toJson()['season'],
-        'all-season',
-      );
-      expect(
-        UpdateOutfitRequest(season: Season.allSeason).toJson()['season'],
         'all-season',
       );
       expect(
