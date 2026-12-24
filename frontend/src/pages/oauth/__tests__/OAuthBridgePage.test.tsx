@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const { getSupabase, trackEvent, useAuthStore, authState } = vi.hoisted(() => {
   const state: {
     hasHydrated: boolean
+    isAuthenticated: boolean
     tokens: { access_token: string; refresh_token?: string } | null
     refreshToken: ReturnType<typeof vi.fn>
   } = {
     hasHydrated: true,
+    isAuthenticated: true,
     tokens: {
       access_token: 'app-access-token',
       refresh_token: 'app-refresh-token',
@@ -41,6 +43,7 @@ describe('OAuthBridgePage', () => {
 
   beforeEach(() => {
     authState.hasHydrated = true
+    authState.isAuthenticated = true
     authState.tokens = {
       access_token: 'app-access-token',
       refresh_token: 'app-refresh-token',
@@ -99,6 +102,24 @@ describe('OAuthBridgePage', () => {
       state: 'txn-2',
       access_token: 'refreshed-access-token',
     })
+  })
+
+  it.each([
+    ['shows the error, not a sign-in prompt, when the refresh could not complete', true, 'Authorization failed'],
+    ['prompts for sign-in when the refresh token was rejected', false, 'Sign in to continue'],
+  ])('%s', async (_name, staysSignedIn, heading) => {
+    authState.tokens = { access_token: 'not-a-jwt', refresh_token: 'app-refresh-token' }
+    authState.refreshToken.mockImplementation(async () => {
+      authState.isAuthenticated = staysSignedIn
+      throw new Error('Network Error')
+    })
+    render(
+      <MemoryRouter initialEntries={['/oauth/bridge?state=txn-4']}>
+        <OAuthBridgePage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument()
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('prompts for sign-in instead of posting an opaque token without refresh credentials', async () => {

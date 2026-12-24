@@ -11,7 +11,7 @@ import * as authApi from '../api/auth';
 import { getCurrentUser } from '../api/users';
 import { getApiError } from '../lib/errors';
 import { logger } from '../lib/logger';
-import { refreshTokens } from '../api/client';
+import { refreshTokens, SessionExpiredError } from '../api/client';
 import { clearTokens, resetForcedLogoutFlag, restoreTokens, setTokens, type AuthTokens } from '../lib/auth';
 import { clearRequestCache, request } from '../lib/requestCache';
 import { getSupabase } from '../lib/supabase';
@@ -162,12 +162,14 @@ export const useAuthStore = create<AuthState>()(
           await refreshTokens();
           set({ isAuthenticated: true, error: null });
         } catch (error) {
-          clearTokens();
-          set({
-            user: null,
-            isAuthenticated: false,
-            error: 'Token refresh failed',
-          });
+          if (error instanceof SessionExpiredError) {
+            clearTokens();
+            set({
+              user: null,
+              isAuthenticated: false,
+              error: 'Token refresh failed',
+            });
+          }
           throw error;
         }
       },

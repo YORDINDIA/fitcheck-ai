@@ -72,7 +72,9 @@ Domain modules: `src/api/*.ts` (auth, items, outfits, ai, batch, etc.).
   load it adopts the copy older builds kept in `fitcheck-auth-storage` only when
   the owner key is empty.
 - `refreshTokens()` in `api/client.ts` is the only refresh. Tabs take turns through
-  Web Locks, and a tab whose refresh is rejected uses the pair another tab stored.
+  Web Locks (at most 20s, then without the lock), and a tab whose refresh is
+  rejected uses the pair another tab stored. Only a rejected (400/401) or missing
+  refresh token signs the user out; offline, timeouts, 429 and 5xx keep the session.
 
 ### Routing (representative)
 

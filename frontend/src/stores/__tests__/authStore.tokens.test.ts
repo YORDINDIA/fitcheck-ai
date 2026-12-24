@@ -9,7 +9,7 @@ import * as fc from 'fast-check'
 
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }))
 
-import { apiClient } from '@/api/client'
+import { apiClient, refreshTokens } from '@/api/client'
 import { getTokens, resetForcedLogoutFlag, setTokens } from '@/lib/auth'
 import { clearRequestCache } from '@/lib/requestCache'
 import { useAuthStore } from '@/stores/authStore'
@@ -147,7 +147,7 @@ describe('auth token ownership', () => {
   it('takes turns across tabs and skips the refresh another tab finished meanwhile', async () => {
     setTokens(pair())
     const otherTab = pair()
-    const request = vi.fn(async (_name: string, run: () => Promise<void>) => {
+    const request = vi.fn(async (_name: string, _options: unknown, run: () => Promise<void>) => {
       setTokens(otherTab) // the other tab held the lock and rotated first
       return run()
     })
@@ -159,6 +159,92 @@ describe('auth token ownership', () => {
     expect(request).toHaveBeenCalledTimes(1)
     expect(refreshPost).not.toHaveBeenCalled()
     expect(getTokens()).toEqual(otherTab)
+  })
+
+  it('keeps a pair stored while its own refresh was in flight', async () => {
+    setTokens(pair())
+    const other = pair()
+    let finish!: (value: unknown) => void
+    refreshPost.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    const refreshing = refreshTokens()
+    await vi.waitFor(() => expect(refreshPost).toHaveBeenCalled())
+    setTokens(other)
+    finish({ data: { data: pair() } })
+    await refreshing
+    expect(getTokens()).toEqual(other)
+  })
+
+  it('refreshes without the lock when a suspended tab never releases it', async () => {
+    vi.useFakeTimers()
+    setTokens(pair())
+    const next = pair()
+    refreshPost.mockResolvedValueOnce({ data: { data: next } })
+    const request = (_name: string, { signal }: { signal: AbortSignal }) =>
+      new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+    vi.stubGlobal('navigator', { ...navigator, locks: { request } })
+    try {
+      const refreshing = refreshTokens()
+      await vi.advanceTimersByTimeAsync(20_000)
+      await refreshing
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+    expect(refreshPost).toHaveBeenCalledTimes(1)
+    expect(getTokens()).toEqual(next)
+  })
+
+  describe.each([
+    ['a network error', new Error('Network Error')],
+    ['a timeout', Object.assign(new Error('timeout'), { code: 'ECONNABORTED' })],
+    ['a 503', Object.assign(new Error('503'), { response: { status: 503 } })],
+    ['a 429', Object.assign(new Error('429'), { response: { status: 429 } })],
+  ])('when the refresh hits %s', (_name, failure) => {
+    it('fails the request but keeps the session, and a later request recovers', async () => {
+      const tokens = pair()
+      seedStoredSession(tokens)
+      await reload()
+      api.onGet('/x').replyOnce(401)
+      refreshPost.mockRejectedValueOnce(failure)
+      await expect(apiClient.get('/x')).rejects.toBe(failure)
+      expect(getTokens()).toEqual(tokens)
+
+      const next = pair()
+      api.onGet('/x').replyOnce(401)
+      api.onGet('/x').reply(200, {})
+      refreshPost.mockResolvedValueOnce({ data: { data: next } })
+      // The failure is shared for a few seconds.
+      const now = Date.now()
+      vi.spyOn(Date, 'now').mockReturnValue(now + 6_000)
+      await apiClient.get('/x')
+      expect(getTokens()).toEqual(next)
+    })
+
+    it('store.refreshToken rethrows and stays signed in', async () => {
+      const tokens = pair()
+      seedStoredSession(tokens)
+      await reload()
+      refreshPost.mockRejectedValueOnce(failure)
+      await expect(useAuthStore.getState().refreshToken()).rejects.toBe(failure)
+      expect(getTokens()).toEqual(tokens)
+      expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, user: { id: user.id } })
+    })
+  })
+
+  it.each([400, 401])('signs out when the server rejects the refresh token with %s', async (status) => {
+    const rejection = Object.assign(new Error('rejected'), { response: { status } })
+    seedStoredSession(pair())
+    await reload()
+    refreshPost.mockRejectedValueOnce(rejection)
+    await expect(useAuthStore.getState().refreshToken()).rejects.toThrow()
+    expect(getTokens()).toBeNull()
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, user: null })
+
+    setTokens(pair())
+    api.onGet('/x').reply(401)
+    refreshPost.mockRejectedValueOnce(rejection)
+    await expect(apiClient.get('/x')).rejects.toThrow()
+    expect(getTokens()).toBeNull()
   })
 
   it('does not bring a session back when the user signs out during a refresh', async () => {

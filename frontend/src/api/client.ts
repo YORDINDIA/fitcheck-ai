@@ -148,14 +148,37 @@ let refreshPromise: Promise<void> | null = null;
 let failedRefreshToken: string | null = null;
 
 /**
- * Replace the stored token pair with a fresh one. The only refresh in the app:
+ * The last refresh that failed for a passing reason. Every request needs the
+ * same refresh, so for a few seconds they share this answer instead of each
+ * asking (and waiting up to 15s) again.
+ */
+let recentRefreshFailure: { refreshToken: string; error: unknown; at: number } | null = null;
+const REFRESH_RETRY_AFTER_MS = 5_000;
+
+/**
+ * The server rejected the refresh token, or there is none: only a new sign-in
+ * helps. Any other refresh failure (offline, timeout, 5xx) says nothing about
+ * the session and must never sign the user out.
+ */
+export class SessionExpiredError extends Error {}
+
+/**
+ * Replace the stored token pair with a fresh one. Rejects with
+ * SessionExpiredError when the user has to sign in again. The only refresh in the app:
  * concurrent callers share one request, and tabs take turns (Web Locks) because
  * they share one single-use refresh token.
  */
 export function refreshTokens(): Promise<void> {
   const tokens = getTokens();
   if (failedRefreshToken && tokens?.refresh_token === failedRefreshToken) {
-    return Promise.reject(new Error('Token refresh already failed'));
+    return Promise.reject(new SessionExpiredError('Token refresh already failed'));
+  }
+  if (
+    recentRefreshFailure &&
+    recentRefreshFailure.refreshToken === tokens?.refresh_token &&
+    Date.now() - recentRefreshFailure.at < REFRESH_RETRY_AFTER_MS
+  ) {
+    return Promise.reject(recentRefreshFailure.error);
   }
   if (!refreshPromise) {
     refreshPromise = inTabTurn(() => rotateTokens(tokens)).finally(() => {
@@ -165,9 +188,27 @@ export function refreshTokens(): Promise<void> {
   return refreshPromise;
 }
 
+/** Longer than a refresh can take (15s timeout), so only a suspended tab reaches it. */
+const TAB_TURN_TIMEOUT_MS = 20_000;
+
 async function inTabTurn(run: () => Promise<void>): Promise<void> {
-  if (navigator.locks) await navigator.locks.request('fitcheck-token-refresh', run);
-  else await run();
+  if (!navigator.locks) return run();
+
+  const waiting = new AbortController();
+  const timer = setTimeout(() => waiting.abort(), TAB_TURN_TIMEOUT_MS);
+  let hasTurn = false;
+  try {
+    await navigator.locks.request('fitcheck-token-refresh', { signal: waiting.signal }, () => {
+      hasTurn = true;
+      return run();
+    });
+  } catch (error) {
+    if (hasTurn) throw error;
+    // A suspended tab still holds the lock. Go ahead: wasReplaced() covers overlap.
+    await run();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** True when another tab or a new login has stored a different pair since `tokens` was read. */
@@ -178,7 +219,7 @@ function wasReplaced(tokens: AuthTokens): boolean {
 
 async function rotateTokens(tokens: AuthTokens | null): Promise<void> {
   if (!tokens?.refresh_token) {
-    throw new Error('No refresh token available');
+    throw new SessionExpiredError('No refresh token available');
   }
   if (wasReplaced(tokens)) return;
 
@@ -201,7 +242,7 @@ async function rotateTokens(tokens: AuthTokens | null): Promise<void> {
     failedRefreshToken = null;
     if (wasReplaced(tokens)) return;
     // Signing out while this was in flight must stay signed out.
-    if (!getTokens()) throw new Error('Signed out during token refresh');
+    if (!getTokens()) throw new SessionExpiredError('Signed out during token refresh');
     setTokens({
       access_token: refreshed.access_token,
       refresh_token: refreshed.refresh_token,
@@ -214,7 +255,9 @@ async function rotateTokens(tokens: AuthTokens | null): Promise<void> {
       // Without Web Locks another tab can use this token first; its pair is good.
       if (wasReplaced(tokens)) return;
       failedRefreshToken = tokens.refresh_token;
+      throw new SessionExpiredError('Refresh token rejected');
     }
+    recentRefreshFailure = { refreshToken: tokens.refresh_token, error, at: Date.now() };
     throw error;
   }
 }
@@ -497,7 +540,9 @@ apiClient.interceptors.response.use(
 
         return apiClient(originalRequest);
       } catch (refreshError) {
-        forceLogout();
+        if (refreshError instanceof SessionExpiredError) forceLogout();
+        // Callers rely on this toast: the action failed and nothing redirects.
+        else if (!originalRequest._skipToast) notifyApiError(refreshError as AxiosError);
         return Promise.reject(refreshError);
       }
     }

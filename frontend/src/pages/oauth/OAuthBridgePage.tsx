@@ -82,9 +82,11 @@ export default function OAuthBridgePage() {
               try {
                 await useAuthStore.getState().refreshToken();
                 accessToken = getTokens()?.access_token;
-              } catch {
-                // refreshToken clears invalid credentials. Continue to the
-                // sign-in prompt instead of showing an opaque bridge error.
+              } catch (error) {
+                // Still signed in: the refresh could not complete, and signing
+                // in again would not help. Show the error instead.
+                if (useAuthStore.getState().isAuthenticated) throw error;
+                // refreshToken cleared rejected credentials: ask for a sign-in.
                 accessToken = undefined;
               }
             }
