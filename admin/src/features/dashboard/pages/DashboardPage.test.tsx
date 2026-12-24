@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { DashboardPage } from './DashboardPage'
 
+import { DeploymentStatus } from '@/app/layout/DeploymentStatus'
 import { useSessionStore } from '@/shared/stores/sessionStore'
 import { createAuditHandlers } from '@/test/msw/handlers/audit'
 import { createDashboardHandlers } from '@/test/msw/handlers/dashboard'
@@ -112,6 +113,38 @@ describe('DashboardPage', () => {
       'Overview service unavailable',
     )
     expect(screen.queryByText('Signups (7 days)')).not.toBeInTheDocument()
+  })
+
+  it('a missing health endpoint is an error on the card and in the status pill', async () => {
+    authedAs(['*'])
+    let healthCalls = 0
+    server.use(
+      http.get('*/api/v1/admin/ops/health', () => {
+        healthCalls += 1
+        return HttpResponse.json({ error: 'No health route', code: 'HTTP_ERROR' }, { status: 404 })
+      }),
+      ...createDashboardHandlers(),
+      ...createAuditHandlers().handlers,
+    )
+    renderWithProviders(
+      <>
+        <DeploymentStatus />
+        <DashboardPage />
+      </>,
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No health route')
+    expect(screen.getByText('Down')).toBeInTheDocument()
+    expect(screen.queryByText('Operational')).not.toBeInTheDocument()
+    // One shared query (with its one retry), not one per consumer.
+    expect(healthCalls).toBe(2)
+  })
+
+  it('shows no endless skeleton for roles without ops.read', async () => {
+    authedAs(['dashboards.read'])
+    server.use(...createDashboardHandlers(), ...createAuditHandlers().handlers)
+    renderWithProviders(<DashboardPage />)
+    expect(await screen.findByText('Ops health not yet available.')).toBeInTheDocument()
   })
 
   it('recovers after retry once the server heals', async () => {

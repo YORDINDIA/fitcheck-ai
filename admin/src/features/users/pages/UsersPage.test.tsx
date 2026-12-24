@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import type { RouteObject } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,7 +8,7 @@ import { UsersPage } from './UsersPage'
 
 import * as csv from '@/shared/lib/csv'
 import { useSessionStore } from '@/shared/stores/sessionStore'
-import { createUsersHandlers } from '@/test/msw/handlers/users'
+import { adminUserListFixture, createUsersHandlers } from '@/test/msw/handlers/users'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/utils'
 
@@ -147,6 +147,48 @@ describe('UsersPage', () => {
       expect(state.lastPatchBody).toEqual({ is_active: true })
     })
     expect(await screen.findByText('Activated 1 of 1 selected users')).toBeInTheDocument()
+  })
+
+  it('bulk suspend keeps few requests open, tries every user, and reports the failures', async () => {
+    const template = adminUserListFixture[0]!
+    const { handlers } = createUsersHandlers({
+      users: Array.from({ length: 23 }, (_, index) => ({
+        ...template,
+        id: `bulk_${index}`,
+        email: `bulk${index}@example.com`,
+      })),
+    })
+    const patched: string[] = []
+    let open = 0
+    let maxOpen = 0
+    server.use(
+      http.patch('*/api/v1/admin/users/:userId', async ({ params }) => {
+        const id = String(params.userId)
+        patched.push(id)
+        open += 1
+        maxOpen = Math.max(maxOpen, open)
+        await delay(5)
+        open -= 1
+        return id === 'bulk_3' || id === 'bulk_20'
+          ? HttpResponse.json({ error: 'Too busy', code: 'INTERNAL_ERROR' }, { status: 503 })
+          : HttpResponse.json({ id })
+      }),
+      ...handlers,
+    )
+    renderUsers('/users?pageSize=50')
+
+    await screen.findByText('bulk0@example.com')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('checkbox', { name: 'Select all rows on this page' }))
+    await user.click(screen.getByRole('button', { name: 'Suspend' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Suspend' }),
+    )
+
+    expect(await screen.findByText('2 of 23 actions failed: Too busy')).toBeInTheDocument()
+    expect(new Set(patched).size).toBe(23)
+    expect(patched).toHaveLength(23)
+    expect(maxOpen).toBeLessThanOrEqual(5)
   })
 
   it('read-only role (users.read only) hides bulk actions entirely', async () => {

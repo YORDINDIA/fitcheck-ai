@@ -74,6 +74,32 @@ describe('SubscriptionsPage', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['JPY', 1999, '¥1,999'],
+    ['INR', 199900, '₹1,999.00'],
+    ['KWD', 1999, 'KWD 1.999'],
+  ])('refund toast uses the minor unit of %s', async (currency, amount, shown) => {
+    const { handlers } = createSubscriptionsHandlers()
+    server.use(
+      http.post('*/api/v1/admin/subscriptions/user/:userId/refund', () =>
+        HttpResponse.json({ refund_id: 're_1', amount, currency, status: 'succeeded' }),
+      ),
+      ...handlers,
+    )
+    renderSubscriptions()
+
+    await screen.findByText('alice@example.com')
+    const user = userEvent.setup()
+    await user.click(screen.getAllByRole('button', { name: 'Refund' })[0] as HTMLElement)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Refund $19.99' }))
+
+    // Intl puts a no-break space after a currency code; the matcher collapses it.
+    expect(
+      await screen.findByText(`Refund re_1 issued (${shown}, succeeded).`),
+    ).toBeInTheDocument()
+  })
+
   it('hides refund actions for roles without subscriptions.refund', async () => {
     authedAs(['subscriptions.read'])
     const { handlers } = createSubscriptionsHandlers()

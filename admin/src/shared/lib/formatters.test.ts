@@ -4,6 +4,7 @@ import {
   formatBytes,
   formatDate,
   formatDateTime,
+  formatMinorMoney,
   formatMoney,
   formatNumber,
   relativeTime,
@@ -19,6 +20,19 @@ describe('formatDate', () => {
     expect(formatDate(null)).toBe('—')
     expect(formatDate(undefined)).toBe('—')
     expect(formatDate('not-a-date')).toBe('—')
+  })
+})
+
+describe('formatMinorMoney', () => {
+  it.each([
+    ['usd', 1999, '$19.99'],
+    ['JPY', 1999, '¥1,999'],
+    ['KWD', 1999, 'KWD 1.999'],
+    // No subdivision, but Stripe still reports hundredths.
+    ['UGX', 500000, 'UGX 5,000'],
+    ['ISK', 500000, 'ISK 5,000'],
+  ])('reads %s amounts in the unit Stripe reports', (currency, amount, shown) => {
+    expect(formatMinorMoney(amount, currency).replace(/\u00a0/g, ' ')).toBe(shown)
   })
 })
 

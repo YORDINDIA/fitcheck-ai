@@ -19,7 +19,7 @@ import { refundErrorKey, subscriptionUserEmail } from '@/features/subscriptions/
 import { ApiError, isApiError } from '@/shared/api/errors'
 import { useCsvExport } from '@/shared/hooks/useCsvExport'
 import { usePermission } from '@/shared/hooks/usePermission'
-import { formatDate, formatMoney, toDate } from '@/shared/lib/formatters'
+import { formatDate, formatMinorMoney, formatMoney, toDate } from '@/shared/lib/formatters'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
@@ -172,7 +172,7 @@ export function SubscriptionsPage() {
       toast.success(
         t('refund.success', {
           refundId: result.refund_id,
-          amount: formatMoney(result.amount / 100, result.currency),
+          amount: formatMinorMoney(result.amount, result.currency),
           status: result.status,
         }),
       )

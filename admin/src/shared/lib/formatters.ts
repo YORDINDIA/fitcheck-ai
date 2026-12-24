@@ -55,6 +55,27 @@ export function formatMoney(amount: number, currency = 'USD'): string {
   return moneyFormatter(currency).format(amount)
 }
 
+// Stripe minor-unit exponents (ISO 4217): zero-decimal currencies have no
+// subdivision, most have 2, a few have 3. UGX and ISK are left out: they have no
+// subdivision either, but Stripe still reports them in hundredths.
+const ZERO_DECIMAL = new Set([
+  'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA',
+  'PYG', 'RWF', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
+])
+const THREE_DECIMAL = new Set(['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND'])
+
+function invoiceMinorUnit(currency: string): number {
+  if (ZERO_DECIMAL.has(currency)) return 0
+  if (THREE_DECIMAL.has(currency)) return 3
+  return 2
+}
+
+/** Format an amount in the currency's minor unit, as Stripe reports it (1999 USD → "$19.99"). */
+export function formatMinorMoney(amount: number, currency: string): string {
+  const code = currency.toUpperCase()
+  return formatMoney(amount / 10 ** invoiceMinorUnit(code), code)
+}
+
 const numberFormatter = new Intl.NumberFormat('en-US')
 
 /** Format a number with thousands separators ("1,234,567"). */

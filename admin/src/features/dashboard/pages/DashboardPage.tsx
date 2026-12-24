@@ -7,7 +7,6 @@ import { Link, useSearchParams } from 'react-router-dom'
 import {
   dashboardKeys,
   useFunnelQuery,
-  useOpsHealthQuery,
   useOverviewQuery,
   useRecentAuditQuery,
   useReferralsQuery,
@@ -18,6 +17,7 @@ import {
 } from '@/features/dashboard/api/dashboard'
 import { normalizeError } from '@/shared/api/errors'
 import type { AdminFunnelResponse } from '@/shared/api/schemaTypes'
+import { useOpsHealthQuery } from '@/shared/hooks/useOpsHealthQuery'
 import { formatMoney, formatNumber, relativeTimeValue } from '@/shared/lib/formatters'
 import { pickArray, pickNumber, pickString, type JsonRecord } from '@/shared/lib/json'
 import { Badge } from '@/shared/ui/badge'
@@ -787,7 +787,7 @@ export function DashboardPage() {
             </Link>
           </CardHeader>
           <CardContent dense>
-            {opsHealth.isPending ? (
+            {opsHealth.isLoading ? (
               <div className="space-y-2" aria-hidden="true">
                 <Skeleton className="h-4 w-full" />
                 <Skeleton className="h-4 w-3/4" />
@@ -796,7 +796,7 @@ export function DashboardPage() {
             ) : opsHealth.isError ? (
               <ErrorState
                 message={normalizeError(opsHealth.error).message}
-                onRetry={() => void queryClient.invalidateQueries({ queryKey: dashboardKeys.opsHealth })}
+                onRetry={() => void opsHealth.refetch()}
               />
             ) : !opsHealth.data ? (
               <EmptyState title={t('ops.empty', { defaultValue: 'Ops health not yet available.' })} className="py-6" />

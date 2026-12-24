@@ -6,7 +6,7 @@ import { useUserBillingQuery } from '@/features/users/api/users'
 import type { JsonRecord } from '@/features/users/lib/users'
 import { planLabelKey, stringValue } from '@/features/users/lib/users'
 import { usePermission } from '@/shared/hooks/usePermission'
-import { formatDateTimeValue, formatMoney } from '@/shared/lib/formatters'
+import { formatDateTimeValue, formatMinorMoney } from '@/shared/lib/formatters'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { ErrorState } from '@/shared/ui/ErrorState'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -21,26 +21,11 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
   )
 }
 
-// Stripe minor-unit exponents (ISO 4217): zero-decimal currencies have no
-// subdivision, most have 2, a few have 3. Default 2 matches the old behavior.
-const ZERO_DECIMAL = new Set([
-  'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA',
-  'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
-])
-const THREE_DECIMAL = new Set(['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND'])
-
-export function invoiceMinorUnit(currency: string): number {
-  const code = currency.toUpperCase()
-  if (ZERO_DECIMAL.has(code)) return 0
-  if (THREE_DECIMAL.has(code)) return 3
-  return 2
-}
-
 function invoiceAmount(invoice: JsonRecord): string | null {
   const amount = invoice['amount_paid']
   const currency = stringValue(invoice, 'currency') ?? 'usd'
   if (typeof amount !== 'number') return null
-  return formatMoney(amount / 10 ** invoiceMinorUnit(currency), currency.toUpperCase())
+  return formatMinorMoney(amount, currency)
 }
 
 /** Translated status/platform label with the raw backend value as fallback. */

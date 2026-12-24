@@ -75,6 +75,85 @@ describe('AuditPage', () => {
     expect(screen.queryByText('promo.created')).not.toBeInTheDocument()
   })
 
+  it('actor filter shows the email and sends the actor id', async () => {
+    const { handlers, state } = createAuditHandlers()
+    // An event without an actor (system action) offers no option.
+    state.events.push({ ...state.events[0]!, id: 'audit_7', actor_id: null, actor: null })
+    server.use(...handlers)
+    renderWithProviders(<AuditPage />)
+
+    await screen.findAllByText('user.suspended')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Filters' }))
+    await user.click(await screen.findByRole('combobox', { name: 'Actor' }))
+    expect(screen.getAllByRole('option')).toHaveLength(3)
+    await user.click(await screen.findByRole('option', { name: 'ops@fitcheckaiapp.com' }))
+
+    await waitFor(() => {
+      expect(state.requests.at(-1)?.searchParams.get('actor_id')).toBe('admin_2')
+    })
+    await waitFor(() => {
+      expect(screen.queryByText('user.suspended')).not.toBeInTheDocument()
+    })
+    expect(screen.getByText('promo.created')).toBeInTheDocument()
+  })
+
+  it('keeps the chosen actor named and selected when no row matches', async () => {
+    const { handlers, state } = createAuditHandlers()
+    server.use(...handlers)
+    renderWithProviders(<AuditPage />)
+
+    await screen.findByText('user.suspended')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Filters' }))
+    await user.click(await screen.findByRole('combobox', { name: 'Actor' }))
+    state.events = []
+    await user.click(await screen.findByRole('option', { name: 'ops@fitcheckaiapp.com' }))
+
+    await waitFor(() => {
+      expect(screen.queryByText('promo.created')).not.toBeInTheDocument()
+    })
+    expect(screen.getByRole('combobox', { name: 'Actor' })).toHaveTextContent(
+      'ops@fitcheckaiapp.com',
+    )
+    expect(screen.getByText('Actor: ops@fitcheckaiapp.com')).toBeInTheDocument()
+  })
+
+  it('names an actor from the URL by a short id until an event shows the email', async () => {
+    const id = '3f2b8c1e-0000-4000-8000-000000000000'
+    const { handlers } = createAuditHandlers({ events: [] })
+    server.use(...handlers)
+    renderWithProviders(<AuditPage />, {
+      initialEntries: [`/audit?actor_id=${id}&action=promo.created`],
+    })
+
+    expect(await screen.findByText('Actor: 3f2b8c1e…')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Action' })).toHaveTextContent('promo.created')
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Filters/ }))
+    expect(await screen.findByRole('combobox', { name: 'Actor' })).toHaveTextContent('3f2b8c1e…')
+  })
+
+  it('the to date covers the whole selected day; an explicit time is sent as it is', async () => {
+    const { handlers, state } = createAuditHandlers()
+    server.use(...handlers)
+    const { unmount } = renderWithProviders(<AuditPage />, {
+      initialEntries: ['/audit?from=2026-08-05&to=2026-08-05'],
+    })
+
+    // audit_4 happened at 16:45 on the selected day
+    expect(await screen.findByText('feedback.updated')).toBeInTheDocument()
+    expect(screen.queryByText('user.suspended')).not.toBeInTheDocument()
+    expect(state.requests.at(-1)?.searchParams.get('from')).toBe('2026-08-05')
+    expect(state.requests.at(-1)?.searchParams.get('to')).toBe('2026-08-05T23:59:59.999999Z')
+    unmount()
+
+    renderWithProviders(<AuditPage />, {
+      initialEntries: ['/audit?to=2026-08-05T13:00:00Z'],
+    })
+    expect(await screen.findByText('quota.override')).toBeInTheDocument()
+    expect(state.requests.at(-1)?.searchParams.get('to')).toBe('2026-08-05T13:00:00Z')
+  })
+
   it('client-side q filter matches actor email on the current page', async () => {
     const { handlers, state } = createAuditHandlers()
     server.use(...handlers)
@@ -84,16 +163,14 @@ describe('AuditPage', () => {
     const user = userEvent.setup()
     await user.type(screen.getByRole('searchbox'), 'ops@')
 
-    // q is NOT sent to the server (schema has no q param)…
-    await waitFor(() => {
-      const lastRequest = state.requests.at(-1)
-      expect(lastRequest?.searchParams.get('q')).toBeNull()
-    })
-    // …but filters the visible page client-side (debounced)
+    // The search filters the visible page client-side (debounced)
     expect(await screen.findByText('promo.created')).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByText('user.suspended')).not.toBeInTheDocument()
     })
+    // …and never reaches the server (schema has no q param).
+    expect(state.requests).toHaveLength(1)
+    expect(state.requests[0]?.searchParams.get('q')).toBeNull()
   })
 
   it('paginates with a custom page size', async () => {

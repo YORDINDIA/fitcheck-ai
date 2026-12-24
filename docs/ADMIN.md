@@ -172,6 +172,8 @@ Roles (`backend/app/core/permissions.py` is authoritative; the registry in
   row (actor, action, entity, payload, ip, user-agent) via
   `backend/app/services/audit_service.py` — best-effort writes that never fail
   the action they document, RLS service-role only (migration 038).
+- The audit page's date filters mean whole UTC days, `to` included. Its search
+  box filters the loaded page only.
 - Self-demotion / last-admin guards, refund idempotency, and quota-override
   logic are enforced server-side in `backend/app/services/admin_service.py`.
 - Gift mutations use explicit endpoints and are audited. Paid value cannot be

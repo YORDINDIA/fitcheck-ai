@@ -35,7 +35,7 @@ const meResponse: MeResponse = {
 }
 
 const opsHealth = {
-  status: 'ok',
+  status: 'healthy',
   service: 'api',
   version: '1.0.0-test',
   commit: 'abc123',

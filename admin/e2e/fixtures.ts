@@ -175,7 +175,7 @@ export const storageCleanupResponseFixture: AdminStorageCleanupResponse = {
 }
 
 export const opsHealthFixture = {
-  status: 'ok',
+  status: 'healthy',
   service: 'api',
   version: '1.0.0-e2e',
   commit: 'e2e',
