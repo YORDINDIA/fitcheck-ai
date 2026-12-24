@@ -517,7 +517,7 @@ export function UserDetailPage() {
           </Card>
 
           {/* BENTO RowA: Subscription (5) + Usage+Counts (7) */}
-          <div className="grid gap-4 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div id="section-subscription" className="scroll-mt-16 lg:col-span-5">
           {/* Section 2: Subscription & billing */}
           <Card>
@@ -684,7 +684,7 @@ export function UserDetailPage() {
           </div>
 
           {/* BENTO RowD: Generations (7) + Collections (5) */}
-          <div className="grid gap-4 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="lg:col-span-7">
           {/* Section 5: Generations — paginated explorer across every kind (lazy) */}
           <div id="section-generations" className="scroll-mt-28">
@@ -716,7 +716,7 @@ export function UserDetailPage() {
           </div>
 
           {/* BENTO RowE: Billing (5) + Referrals (4) + Body profile (3) */}
-          <div className="grid gap-4 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div id="section-billing" className="scroll-mt-28 lg:col-span-5">
               <Suspense fallback={<SectionSkeleton />}>
                 <BillingCard userId={userId} />

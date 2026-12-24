@@ -50,7 +50,7 @@ export function Timeline({
       <CardHeader className="flex-wrap items-center justify-between gap-2 py-2">
         <CardTitle className="text-sm">{t('detail.timeline')}</CardTitle>
         <Tabs value={tab} onValueChange={(v) => setTab(v as TimelineTab)}>
-          <TabsList className="h-7 max-w-full flex-wrap">
+          <TabsList className="h-auto min-h-7 max-w-full flex-wrap">
             <TabsTrigger value="all" className="px-2.5 py-0.5 text-xs">
               {t('detail.timelineFiltersAll')}
             </TabsTrigger>

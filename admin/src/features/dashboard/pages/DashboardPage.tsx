@@ -501,14 +501,14 @@ export function DashboardPage() {
 
       {/* Section 3: Trends Card: reuse existing TrendsCharts lazy, keep ?days Tabs via useSearchParams parseDays */}
       <Card id="section-trends" className="scroll-mt-14">
-        <CardHeader dense className="flex-row items-center justify-between gap-2">
+        <CardHeader dense className="flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-sm">{t('sections.trends', { defaultValue: t('trends.title') })}</CardTitle>
           <Tabs
             value={String(trendsDays)}
             onValueChange={(value) => setDays(parseDays(value))}
             className="flex min-w-0"
           >
-            <TabsList className="h-8 min-w-0 overflow-x-auto">
+            <TabsList className="h-auto min-h-8 flex-wrap">
               <TabsTrigger value="7" className="px-3 py-1 text-xs">
                 {t('trends.last7Days')}
               </TabsTrigger>
@@ -593,7 +593,7 @@ export function DashboardPage() {
             />
           ) : (
             <div className="space-y-2">
-              <div className="flex flex-wrap items-stretch gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:flex">
                 {funnelDerived.steps.slice(0, 4).map((row, index) => {
                   const label = row.label ?? `Step ${index + 1}`
                   const count = row.count ?? 0
@@ -610,7 +610,7 @@ export function DashboardPage() {
                         </p>
                       </div>
                       {index < funnelDerived.steps.length - 1 && index < 3 ? (
-                        <span className="text-muted-foreground" aria-hidden="true">
+                        <span className="hidden text-muted-foreground sm:inline" aria-hidden="true">
                           →
                         </span>
                       ) : null}
@@ -922,13 +922,13 @@ function TopUsersCard({
 
   return (
     <Card className="min-w-0">
-      <CardHeader dense className="flex-row items-center justify-between gap-2">
+      <CardHeader dense className="flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2 text-sm">
           <Trophy className="size-4 text-muted-foreground" aria-hidden="true" />
           {t('topUsers.title')}
         </CardTitle>
         <Tabs value={tab} onValueChange={(value) => setTab(value as TopUsersTab)}>
-          <TabsList className="h-8">
+          <TabsList className="h-auto min-h-8 flex-wrap">
             {TOP_USER_TABS.map((entry) => (
               <TabsTrigger key={entry.key} value={entry.key} className="px-2.5 py-1 text-xs">
                 {t(entry.labelKey)}

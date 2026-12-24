@@ -8,6 +8,7 @@
     "period": "Current period",
     "provider": "Provider",
     "cancelAtPeriodEnd": "Cancels at period end",
+    "renewal": "Renewal",
     "createdAt": "Created",
     "amount": "Amount"
   },
@@ -32,19 +33,15 @@
   },
   "status": {
     "active": "Active",
-    "trialing": "Trialing",
+    "trial": "Trial",
     "past_due": "Past due",
-    "canceled": "Canceled",
     "cancelled": "Cancelled",
-    "incomplete": "Incomplete",
-    "incomplete_expired": "Incomplete expired",
-    "unpaid": "Unpaid",
     "refunded": "Refunded",
     "unknown": "Unknown"
   },
-  "cancelAtPeriodEnd": {
-    "yes": "Scheduled",
-    "no": "Renews"
+  "renewal": {
+    "ends": "Ends",
+    "renews": "Renews"
   },
   "rowActions": {
     "refund": "Refund",

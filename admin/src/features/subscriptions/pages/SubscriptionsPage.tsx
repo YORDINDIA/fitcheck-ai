@@ -40,17 +40,8 @@ import { TableToolbar } from '@/shared/ui/TableToolbar'
 import { useServerTable } from '@/shared/ui/useServerTable'
 
 const PLAN_TYPES = ['plus_monthly', 'plus_yearly', 'pro_monthly', 'pro_yearly'] as const
-const SUBSCRIPTION_STATUSES = [
-  'active',
-  'trialing',
-  'past_due',
-  'canceled',
-  'cancelled',
-  'incomplete',
-  'incomplete_expired',
-  'unpaid',
-  'refunded',
-] as const
+/** Every value the backend stores (backend/app/models/subscription.py SubscriptionStatus). */
+const SUBSCRIPTION_STATUSES = ['active', 'trial', 'past_due', 'cancelled', 'refunded'] as const
 
 const PROVIDER_OPTIONS = [
   { value: 'all', labelKey: 'filters.providerAll' },
@@ -70,12 +61,6 @@ function daysLeft(trialEnd: unknown): number | null {
   return Math.ceil(diffMs / (1000 * 60 * 60 * 24))
 }
 
-function isTrialStatus(status: string | null | undefined): boolean {
-  if (!status) return false
-  const s = status.toLowerCase()
-  return s === 'trial' || s === 'trialing'
-}
-
 /** The store identifier used as the IAP transaction id (admin_service._iap_item). */
 function providerTransactionId(sub: Record<string, unknown>): string | null {
   for (const key of ['apple_original_transaction_id', 'google_order_id', 'google_purchase_token']) {
@@ -92,6 +77,15 @@ function stringField(sub: Record<string, unknown>, key: string): string | null {
 
 function rowProvider(row: AdminSubscriptionListItem): 'stripe' | 'apple' | 'google' {
   return (row.billing_provider ?? 'stripe') as 'stripe' | 'apple' | 'google'
+}
+
+/** What happens at the end of the period; null when nothing is billed again. */
+function renewalOf(row: AdminSubscriptionListItem): 'ends' | 'renews' | null {
+  if (row.cancel_at_period_end) return 'ends'
+  if (!(PLAN_TYPES as readonly unknown[]).includes(row.plan_type)) return null
+  // A promo or referral trial has no subscription behind it and simply runs out.
+  if (row.status === 'trial') return stringField(row, 'stripe_subscription_id') ? 'renews' : null
+  return row.status === 'active' || row.status === 'past_due' ? 'renews' : null
 }
 
 export function SubscriptionsPage() {
@@ -250,7 +244,7 @@ export function SubscriptionsPage() {
       cell: ({ row }) => {
         const plan = row.original.plan_type
         return (
-          <span className="rounded-full bg-surface-card px-2.5 py-0.5 text-xs font-medium">
+          <span className="whitespace-nowrap rounded-full bg-surface-card px-2.5 py-0.5 text-xs font-medium">
             {plan ? t(`plans.${plan}`, { defaultValue: plan }) : '—'}
           </span>
         )
@@ -263,7 +257,7 @@ export function SubscriptionsPage() {
       minSize: 130,
       cell: ({ row }) => {
         const status = row.original.status ?? 'unknown'
-        const dl = isTrialStatus(status) ? daysLeft(row.original.trial_end) : null
+        const dl = status === 'trial' ? daysLeft(row.original.trial_end) : null
         return (
           <div className="flex items-center gap-2">
             <StatusBadge status={status} label={t(`status.${status}`, { defaultValue: status })} />
@@ -309,20 +303,20 @@ export function SubscriptionsPage() {
     },
     {
       id: 'cancel_at_period_end',
-      header: t('columns.cancelAtPeriodEnd'),
+      header: t('columns.renewal'),
       enableSorting: false,
       size: 150,
       minSize: 130,
-      cell: ({ row }) => (
-        <StatusBadge
-          status={row.original.cancel_at_period_end ? 'cancelled' : 'active'}
-          label={t(
-            row.original.cancel_at_period_end
-              ? 'cancelAtPeriodEnd.yes'
-              : 'cancelAtPeriodEnd.no',
-          )}
-        />
-      ),
+      cell: ({ row }) => {
+        const renewal = renewalOf(row.original)
+        if (renewal === null) return '—'
+        return (
+          <StatusBadge
+            tone={renewal === 'ends' ? 'danger' : 'success'}
+            label={t(`renewal.${renewal}`)}
+          />
+        )
+      },
     },
     {
       id: 'amount',

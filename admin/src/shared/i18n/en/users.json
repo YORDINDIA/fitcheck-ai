@@ -1,4 +1,5 @@
 {
+  "back": "Back",
   "title": "Users",
   "routeTitles": {
     "userDetail": "User details",
