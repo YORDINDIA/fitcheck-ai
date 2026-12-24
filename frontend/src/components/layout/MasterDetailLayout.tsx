@@ -42,15 +42,6 @@ export interface MasterDetailLayoutProps {
   onCloseDetail: () => void
   /** Accessible name of the pane, and the visible pane heading. */
   detailTitle: string
-  /**
-   * Below `md`, where a side-by-side split is physically impossible:
-   * `overlay` (default) puts the detail in a right-hand Sheet — correct when the
-   * list is the primary surface and the detail is a lookup.
-   * `inline-lead` puts the detail inline ABOVE the list in normal flow — correct
-   * when the detail IS the task (the Create preview stage) and the list below it
-   * is the palette you are picking from.
-   */
-  smallScreenMode?: 'overlay' | 'inline-lead'
 }
 
 export function MasterDetailLayout({
@@ -60,11 +51,11 @@ export function MasterDetailLayout({
   isDetailOpen,
   onCloseDetail,
   detailTitle,
-  smallScreenMode = 'overlay',
 }: MasterDetailLayoutProps) {
   const isSplit = useIsSplitViewport()
   const headingId = React.useId()
   const asideRef = React.useRef<HTMLElement | null>(null)
+  const openerRef = React.useRef<HTMLElement | null>(null)
 
   // Mutually exclusive by construction — see the "exactly ONE presentation" note.
   const showAside = isSplit && isDetailOpen
@@ -108,8 +99,20 @@ export function MasterDetailLayout({
       if (frame) cancelAnimationFrame(frame)
     }
   }, [showAside])
-  const showInlineLead = !isSplit && isDetailOpen && smallScreenMode === 'inline-lead'
-  const showOverlay = !isSplit && isDetailOpen && smallScreenMode === 'overlay'
+  // Below `md` a split is physically impossible: the detail is a right-hand Sheet.
+  const showOverlay = !isSplit && isDetailOpen
+
+  // The Sheet is gone at once, and its X lies over the page's own "+". A double
+  // tap would close the detail and then leave the page, so catch the second tap.
+  const [isShielded, setIsShielded] = React.useState(false)
+  React.useLayoutEffect(() => {
+    if (showOverlay) return () => setIsShielded(true)
+  }, [showOverlay])
+  React.useEffect(() => {
+    if (!isShielded) return
+    const timer = setTimeout(() => setIsShielded(false), 350)
+    return () => clearTimeout(timer)
+  }, [isShielded])
 
   const closeButton = (
     <Button
@@ -128,21 +131,6 @@ export function MasterDetailLayout({
 
   return (
     <>
-      {showInlineLead && (
-        <section aria-labelledby={`${headingId}-lead`} className="mb-xl">
-          <div className="flex items-start justify-between gap-md pb-md">
-            <h2 id={`${headingId}-lead`} className="type-heading-lg min-w-0 break-words text-foreground">
-              {detailTitle}
-            </h2>
-            {closeButton}
-          </div>
-          {detail}
-          {detailFooter && (
-            <div className="mt-lg border-t border-border pt-md">{detailFooter}</div>
-          )}
-        </section>
-      )}
-
       <div className="md:flex md:items-start md:gap-lg lg:gap-xl">
         <section className="min-w-0 md:flex-1">{list}</section>
 
@@ -185,6 +173,8 @@ export function MasterDetailLayout({
         )}
       </div>
 
+      {isShielded && <div data-testid="tap-shield" aria-hidden="true" className="fixed inset-0 z-50" />}
+
       {showOverlay && (
         <Sheet
           open
@@ -192,7 +182,21 @@ export function MasterDetailLayout({
             if (!open) onCloseDetail()
           }}
         >
-          <SheetContent side="right" className="flex w-full flex-col gap-0 px-0 pb-[calc(1.5rem+var(--safe-area-bottom))] pt-[calc(1rem+var(--safe-area-top))] sm:max-w-md">
+          <SheetContent
+            side="right"
+            // Focus the sheet, not its first control: on the Create page that is
+            // a text field, and the keyboard would cover the preview.
+            onOpenAutoFocus={(event) => {
+              event.preventDefault()
+              openerRef.current = document.activeElement as HTMLElement | null
+              ;(event.currentTarget as HTMLElement | null)?.focus()
+            }}
+            // There is no SheetTrigger for Radix to return the focus to.
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              if (openerRef.current?.isConnected) openerRef.current.focus({ preventScroll: true })
+            }}
+            className="flex w-full flex-col gap-0 px-0 pb-[calc(1.5rem+var(--safe-area-bottom))] pt-[calc(1rem+var(--safe-area-top))] sm:max-w-md">
             {/* pe-14 clears the Sheet's own close button so a long name is never
                 shaved by it. */}
             <SheetHeader className="shrink-0 px-lg pb-md pe-14 pt-lg text-start-left">

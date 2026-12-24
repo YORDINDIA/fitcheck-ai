@@ -87,8 +87,8 @@ export function OutfitItemRails({
 
   return (
     <div>
-      <div className="mt-lg flex flex-col gap-sm sm:flex-row">
-        <div className="relative flex-1">
+      <div className="flex gap-sm md:mt-lg md:flex-col lg:flex-row">
+        <div className="relative min-w-0 flex-1">
           <Label htmlFor="outfit-item-search" className="sr-only">
             {t('outfits.searchCloset')}
           </Label>
@@ -101,11 +101,11 @@ export function OutfitItemRails({
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={t('outfits.searchCloset')}
-            className="ps-11"
+            className="pe-2 ps-10"
             autoComplete="off"
           />
         </div>
-        <div className="sm:w-48">
+        <div className="w-40 shrink-0 md:w-full lg:w-48">
           <Label htmlFor="outfit-item-category" className="sr-only">
             {t('outfits.filterByCategory')}
           </Label>
@@ -170,7 +170,7 @@ export function OutfitItemRails({
               {/* pe-8 is the "clear the cut" allowance: the last tile scrolls
                   fully clear of the container's right edge instead of being
                   shaved by it. */}
-              <div className="-mx-4 mt-sm flex snap-x gap-sm overflow-x-auto px-4 pb-xxs pe-8">
+              <div className="-mx-4 mt-sm flex snap-x scroll-px-4 gap-sm overflow-x-auto px-4 pb-xxs pe-8">
                 {categoryItems.map((item) => {
                   const isSelected = selectedIds.has(item.id)
                   return (

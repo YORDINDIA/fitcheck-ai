@@ -21,21 +21,23 @@ export interface OutfitSelectionTrayProps {
   items: AvailableItem[]
   onRemove: (itemId: string) => void
   disabled?: boolean
+  /** Thumbnails only, for the phone bar that appears once something is picked. */
+  compact?: boolean
 }
 
-export function OutfitSelectionTray({ items, onRemove, disabled }: OutfitSelectionTrayProps) {
+export function OutfitSelectionTray({ items, onRemove, disabled, compact }: OutfitSelectionTrayProps) {
   const count = items.length
 
   return (
-    <div className="border-b border-border pb-md">
-      <p className="text-sm font-bold text-foreground">
+    <div className={compact ? 'min-w-0 flex-1' : 'border-b border-border pb-md'}>
+      <p className={compact ? 'sr-only' : 'text-sm font-bold text-foreground'}>
         {count === 0 ? 'No pieces yet' : `${count} ${count === 1 ? 'piece' : 'pieces'}`}
       </p>
 
       {/* min-h holds the row open at exactly one tile's height from the start.
           -mx-4 px-4 pe-8 lets the scroller bleed to the page gutter while the
           last tile still clears the container edge by 32px. */}
-      <div className="-mx-4 mt-sm min-h-14 snap-x overflow-x-auto px-4 pe-8">
+      <div className={cn('min-h-14 snap-x overflow-x-auto', !compact && '-mx-4 mt-sm px-4 pe-8')}>
         {count === 0 ? (
           <p className="flex h-14 items-center text-xs text-muted-foreground">
             Tap a piece below to add it to the look.
