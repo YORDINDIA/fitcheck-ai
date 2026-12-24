@@ -775,8 +775,8 @@ class StorageService:
         rows cannot be authorized by image id alone: owned parent ids are
         resolved under ``user_id`` first, then child ``storage_path`` rows are
         collected under those ids. Pass ``item_ids``/``outfit_ids`` to scope to
-        a subset (batch deletes); omit them to include everything a user owns
-        (account deletion).
+        a subset (deletes); omit BOTH to include everything a user owns
+        (account deletion). Naming one kind selects nothing of the other.
 
         Returns ``{"item_ids": [...], "outfit_ids": [...], "storage_paths": [...]}``.
         ``storage_paths`` includes the derived ``_thumb`` siblings so account
@@ -785,6 +785,9 @@ class StorageService:
         deletes, fail-loudly for account deletion). DB query behavior is
         unchanged (used by account deletion).
         """
+        if item_ids is not None or outfit_ids is not None:
+            item_ids = item_ids or []
+            outfit_ids = outfit_ids or []
         owned_item_ids: List[str] = []
         owned_outfit_ids: List[str] = []
         storage_paths: List[str] = []

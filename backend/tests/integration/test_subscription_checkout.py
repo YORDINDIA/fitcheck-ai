@@ -164,13 +164,14 @@ async def test_sync_stripe_subscription_persists_price_status_period_and_cancel_
     # stripe_subscription_id, so a re-read of the snapshot (instead of using
     # the conditional-UPDATE result) could not satisfy the assertions below —
     # proving the response really comes from the write result.
+    now = datetime.now(timezone.utc)
     stale_row = {
         "id": "22222222-2222-2222-2222-222222222222",
         "user_id": "11111111-1111-1111-1111-111111111111",
         "plan_type": "free",
         "status": "active",
-        "current_period_start": datetime.now(timezone.utc).isoformat(),
-        "current_period_end": datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=30),
+        "current_period_start": now.isoformat(),
+        "current_period_end": None,
         "cancel_at_period_end": True,
         "trial_end": None,
     }
@@ -180,7 +181,12 @@ async def test_sync_stripe_subscription_persists_price_status_period_and_cancel_
     # current-rail guard) so a live store entitlement that commits after the
     # snapshot read is not clobbered. The sync tail builds its response from
     # that update result (which carries the NEW state), not a re-read.
-    updated_row = {**stale_row, "plan_type": "pro_yearly", "stripe_subscription_id": "sub_stripe"}
+    updated_row = {
+        **stale_row,
+        "plan_type": "pro_yearly",
+        "stripe_subscription_id": "sub_stripe",
+        "current_period_end": (now + timedelta(days=365)).isoformat(),
+    }
     db.table.return_value.update.return_value.eq.return_value.or_.return_value.execute.return_value = Mock(data=[updated_row])
     # The insert path (no existing row) still falls back to upsert.
     db.table.return_value.upsert.return_value.execute.return_value = Mock(data=[updated_row])
@@ -192,8 +198,8 @@ async def test_sync_stripe_subscription_persists_price_status_period_and_cancel_
                 "id": "sub_stripe",
                 "customer": "cus_1",
                 "status": "active",
-                "current_period_start": 1_700_000_000,
-                "current_period_end": 1_800_000_000,
+                "current_period_start": int(now.timestamp()) + 60,
+                "current_period_end": int((now + timedelta(days=365)).timestamp()),
                 "trial_end": None,
                 "cancel_at_period_end": True,
                 "items": {"data": [{"price": {"id": settings.STRIPE_PRO_YEARLY_PRICE_ID}}]},
