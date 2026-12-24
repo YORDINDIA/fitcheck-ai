@@ -7,16 +7,26 @@ a CREATE POLICY without an explicit TO clause applies to PUBLIC, so a
 and no TO clause exposes the table to anon/authenticated PostgREST access.
 
 Rules:
-  1. Every CREATE POLICY whose statement contains "FOR ALL" must carry an
-     explicit ``TO <role>`` clause AND that clause must not grant PUBLIC,
-     anon, or authenticated (a PUBLIC FOR ALL policy is effectively never
-     intended - the intentional PUBLIC read policies in 007/031 use
-     FOR SELECT, which is allowed without TO).
-  2. Any policy whose name starts with "Service role" must be scoped either
-     with exactly ``TO service_role`` (no anon/authenticated/PUBLIC mixed
-     in the role list) or a guard such as ``auth.role() = 'service_role'``.
-  3. Migration numeric prefixes must be unique. Documented exception: two
+  1. A CREATE POLICY that is FOR ALL (stated or by default) must be ``TO
+     service_role``, or have no TO clause and a service-role guard. Browser
+     roles get one policy per command. (The intentional PUBLIC read policies in
+     007/031 use FOR SELECT, which is allowed without TO.)
+  2. A policy whose name starts with "Service role" (or service_role) must be
+     ``TO service_role`` or guarded.
+  3. ALTER POLICY may only grant ``TO service_role``, and may only set USING or
+     WITH CHECK with that clause or a guard.
+  4. Migration numeric prefixes must be unique. Documented exception: two
      files intentionally share prefix 002 (docs/references/local-setup.md).
+
+A guard is ``auth.role() = 'service_role'`` as a condition that every USING and
+WITH CHECK clause requires: ``guard AND x`` is guarded, ``guard OR x`` is not.
+RESTRICTIVE policies only take access away, so rules 1 and 2 skip them. Policies
+in string literals (``EXECUTE '...'``, ``format('CREATE POLICY %I ...')``) are
+checked, those joined with ``||`` are refused.
+
+Limits: each statement is judged alone, so a policy that a later DROP removes is
+still refused. An apostrophe in ``$$...$$`` text or in ``E'\\''`` misleads the
+search for string literals. A guard in CASE or in a subquery is not recognized.
 
 Usage (from repo root): python3 scripts/check_migrations.py
 """
@@ -24,7 +34,7 @@ Usage (from repo root): python3 scripts/check_migrations.py
 import re
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional, Union
 
 ROOT = Path(__file__).resolve().parent.parent
 MIGRATIONS_DIR = ROOT / "backend" / "db" / "supabase" / "migrations"
@@ -33,7 +43,11 @@ MIGRATIONS_DIR = ROOT / "backend" / "db" / "supabase" / "migrations"
 # 002_user_profile_trigger.sql - see docs/references/local-setup.md).
 KNOWN_DUPLICATE_PREFIXES = {"002"}
 
-POLICY_RE = re.compile(r'CREATE\s+POLICY\s+"([^"]+)"(.*?);', re.DOTALL | re.IGNORECASE)
+TOKEN_RE = re.compile(r"""'(?:[^']|'')*'|"[^"]*"|\$\w*\$|\w+|::|\|\||\S""")
+
+# A token, or the content of a pair of parentheses.
+Node = Union[str, list["Node"]]
+
 SECURITY_DEFINER_FUNCTION_RE = re.compile(
     r"CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z0-9_]+)\s*\((?P<args>.*?)\)(?P<header>.*?SECURITY\s+DEFINER)",
     re.DOTALL | re.IGNORECASE,
@@ -43,53 +57,110 @@ EXECUTE_REVOKE_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 
-# Roles that must never receive unrestricted access from a FOR ALL policy or a
-# "Service role" policy. The backend calls RPCs/reads with the service-role
-# client; anon/authenticated are the browser PostgREST roles.
-_PUBLIC_ROLES = {"public", "anon", "authenticated"}
+
+def _tokens(sql: str) -> list[str]:
+    """Split SQL into tokens, in lower case except for strings and quoted names."""
+    return [t if t[0] in "'\"" else t.lower() for t in TOKEN_RE.findall(sql)]
 
 
-def _policy_to_roles(body: str) -> Optional[list[str]]:
-    """Parse the role list of a policy's ``TO <roles>`` clause.
+def _policies(tokens: list[str]) -> Iterator[tuple[str, str, list[str]]]:
+    """Yield (verb, name, body) of each policy statement, also those in strings.
 
-    Returns the list of role names, or None when the policy has no TO clause
-    (which means PUBLIC). ``TO`` may be followed by an optional ``GROUP``/
-    ``ROLE`` keyword, e.g. ``TO ROLE service_role, anon``.
+    The verb is ``||`` for a statement that is put together from strings.
     """
-    # The role list runs up to the next clause keyword (USING/WITH/FOR) or the
-    # end of the body. The body has already had its trailing ``;`` stripped by
-    # POLICY_RE, so a policy whose TO clause ends the body
-    # (``... FOR ALL TO public``) must terminate the list WITHOUT requiring
-    # preceding whitespace: the ``\s+(?:USING|WITH|FOR)`` branch needs the gap,
-    # but the ``$`` (end-of-body) branch matches on its own.
-    to_match = re.search(
-        r"\bTO\s+(?:GROUP\s+|ROLE\s+)?([^;]+?)(?:\s+(?:USING|WITH|FOR)\b|$)",
-        body,
-        re.IGNORECASE | re.DOTALL,
+    for i, token in enumerate(tokens):
+        if token[0] == "'" and len(token) > 1:
+            inner = _tokens(_strip_sql_comments(token[1:-1].replace("''", "'")))
+            is_joined = "||" in tokens[max(i - 1, 0) : i + 2]
+            if is_joined and re.search(r"\b(create|alter) policy\b", " ".join(inner)):
+                yield "||", "", []
+            else:
+                yield from _policies(inner)
+        elif token in ("create", "alter") and tokens[i + 1 : i + 2] == ["policy"]:
+            end = tokens.index(";", i) if ";" in tokens[i:] else len(tokens)
+            if i + 2 < end:
+                yield token, tokens[i + 2].strip('"').strip(), tokens[i + 3 : end]
+
+
+def _nest(tokens: list[str]) -> list[Node]:
+    """Turn each pair of parentheses into a nested list."""
+    stack: list[list[Node]] = [[]]
+    for token in tokens:
+        if token == "(":
+            group: list[Node] = []
+            stack[-1].append(group)
+            stack.append(group)
+        elif token != ")":
+            stack[-1].append(token)
+        elif len(stack) > 1:
+            stack.pop()
+    return stack[0]
+
+
+def _split(nodes: list[Node], separator: str) -> list[list[Node]]:
+    parts: list[list[Node]] = [[]]
+    for node in nodes:
+        if node == separator:
+            parts.append([])
+        else:
+            parts[-1].append(node)
+    return parts
+
+
+def _text(nodes: list[Node]) -> str:
+    return " ".join(n if isinstance(n, str) else f"( {_text(n)} )" for n in nodes)
+
+
+def _is_guard(comparison: list[Node]) -> bool:
+    """True for ``auth.role() = 'service_role'``, however it is written."""
+    text = re.sub(r" :: \w+(?: \( \d+ \))?", "", _text(comparison))
+    text = text.replace("auth . role (  )", "ROLE")
+    unwrapped = None
+    while text != unwrapped:
+        unwrapped = text
+        text = re.sub(r"\( select ROLE(?: as)?(?: \w+)? \)", "ROLE", text)
+        text = re.sub(r"\( (ROLE|'service_role') \)", r"\1", text)
+    return text in ("ROLE = 'service_role'", "'service_role' = ROLE", "ROLE in 'service_role'")
+
+
+def _requires_guard(condition: list[Node]) -> bool:
+    """True when the condition can only hold for the service role."""
+    if "case" in condition or "select" in condition:
+        return False
+    alternatives = _split(condition, "or")
+    if len(alternatives) > 1:
+        return all(map(_requires_guard, alternatives))
+    return any(
+        _is_guard(part)
+        or (len(part) == 1 and isinstance(part[0], list) and _requires_guard(part[0]))
+        for part in _split(condition, "and")
     )
-    if not to_match:
+
+
+def _roles(body: list[Node]) -> Optional[list[str]]:
+    """Role names in the ``TO <roles>`` clause; None without one, which means PUBLIC."""
+    if "to" not in body:
         return None
-    roles = [r.strip().strip('"').lower() for r in to_match.group(1).split(",")]
-    return [r for r in roles if r]
+    roles: list[str] = []
+    for node in body[body.index("to") + 1 :]:
+        if node in ("using", "with", "for") or node[:1] == "$":
+            break
+        if node not in (",", "group", "role"):
+            roles.append(str(node).strip('"').lower())
+    return roles
 
 
-def _is_exactly_service_role(roles: Optional[list[str]]) -> bool:
-    """True when the TO role list is exactly [service_role]."""
-    return roles is not None and len(roles) == 1 and roles[0] == "service_role"
-
-
-def _strip_sql_comments(body: str) -> str:
-    """Remove SQL comments from a policy body before the role-list parser runs.
-
-    The role-list parser runs ``\\bTO\\s+`` over the body, so a trailing
-    ``-- scoped to public`` style comment (common after ``USING (true)``) would
-    otherwise be misread as a real ``TO public`` grant and fail the check on a
-    policy that is actually safe. Both comment forms are stripped: ``--`` line
-    comments and ``/* ... */`` block comments — a ``TO`` role name inside a
-    block comment is still a comment, not a grant.
+def _strip_sql_comments(sql: str) -> str:
+    """Remove ``--`` and ``/* ... */`` comments, so that words in them are never
+    read as statements or role grants. Comment markers inside string literals
+    and quoted names are text and stay.
     """
-    body = re.sub(r"--[^\n]*", "", body)
-    return re.sub(r"/\*.*?\*/", "", body, flags=re.DOTALL)
+    return re.sub(
+        r"""('(?:[^']|'')*'|"[^"]*")|--[^\n]*|/\*.*?\*/""",
+        lambda match: match.group(1) or " ",
+        sql,
+        flags=re.DOTALL,
+    )
 
 
 def check_migrations() -> int:
@@ -113,7 +184,7 @@ def check_migrations() -> int:
                 )
             seen_prefixes[prefix] = path.name
 
-        text = path.read_text(encoding="utf-8")
+        text = _strip_sql_comments(path.read_text(encoding="utf-8"))
         function_blocks = re.split(
             r"(?=CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b)",
             text,
@@ -130,45 +201,49 @@ def check_migrations() -> int:
             roles = {role.strip().strip('"').lower() for role in revoke.group(2).split(",")}
             if {"public", "anon", "authenticated"}.issubset(roles):
                 browser_role_revokes.add(revoke.group(1).lower())
-        for policy_match in POLICY_RE.finditer(text):
-            name = policy_match.group(1).strip()
-            body = policy_match.group(2)
-            # Strip `--` comments first so a trailing "TO ... -- note" comment
-            # cannot be misread as a real role grant (see _strip_sql_comments).
-            body = _strip_sql_comments(body)
-            has_for_all = re.search(r"\bFOR\s+ALL\b", body, re.IGNORECASE) is not None
-            has_to = re.search(r"\bTO\s+\w+", body, re.IGNORECASE) is not None
-            is_service_role_policy = name.lower().startswith("service role")
-            roles = _policy_to_roles(body)
-
-            if has_for_all and not has_to and "auth.role()" not in body:
+        for verb, name, tokens in _policies(_tokens(text)):
+            if verb == "||":
+                errors.append(
+                    f"{path.name}: cannot check a concatenated policy - use format() instead"
+                )
+                continue
+            body = _nest(tokens)
+            roles = _roles(body)
+            conditions = [
+                node
+                for before, node in zip(body, body[1:])
+                if before in ("using", "check") and isinstance(node, list)
+            ]
+            is_guarded = bool(conditions) and all(map(_requires_guard, conditions))
+            to_service_role = roles == ["service_role"]
+            if "restrictive" in body or "rename" in body:
+                continue
+            if verb == "alter":
+                if not to_service_role and (roles or not is_guarded):
+                    errors.append(
+                        f"{path.name}: ALTER POLICY \"{name}\" opens a policy to other roles "
+                        f"than service_role - create a policy per command instead"
+                    )
+                continue
+            # Without a FOR clause a policy covers ALL commands.
+            command = body[body.index("for") + 1 :][:1] if "for" in body else []
+            has_for_all = command not in (["select"], ["insert"], ["update"], ["delete"])
+            if has_for_all and roles is None and not is_guarded:
                 errors.append(
                     f"{path.name}: policy \"{name}\" is FOR ALL without an explicit "
                     f"TO clause or auth.role() guard - it applies to PUBLIC"
                 )
-            if has_for_all and roles is not None and not _is_exactly_service_role(roles):
-                # A FOR ALL policy scoped to PUBLIC (or anon/authenticated) is
-                # the same unrestricted grant the docstring forbids - the
-                # TO PUBLIC syntax passes a naive `TO <word>` check.
-                if any(r in _PUBLIC_ROLES for r in roles):
-                    errors.append(
-                        f"{path.name}: policy \"{name}\" is FOR ALL and grants "
-                        f"unrestricted access to {', '.join(sorted(roles))} - "
-                        f"reject public roles on FOR ALL policies"
-                    )
-            if is_service_role_policy:
-                if "auth.role()" in body:
-                    continue
-                scoped = _is_exactly_service_role(roles)
-                if not scoped:
-                    detail = ""
-                    if roles is not None:
-                        detail = f" (TO {', '.join(sorted(roles))})"
-                    errors.append(
-                        f"{path.name}: policy \"{name}\" claims service-role-only "
-                        f"access but is not scoped to exactly TO service_role "
-                        f"(or an auth.role() guard){detail}"
-                    )
+            elif has_for_all and roles is not None and not to_service_role:
+                errors.append(
+                    f"{path.name}: policy \"{name}\" is FOR ALL to {', '.join(roles)} - "
+                    f"FOR ALL is only for service_role, write one policy per command"
+                )
+            named_service_role = name.lower().replace("_", " ").startswith("service role")
+            if named_service_role and not to_service_role and not is_guarded:
+                errors.append(
+                    f"{path.name}: policy \"{name}\" claims service-role-only access but "
+                    f"is neither TO service_role nor guarded by auth.role()"
+                )
 
     for function_name in sorted(security_definer_functions - browser_role_revokes):
         errors.append(
