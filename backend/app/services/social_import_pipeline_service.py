@@ -1292,6 +1292,8 @@ class SocialImportPipelineService:
                         and not self._capacity_exhausted
                     ):
                         self._capacity_exhausted = True
+                        # A refused call is free, also if a cancel comes now.
+                        unused[OperationType.GENERATION] += 1
                         await self._publish_event(
                             job_id,
                             "capacity_exhausted",
@@ -1336,14 +1338,14 @@ class SocialImportPipelineService:
                     for item in processed_items
                     if item.get("status") == SocialImportItemStatus.GENERATED.value
                 }
-                if processed_items:
-                    await store_items(processed_items)
                 remainder = [
                     item
                     for item in raw_items
                     if item.get("temp_id") not in generated_temp_ids
                 ]
                 unused[OperationType.GENERATION] = len(remainder)
+                if processed_items:
+                    await store_items(processed_items)
                 await self._store_pending_extraction(
                     job_id=job_id,
                     photo_id=photo_id,

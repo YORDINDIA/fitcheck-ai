@@ -936,6 +936,7 @@ _STEPS = ["status", "approve", "reject", "shutdown", "storage_error", "quota_err
     photos=2,
     steps=[("status", True, 0), ("status", False, 4), ("cancel", False, 58), ("shutdown", True, 51)],
 )
+@example(photos=1, steps=[("status", False, 0), ("quota_error", False, 0), ("shutdown", False, 35)])
 @settings(max_examples=100, deadline=None)
 async def test_two_servers_never_lose_or_repeat_an_item(photos, steps):
     """Polls, reviews, cancels, shutdowns, failing copies and refusals for lack of
