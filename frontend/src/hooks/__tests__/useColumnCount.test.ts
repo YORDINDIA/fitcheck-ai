@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useColumnCount } from '../useColumnCount'
 
 /**
- * The dense closet ladder: 3 columns below `xs` (375px), 4 from `xs` through
- * `md`, then lg:5 xl:6 2xl:7 — and the split (detail-open) table at lg+.
+ * The outfit ladder: 2 columns on phones, then sm:3 lg:4 xl:6 2xl:7 — plus
+ * the split (detail-open) table at lg+ and the dense closet ladder.
  * jsdom has no matchMedia, so the viewport is stubbed per test.
  */
 function stubViewport(width: number) {
@@ -27,14 +27,13 @@ afterEach(() => {
 
 describe('useColumnCount', () => {
   it.each([
-    [320, 3, 'small phone keeps 3 dense columns'],
-    [360, 3, '360px phone keeps 3 dense columns'],
-    [375, 4, 'xs (375px) steps up to 4'],
-    [390, 4, 'large phone stays 4'],
-    [640, 4, 'sm stays 4 (no down-step between xs and md)'],
-    [767, 4, 'just below md stays 4'],
-    [768, 4, 'md is 4'],
-    [1024, 5, 'lg is 5'],
+    [320, 2, 'small phone is 2'],
+    [390, 2, 'large phone is 2'],
+    [639, 2, 'just below sm is 2'],
+    [640, 3, 'sm is 3'],
+    [767, 3, 'just below md is 3'],
+    [768, 3, 'md stays 3: the sidebar leaves it 500px'],
+    [1024, 4, 'lg is 4'],
     [1280, 6, 'xl is 6'],
     [1536, 7, '2xl is 7'],
   ])('at %ipx returns %i columns (%s)', (width, expected) => {
@@ -80,6 +79,6 @@ describe('useColumnCount', () => {
   it('ignores the split table below lg (md-band uses forced list rows instead)', () => {
     stubViewport(768)
     const { result } = renderHook(() => useColumnCount({ isDetailOpen: true }))
-    expect(result.current).toBe(4)
+    expect(result.current).toBe(3)
   })
 })

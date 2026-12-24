@@ -415,27 +415,22 @@ export default function OutfitsPage() {
         title={t('outfits.title')}
         description={`${displayedOutfits.length} ${displayedOutfits.length === 1 ? 'outfit' : 'outfits'}`}
       >
-        <Button variant="outline" onClick={() => navigate('/try-on')} className="w-full md:w-auto">
-          <Camera className="h-4 w-4 me-2" />
-          Try My Look
-        </Button>
-        <Button onClick={() => navigate('/outfits/new')} className="w-full md:w-auto hidden md:inline-flex">
-          <Plus className="h-4 w-4 me-2" />
-          Create Outfit
-        </Button>
+        <div className="grid grid-cols-2 gap-2 md:flex">
+          <Button variant="outline" onClick={() => navigate('/try-on')} className="px-3 md:px-4">
+            <Camera className="h-4 w-4 me-2" />
+            Try My Look
+          </Button>
+          <Button onClick={() => navigate('/outfits/new')} className="px-3 md:px-4">
+            <Plus className="h-4 w-4 me-2" />
+            Create Outfit
+          </Button>
+        </div>
       </PageHeader>
-
-      <div className="md:hidden mb-4">
-        <Button onClick={() => navigate('/outfits/new')} className="w-full">
-          <Plus className="h-4 w-4 me-2" />
-          Create Outfit
-        </Button>
-      </div>
 
       {/* Search + filters stay full width ABOVE the split — the list shrinks, the
           page does not change. */}
-      <div className="flex flex-col sm:flex-row gap-2 mb-4">
-        <div className="flex-1">
+      <div className="flex flex-wrap gap-2 mb-4">
+        <div className="min-w-48 flex-1">
           <SearchBar
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}

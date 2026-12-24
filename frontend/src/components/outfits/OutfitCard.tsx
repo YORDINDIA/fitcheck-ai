@@ -210,14 +210,14 @@ export const OutfitCard = React.forwardRef<HTMLDivElement, OutfitCardProps>(
           // Flat `bg-card`, not a red-to-violet wash. The gradient was pure
           // ornament on a waiting state: two hues that belong to no system,
           // and the spinner already carries the "working" signal.
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-card">
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-card px-3 pb-24 text-center">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
             <p className="text-xs text-muted-foreground mt-2">
               Generating AI image…{showElapsed ? ` (${elapsedSeconds}s elapsed)` : ''}
             </p>
           </div>
         ) : generationFailed ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-destructive/5 px-3">
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-destructive/5 px-3 pb-24">
             <Sparkles className="h-8 w-8 text-destructive/50" />
             <p className="text-xs font-medium text-foreground mt-2">Generation failed</p>
             <p className="text-[10px] text-muted-foreground text-center line-clamp-2">
@@ -249,12 +249,11 @@ export const OutfitCard = React.forwardRef<HTMLDivElement, OutfitCardProps>(
           // Flat `bg-secondary`, not a red-to-neutral wash. This is the empty
           // "no look yet" tile; it reads as a raised, actionable surface off
           // `bg-card` on tone alone, which is what the gradient was faking.
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-4 bg-secondary">
+          // `pb-24` on all three no-photo states keeps the copy clear of the
+          // caption, which already gives the name and the piece count.
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-secondary px-3 pb-24 text-center">
             <Sparkles className="h-8 w-8 text-primary/40 mb-2" />
             <p className="text-xs font-medium text-foreground">Generate look</p>
-            <p className="text-[10px] text-muted-foreground mt-0.5">
-              {outfit.item_ids.length} piece{outfit.item_ids.length === 1 ? '' : 's'}
-            </p>
           </div>
         )}
 
@@ -291,30 +290,31 @@ export const OutfitCard = React.forwardRef<HTMLDivElement, OutfitCardProps>(
         {showFavorite && (
           <button
             type="button"
-            className={cn(
-              'absolute top-2.5 end-2.5 z-10',
-              'w-9 h-9 rounded-full',
-              'flex items-center justify-center',
-              'transition-colors duration-200',
-              'touch-target',
-              // Mirrors ItemCard's disc. This floats over the look photograph,
-              // so it is on-image chrome: theme-invariant, no `dark:` pair. The
-              // old `bg-white/90 dark:bg-gray-800/90` flipped the disc dark in
-              // dark mode even though its backdrop is a photo, and the pink was
-              // a hue outside the red / purple / warm-neutral system.
-              outfit.is_favorite
-                ? 'bg-primary text-primary-foreground'
-                : onPhoto
-                  ? 'bg-on-image text-on-image-foreground/60 hover:text-primary'
-                  : 'bg-card text-muted-foreground hover:text-primary'
-            )}
+            className="group/heart absolute end-1.5 top-1.5 z-10 flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={(e) => {
               e.stopPropagation()
               onToggleFavorite?.(e)
             }}
             aria-label={outfit.is_favorite ? 'Remove from favorites' : 'Add to favorites'}
           >
-            <Heart className={cn('h-4 w-4', outfit.is_favorite && 'fill-current')} />
+            {/* 44px to press, 32px to look at: the disc must not cover the look. */}
+            <span
+              className={cn(
+                'flex h-8 w-8 items-center justify-center rounded-full transition-colors duration-200',
+                // Mirrors ItemCard's disc. This floats over the look photograph,
+                // so it is on-image chrome: theme-invariant, no `dark:` pair. The
+                // old `bg-white/90 dark:bg-gray-800/90` flipped the disc dark in
+                // dark mode even though its backdrop is a photo, and the pink was
+                // a hue outside the red / purple / warm-neutral system.
+                outfit.is_favorite
+                  ? 'bg-primary text-primary-foreground'
+                  : onPhoto
+                    ? 'bg-on-image text-on-image-foreground/60 group-hover/heart:text-primary'
+                    : 'bg-card text-muted-foreground group-hover/heart:text-primary'
+              )}
+            >
+              <Heart className={cn('h-4 w-4', outfit.is_favorite && 'fill-current')} />
+            </span>
           </button>
         )}
 
@@ -327,17 +327,17 @@ export const OutfitCard = React.forwardRef<HTMLDivElement, OutfitCardProps>(
         <div className="absolute bottom-0 start-0 end-0 p-3 z-10">
           <h3
             className={cn(
-              'font-semibold text-sm truncate',
+              'font-semibold text-sm leading-snug line-clamp-2',
               onPhoto ? 'text-white' : 'text-foreground'
             )}
           >
             {outfit.name}
           </h3>
 
-          <div className="flex items-center justify-between mt-1">
+          <div className="flex items-center justify-between mt-1 gap-2">
             <span
               className={cn(
-                'text-[10px]',
+                'text-[10px] whitespace-nowrap',
                 onPhoto ? 'text-white/80' : 'text-muted-foreground'
               )}
             >
