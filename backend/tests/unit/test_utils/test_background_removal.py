@@ -185,9 +185,9 @@ def _report(label: str, result, elapsed_ms: float, source_len: int) -> None:
 
 
 def _run(label: str, data: bytes):
-    start = time.perf_counter()
+    start = time.process_time()
     result = remove_white_background(data)
-    elapsed_ms = (time.perf_counter() - start) * 1000.0
+    elapsed_ms = (time.process_time() - start) * 1000.0
     _report(label, result, elapsed_ms, len(data))
     return result, elapsed_ms
 
@@ -465,7 +465,7 @@ def test_matte_is_fast_enough_for_the_generation_concurrency_budget():
     AI_GENERATION_CONCURRENCY is 30, so a full-resolution floodfill (562ms,
     GIL-held) would serialize into ~17s and stall the batch SSE loop. The
     ceiling here is deliberately generous for slow CI, and the printed number
-    is what should be read.
+    is what should be read. CPU time, so a busy machine does not fail it.
     """
     source = _dark_garment_on_white()
     remove_white_background(source)  # warm Pillow's codecs
