@@ -754,19 +754,15 @@ async def create_body_profile(
 ):
     """Create a new body profile."""
     # The "first profile becomes the default" decision is a read-modify-write
-    # on the profile count: two concurrent creates both see count == 0 and
+    # on the profiles: two concurrent creates both see none and
     # both set is_default=True, leaving the user with TWO defaults (A1-17).
     # The per-user lock serializes the check-and-insert within this process.
     async with PER_USER_LOCK(user_id):
         try:
             now = utcnow_iso()
-            count = await user_service.count_body_profiles(db, user_id=user_id)
-
-            payload = request.model_dump()
-            if count == 0:
-                payload["is_default"] = True
-
-            row = await user_service.create_body_profile_row(db, user_id=user_id, payload=payload, now=now)
+            row = await user_service.create_body_profile_row(
+                db, user_id=user_id, payload=request.model_dump(), now=now
+            )
 
             profile = BodyProfile.model_validate(row)
             return {"data": profile.model_dump(mode="json"), "message": "Created"}

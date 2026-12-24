@@ -345,9 +345,8 @@ async def fetch_default_body_profile(db: Any, *, user_id: str) -> Optional[Dict[
     return _first_row(await list_body_profile_rows(db, user_id=user_id))
 
 
-async def count_body_profiles(db: Any, *, user_id: str) -> int:
-    existing_count = await asyncio.to_thread(db.table("body_profiles").select("id", count="exact").eq("user_id", user_id).execute)
-    return getattr(existing_count, "count", len(existing_count.data or []))
+async def fetch_default_body_profile(db: Any, *, user_id: str) -> Optional[Dict[str, Any]]:
+    return _first_row(await list_body_profile_rows(db, user_id=user_id))
 
 
 # Every function below that writes a profile must run under PER_USER_LOCK: the
@@ -371,6 +370,15 @@ async def _settle_default(db: Any, *, user_id: str, profile_id: str) -> None:
 
 
 async def create_body_profile_row(db: Any, *, user_id: str, payload: Dict[str, Any], now: str) -> Dict[str, Any]:
+    profiles = await list_body_profile_rows(db, user_id=user_id)
+    payload = {**payload, "is_default": payload.get("is_default") or not profiles}
+    if not payload["is_default"]:
+        # Its flag may be lost, and then the new profile, now the newest, would
+        # count as the default.
+        await asyncio.to_thread(
+            db.table("body_profiles").update({"is_default": True}).eq("id", profiles[0]["id"]).eq("user_id", user_id).execute
+        )
+
     profile_id = str(uuid.uuid4())
     insert = {"id": profile_id, "user_id": user_id, **payload, "created_at": now, "updated_at": now}
     res = await asyncio.to_thread(db.table("body_profiles").insert(insert).execute)
@@ -378,7 +386,7 @@ async def create_body_profile_row(db: Any, *, user_id: str, payload: Dict[str, A
     if not row:
         raise DatabaseError("Failed to create body profile")
 
-    if payload.get("is_default"):
+    if payload["is_default"]:
         await _settle_default(db, user_id=user_id, profile_id=profile_id)
 
     return row

@@ -671,8 +671,8 @@ async def test_upsert_record_without_updated_field_skips_timestamps():
 
 @pytest.mark.asyncio
 async def test_create_body_profile_keeps_non_default_when_profiles_exist():
-    """A non-first profile without is_default must stay non-default and must
-    not touch the users.body_profile_id link."""
+    """A non-first profile without is_default must stay non-default: the flag
+    and the users.body_profile_id link stay on the profile that had them."""
     from tests.utils.fake_db import FakeDB
 
     db = FakeDB(
@@ -692,7 +692,8 @@ async def test_create_body_profile_keeps_non_default_when_profiles_exist():
 
     assert result["message"] == "Created"
     assert result["data"]["is_default"] is False
-    assert not db.updates, "no is_default unset/link writes for a non-default profile"
+    assert [row["is_default"] for row in db.rows["body_profiles"]] == [True, False]
+    assert db.rows["users"][0]["body_profile_id"] == PROFILE_ID
 
 
 @pytest.mark.asyncio
