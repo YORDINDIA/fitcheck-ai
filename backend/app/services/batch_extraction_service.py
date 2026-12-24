@@ -363,16 +363,6 @@ class BatchExtractionService:
             if await self._skip_due_to_capacity(job, image_id):
                 return []
 
-            # A prior image already exhausted the upstream AI capacity
-            # (Gemini free-tier quota + Agnes fallback both failed). Don't
-            # burn another guaranteed-to-fail VLM call; mark this image
-            # skipped and move on. Checked here too (not only at semaphore
-            # entry): tasks admitted concurrently can all pass the first
-            # check before the flag is set, so only truly in-flight calls
-            # proceed past this point.
-            if await self._skip_due_to_capacity(job, image_id):
-                return []
-
             # Persist the source photo to object storage (R2) BEFORE the vision
             # call. The returned URL is attached to every item detected in
             # this photo so the generation phase can re-fetch it as a
@@ -402,6 +392,12 @@ class BatchExtractionService:
             # multiply past IMAGE_PROCESS_WORKERS (see app/core/image_executor).
             # Cache keys use the original payload (route looks up before this).
             image_base64 = await run_image_op(downscale_base64_image, image_base64)
+
+            # Another image may have run into the exhausted provider during
+            # the upload and downscale above.
+            if await self._skip_due_to_capacity(job, image_id):
+                await self._delete_failed_source_image(job, image_id)
+                return []
 
             try:
                 result = await with_retry(
@@ -640,8 +636,7 @@ class BatchExtractionService:
         prefix BEFORE the vision call, and failed extractions used to leave
         the object behind permanently (canonical category, no sweep) — A2-06.
         Success keeps the object: generation re-fetches it as the reference
-        image. No-ops when the upload never happened (upload failure or
-        capacity-skip paths mark the image failed before any upload).
+        image. No-ops when the upload never happened.
         """
         image_data = job.images.get(image_id)
         storage_path = image_data.source_image_storage_path if image_data else None

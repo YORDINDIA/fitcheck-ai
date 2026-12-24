@@ -6,14 +6,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from datetime import date, timedelta
+from functools import partial
 import httpx
 import uuid
-from app.utils.datetime_util import parse_utc_datetime, utcnow_iso, utcnow
+from app.utils.datetime_util import parse_utc_datetime, utc_today, utcnow, utcnow_iso
 from typing import Any, Awaitable, Callable, Dict, List, Optional, TypeVar
 from weakref import WeakValueDictionary
 
 from app.agents.image_generation_agent import get_image_generation_agent
 from app.agents.item_extraction_agent import get_item_extraction_agent
+from app.core.concurrency import EXTRACTION_SEMAPHORE
+from app.core.config import settings
 from app.core.exceptions import (
     SocialImportAuthRequiredError,
     SocialImportError,
@@ -21,6 +25,7 @@ from app.core.exceptions import (
     SocialImportPhotoNotFoundError,
     SocialImportPhotoStateError,
 )
+from app.core.image_executor import run_image_op
 from app.core.logging_config import get_context_logger
 from app.models.social_import import (
     SocialImportItemStatus,
@@ -31,11 +36,15 @@ from app.models.social_import import (
 from app.models.subscription import OperationType
 from app.services.ai_service import AIService
 from app.services.ai_settings_service import AISettingsService
+from app.services.item_save_service import release_embedding_reservation
 from app.services.social_auth_service import SocialAuthService
 from app.services.social_import_event_service import SocialImportEventService
 from app.services.social_import_job_store import (
+    SAVING_SINCE_KEY,
+    SAVING_TIMEOUT_SECONDS,
     TERMINAL_JOB_STATUSES,
     SocialImportJobStore,
+    is_being_saved,
 )
 from app.services.social_scraper_service import SocialScraperService
 from app.services.storage_service import StorageService
@@ -48,6 +57,11 @@ logger = get_context_logger(__name__)
 
 T = TypeVar("T")
 
+_REVIEWABLE_PHOTO_STATUSES = (
+    SocialImportPhotoStatus.AWAITING_REVIEW,
+    SocialImportPhotoStatus.BUFFERED_READY,
+)
+_UNSAVED_ITEM_STATUSES = (SocialImportItemStatus.GENERATED, SocialImportItemStatus.EDITED)
 _TERMINAL_JOB_VALUES = {status.value for status in TERMINAL_JOB_STATUSES}
 
 
@@ -81,8 +95,6 @@ class SocialImportPipelineService:
     """
 
     _tasks: Dict[str, asyncio.Task] = {}
-    # Jobs scheduled while their run was live; that run starts over at its end.
-    _rerun: "set[str]" = set()
     # Weak: a lock lives exactly as long as somebody holds it or waits for it.
     _locks: "WeakValueDictionary[str, asyncio.Lock]" = WeakValueDictionary()
     # Strong references to one-shot background tasks (the capacity-exhaustion
@@ -133,9 +145,10 @@ class SocialImportPipelineService:
     async def schedule_job(
         cls, service: "SocialImportPipelineService", job_id: str
     ) -> None:
+        # A live run sees the new state in its next _next_photo. It cannot have
+        # had its last one yet: that call holds the job lock, like every caller
+        # that changes the state, and the run ends without waiting after it.
         if cls._has_live_run(job_id):
-            # The run may already have decided that nothing is left to do.
-            cls._rerun.add(job_id)
             return
         cls._tasks[job_id] = asyncio.create_task(service.run(job_id))
 
@@ -147,7 +160,6 @@ class SocialImportPipelineService:
     @classmethod
     async def cancel_scheduled_job(cls, job_id: str) -> None:
         """Cancel the job's run and wait until it has stopped writing."""
-        cls._rerun.discard(job_id)
         task = cls._tasks.pop(job_id, None)
         if task and not task.done():
             task.cancel()
@@ -195,23 +207,7 @@ class SocialImportPipelineService:
                 "AI service capacity exhausted after repeated retries; the "
                 "import is paused. Please retry the import later."
             )
-            failed = await SocialImportJobStore.set_job_status(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-                status=SocialImportJobStatus.FAILED,
-                error_message=message,
-                exclude_statuses=TERMINAL_JOB_STATUSES,
-            )
-            if failed is None:
-                # Terminal guard refused the write: the job is already final.
-                return
-            await self._sync_job_counters(job_id)
-            await self._publish_event(
-                job_id,
-                "job_failed",
-                {"job_id": job_id, "error": message, "retryable": True},
-            )
+            await self._fail_job(job_id, message, retryable=True)
             return
 
         metadata["capacity_retry_attempts"] = attempts + 1
@@ -290,19 +286,73 @@ class SocialImportPipelineService:
             payload=payload,
         )
 
+    async def _fail_job(self, job_id: str, error: str, **details: Any) -> None:
+        """Mark the job FAILED and announce it, unless it has already ended."""
+        failed = await SocialImportJobStore.set_job_status(
+            self.db,
+            job_id=job_id,
+            user_id=self.user_id,
+            status=SocialImportJobStatus.FAILED,
+            error_message=error,
+            exclude_statuses=TERMINAL_JOB_STATUSES,
+        )
+        if failed is None:
+            return
+        # Photos already up for review can still be approved.
+        await self._clean_up_ended_job(job_id, keep_reviewable=True)
+        await self._publish_event(
+            job_id, "job_failed", {"job_id": job_id, "error": error, **details}
+        )
+
+    async def _clean_up_ended_job(self, job_id: str, *, keep_reviewable: bool = False) -> None:
+        """Delete what a finished import must not keep. Never raises; may be repeated."""
+        scope = {"job_id": job_id, "user_id": self.user_id}
+
+        async def delete_images() -> None:
+            generated, sources = await SocialImportJobStore.list_unsaved_image_paths(
+                self.db, **scope, keep_reviewable=keep_reviewable
+            )
+            await self._delete_images(job_id, generated, sources)
+
+        await self._best_effort(
+            "delete stored credentials",
+            job_id,
+            SocialImportJobStore.delete_job_artifacts(self.db, **scope),
+        )
+        await self._best_effort("delete unsaved images", job_id, delete_images())
+
+    async def _delete_images(
+        self, job_id: str, generated: List[str], sources: List[str]
+    ) -> None:
+        """Delete generated images, and the source photos no wardrobe item uses."""
+
+        async def delete_sources() -> None:
+            free = await StorageService.sources_no_item_uses(self.db, self.user_id, sources)
+            await StorageService.cleanup_temp_images(self.db, free)
+
+        await StorageService.cleanup_temp_images(self.db, generated)
+        await self._best_effort("delete source photos", job_id, delete_sources())
+
+    async def _best_effort(self, what: str, job_id: str, step: Awaitable[Any]) -> None:
+        """Run a cleanup step whose failure must not change the job's outcome."""
+        try:
+            await step
+        except Exception as error:
+            logger.warning(
+                f"Social import could not {what}",
+                job_id=job_id,
+                user_id=self.user_id,
+                error=str(error)[:300],
+            )
+
     async def run(self, job_id: str) -> None:
         """Drive the job until it finishes or waits for the user."""
         try:
-            while True:
-                self._rerun.discard(job_id)
-                await self._run_once(job_id)
-                if job_id not in self._rerun:
-                    return
+            await self._run(job_id)
         finally:
-            self._rerun.discard(job_id)
             await self._cleanup_job_resources(job_id)
 
-    async def _run_once(self, job_id: str) -> None:
+    async def _run(self, job_id: str) -> None:
         # Each run is a fresh attempt: a retry scheduled after capacity
         # exhaustion must not inherit the previous run's exhausted flag.
         self._capacity_exhausted = False
@@ -311,6 +361,9 @@ class SocialImportPipelineService:
             job_id=job_id,
             user_id=self.user_id,
         )
+        # Any user's: the timer that deletes them is lost in a restart, and
+        # startup only finds those that had expired by then.
+        await self._delete_expired_credentials(job_id)
         job = await SocialImportJobStore.get_job(
             self.db, job_id=job_id, user_id=self.user_id
         )
@@ -379,22 +432,7 @@ class SocialImportPipelineService:
                 job_id=job_id,
                 error=str(e),
             )
-            failed = await SocialImportJobStore.set_job_status(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-                status=SocialImportJobStatus.FAILED,
-                error_message=str(e),
-                exclude_statuses=TERMINAL_JOB_STATUSES,
-            )
-            if failed is None:
-                # Terminal guard refused the write: no job_failed event.
-                return
-            await self._publish_event(
-                job_id,
-                "job_failed",
-                {"job_id": job_id, "error": str(e)},
-            )
+            await self._fail_job(job_id, str(e))
 
     async def _discover_all_photos(self, job_id: str) -> None:
         job = await SocialImportJobStore.get_job(
@@ -612,39 +650,6 @@ class SocialImportPipelineService:
                     )
                     raise SocialImportAuthRequiredError()
 
-            discovery_metadata = result.metadata or {}
-            if discovery_metadata.get("error_type") in {
-                "discovery_failure",
-                "fetch_failure",
-            } or discovery_metadata.get("error"):
-                failure_message = discovery_metadata.get("message") or discovery_metadata.get("error") or "Photo discovery failed"
-                failure_metadata = dict(job_metadata)
-                failure_metadata.update({
-                    "discovery_failure": True,
-                    "discovery_error": failure_message,
-                    "discovery_iteration": iteration_count,
-                })
-                failed_update = await SocialImportJobStore.update_job(
-                    self.db,
-                    job_id=job_id,
-                    user_id=self.user_id,
-                    updates={
-                        "status": SocialImportJobStatus.FAILED.value,
-                        "error_message": failure_message,
-                        "metadata": failure_metadata,
-                    },
-                    exclude_statuses=TERMINAL_JOB_STATUSES,
-                )
-                if failed_update is None:
-                    # Terminal guard refused the write: no job_failed event.
-                    return
-                await self._publish_event(
-                    job_id,
-                    "job_failed",
-                    {"job_id": job_id, "error": failure_message, "retryable": True},
-                )
-                return
-
             # Check if adding these photos would exceed the max limit
             current_count = ordinal - 1
             photos_to_add = result.photos
@@ -746,14 +751,50 @@ class SocialImportPipelineService:
                 # capped-backoff policy: bounded retries, then a clear pause.
                 await self._handle_capacity_exhaustion(job_id)
                 return
-            async with self._job_lock(job_id):
-                photo = await self._next_photo(job_id)
-            if photo is None:
-                return
-            await self._process_single_photo(job_id, photo)
+            photo: Optional[Dict[str, Any]] = None
 
-    async def _next_photo(self, job_id: str) -> Optional[Dict[str, Any]]:
+            def claimed(row: Optional[Dict[str, Any]]) -> None:
+                nonlocal photo
+                photo = row
+
+            try:
+                async with self._job_lock(job_id):
+                    photo = await self._next_photo(job_id, claimed)
+                if photo is None:
+                    return
+                await self._process_single_photo(job_id, photo)
+            except asyncio.CancelledError:
+                if photo is not None:
+                    await self._best_effort(
+                        "requeue the photo", job_id, self._hand_back(job_id, photo["id"])
+                    )
+                raise
+
+    async def _hand_back(self, job_id: str, photo_id: str) -> None:
+        """The server is shutting down: let the next one start with this photo
+        instead of waiting until it counts as abandoned."""
+        job = await SocialImportJobStore.get_job(
+            self.db, job_id=job_id, user_id=self.user_id
+        )
+        if job and job.get("status") not in _TERMINAL_JOB_VALUES:
+            await SocialImportJobStore.update_photo(
+                self.db,
+                job_id=job_id,
+                user_id=self.user_id,
+                photo_id=photo_id,
+                updates={
+                    "status": SocialImportPhotoStatus.QUEUED.value,
+                    "processing_started_at": None,
+                },
+                only_statuses=(SocialImportPhotoStatus.PROCESSING,),
+            )
+
+    async def _next_photo(
+        self, job_id: str, on_claim: Callable[[Optional[Dict[str, Any]]], None]
+    ) -> Optional[Dict[str, Any]]:
         """Claim the photo to process next, or settle the job and return None.
+
+        ``on_claim`` gets the claimed row even when a cancel arrives meanwhile.
 
         One photo waits for review and one is prepared behind it. The caller
         holds the job lock, so a review cannot change the slots in between.
@@ -771,14 +812,28 @@ class SocialImportPipelineService:
             self.db, job_id=job_id, user_id=self.user_id
         )
         if slots["processing"]:
-            return slots["processing"]
+            # Not claimed by this run. Another instance may be working on it (a
+            # deploy overlaps two), or it died; its age tells them apart.
+            started_before = utcnow() - timedelta(seconds=self.STALE_JOB_THRESHOLD_SECONDS)
+            return await _finish_despite_cancel(
+                SocialImportJobStore.take_over_photo(
+                    self.db,
+                    photo=slots["processing"],
+                    user_id=self.user_id,
+                    started_before=started_before,
+                ),
+                on_claim,
+            )
 
         if not (slots["awaiting"] and slots["buffered"]):
             await self._promote_buffered_if_available(job_id)
-            claimed = await SocialImportJobStore.claim_next_queued_photo(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
+            claimed = await _finish_despite_cancel(
+                SocialImportJobStore.claim_next_queued_photo(
+                    self.db,
+                    job_id=job_id,
+                    user_id=self.user_id,
+                ),
+                on_claim,
             )
             if claimed:
                 return claimed
@@ -790,14 +845,25 @@ class SocialImportPipelineService:
         return None
 
     async def _check_rate_limit_with_pause(
-        self, job_id: str, operation_type: str, count: int = 1
+        self,
+        job_id: str,
+        operation_type: str,
+        count: int = 1,
+        on_reserved: Callable[[], None] = lambda: None,
     ) -> bool:
-        """Atomically reserve quota; if unavailable, pause job and return False."""
-        reserved = await AISettingsService.reserve_usage(
-            user_id=self.user_id,
-            operation_type=operation_type,
-            db=self.db,
-            count=count,
+        """Atomically reserve quota; if unavailable, pause job and return False.
+
+        ``on_reserved`` also runs when a cancel arrives while the reservation is
+        being made, so that the caller can give it back.
+        """
+        reserved = await _finish_despite_cancel(
+            AISettingsService.reserve_usage(
+                user_id=self.user_id,
+                operation_type=operation_type,
+                db=self.db,
+                count=count,
+            ),
+            lambda ok: on_reserved() if ok else None,
         )
         if not reserved:
             await self._pause_for_rate_limit(job_id, operation_type)
@@ -876,13 +942,53 @@ class SocialImportPipelineService:
             updates={"metadata": metadata},
         )
 
+    async def _store_source_photo(
+        self, job_id: str, photo: Dict[str, Any], image_base64: str
+    ) -> Dict[str, Any]:
+        """Upload the original photo and note it in the photo row.
+
+        The note is what lets a cancel, a reject or the end of the import delete
+        the file; a retried photo reuses it instead of uploading a second one.
+        """
+        keys = ("source_image_url", "source_image_storage_path")
+        metadata = photo.get("metadata") or {}
+        if metadata.get("source_image_storage_path"):
+            return {key: metadata.get(key) for key in keys}
+        upload = await StorageService.upload_source_image(
+            db=self.db,
+            user_id=self.user_id,
+            file_data=base64.b64decode(image_base64.split("base64,", 1)[-1]),
+            extension=".jpg",
+        )
+        source = {
+            "source_image_url": upload.get("image_url"),
+            "source_image_storage_path": upload.get("storage_path"),
+        }
+        try:
+            await SocialImportJobStore.update_photo(
+                self.db,
+                job_id=job_id,
+                user_id=self.user_id,
+                photo_id=photo["id"],
+                updates={"metadata": {**metadata, **source}},
+            )
+        except Exception:
+            await StorageService.cleanup_temp_images(self.db, [upload.get("storage_path")])
+            raise
+        return source
+
     async def _process_single_photo(self, job_id: str, photo: Dict[str, Any]) -> None:
         photo_id = photo["id"]
-        # Set before the try so the except handler can safely test them: the
-        # extraction reservation is only released when it was made but never
-        # consumed by an actual provider call.
-        extraction_reserved = False
-        extraction_attempted = False
+        # Reserved but not used, by operation. Returned once, in the finally:
+        # a slot is used up by a provider call, unless the provider was out of
+        # capacity or the photo is requeued and will reserve again.
+        unused = {OperationType.EXTRACTION: 0, OperationType.GENERATION: 0}
+        reserved_on: Dict[str, date] = {}
+
+        def hold(operation: str, count: int, day: date) -> None:
+            unused[operation] = count
+            reserved_on[operation] = day
+
         # Generated images no item row refers to yet.
         unsaved_paths: List[str] = []
         await self._publish_event(
@@ -916,7 +1022,9 @@ class SocialImportPipelineService:
                 )
             else:
                 if not await self._check_rate_limit_with_pause(
-                    job_id, OperationType.EXTRACTION
+                    job_id,
+                    OperationType.EXTRACTION,
+                    on_reserved=partial(hold, OperationType.EXTRACTION, 1, utc_today()),
                 ):
                     await SocialImportJobStore.update_photo(
                         self.db,
@@ -926,12 +1034,6 @@ class SocialImportPipelineService:
                         updates={"status": SocialImportPhotoStatus.QUEUED.value},
                     )
                     return
-                # The reservation above is only consumed by an actual provider
-                # call. If the pre-extraction fetch/setup fails, the outer
-                # handler releases it again so the daily slot is not burned on
-                # a photo that never reached the VLM.
-                extraction_reserved = True
-                extraction_attempted = False
 
                 image_base64 = await SocialScraperService.fetch_photo_as_base64(
                     photo["source_photo_url"]
@@ -939,10 +1041,11 @@ class SocialImportPipelineService:
                 extraction_agent = await get_item_extraction_agent(
                     user_id=self.user_id, db=self.db
                 )
-                extraction_attempted = True
-                extraction_result = await extraction_agent.extract_multiple_items(
-                    image_base64=image_base64
-                )
+                async with EXTRACTION_SEMAPHORE:
+                    unused[OperationType.EXTRACTION] = 0
+                    extraction_result = await extraction_agent.extract_multiple_items(
+                        image_base64=image_base64
+                    )
                 raw_items = extraction_result.get("items") or []
                 if not raw_items:
                     await SocialImportJobStore.update_photo(
@@ -973,19 +1076,12 @@ class SocialImportPipelineService:
                 # exact garment. Best-effort: missing source image degrades to
                 # text-only gen.
                 try:
-                    raw_b64 = (
-                        image_base64.split("base64,", 1)[-1]
-                        if "base64," in image_base64
-                        else image_base64
+                    source = await _finish_despite_cancel(
+                        self._store_source_photo(job_id, photo, image_base64)
                     )
-                    source_upload = await StorageService.upload_source_image(
-                        db=self.db,
-                        user_id=self.user_id,
-                        file_data=base64.b64decode(raw_b64),
-                        extension=".jpg",
-                    )
-                    source_image_url = source_upload.get("image_url")
-                    source_image_storage_path = source_upload.get("storage_path")
+                    photo_metadata.update(source)
+                    source_image_url = source["source_image_url"]
+                    source_image_storage_path = source["source_image_storage_path"]
                 except Exception as upload_err:
                     logger.warning(
                         "Source image upload failed in social import; continuing",
@@ -1012,24 +1108,15 @@ class SocialImportPipelineService:
             # the extraction result is stored, so the paused photo does not
             # re-extract (and double-burn slots) after the daily reset.
             if not await self._check_rate_limit_with_pause(
-                job_id, OperationType.GENERATION, count=len(raw_items)
+                job_id,
+                OperationType.GENERATION,
+                count=len(raw_items),
+                on_reserved=partial(
+                    hold, OperationType.GENERATION, len(raw_items), utc_today()
+                ),
             ):
-                if extraction_reserved:
-                    try:
-                        await AISettingsService.release_usage(
-                            user_id=self.user_id,
-                            operation_type=OperationType.EXTRACTION,
-                            db=self.db,
-                        )
-                    except Exception as release_err:
-                        logger.warning(
-                            "Failed to release extraction reservation after generation decline",
-                            extra={
-                                "job_id": job_id,
-                                "photo_id": photo_id,
-                                "error": str(release_err),
-                            },
-                        )
+                if OperationType.EXTRACTION in reserved_on:
+                    unused[OperationType.EXTRACTION] = 1
                 await self._store_pending_extraction(
                     job_id=job_id,
                     photo_id=photo_id,
@@ -1093,7 +1180,8 @@ class SocialImportPipelineService:
                     source_photo_cache.get(src_url) if src_url else None
                 )
 
-                reference_image_base64, reference_strategy = resolve_product_reference_image(
+                reference_image_base64, reference_strategy = await run_image_op(
+                    resolve_product_reference_image,
                     reference_image_base64,
                     item.get("bounding_box"),
                     float(item.get("confidence") or 0.0),
@@ -1112,6 +1200,7 @@ class SocialImportPipelineService:
                     },
                 )
 
+                unused[OperationType.GENERATION] -= 1
                 try:
                     generated = await generation_agent.generate_product_image(
                         item_description=item_description,
@@ -1222,25 +1311,7 @@ class SocialImportPipelineService:
                     for item in raw_items
                     if item.get("temp_id") not in generated_temp_ids
                 ]
-                unused_generation = len(remainder)
-                if unused_generation > 0:
-                    try:
-                        await AISettingsService.release_usage(
-                            user_id=self.user_id,
-                            operation_type=OperationType.GENERATION,
-                            db=self.db,
-                            count=unused_generation,
-                        )
-                    except Exception as release_err:
-                        logger.warning(
-                            "Failed to release generation reservation after capacity pause",
-                            extra={
-                                "job_id": job_id,
-                                "photo_id": photo_id,
-                                "unused": unused_generation,
-                                "error": str(release_err),
-                            },
-                        )
+                unused[OperationType.GENERATION] = len(remainder)
                 await self._store_pending_extraction(
                     job_id=job_id,
                     photo_id=photo_id,
@@ -1309,7 +1380,10 @@ class SocialImportPipelineService:
                     event_type,
                     {"job_id": job_id, "photo": updated_photo},
                 )
-            await self._sync_job_counters(job_id)
+            # The photo is delivered: nothing below may fail it.
+            await self._best_effort(
+                "sync the counters", job_id, self._sync_job_counters(job_id)
+            )
             # A4-01: real progress resets the capacity backoff budget so a
             # later outage starts fresh instead of inheriting old attempts.
             await self._clear_capacity_retry_state(job_id)
@@ -1339,22 +1413,8 @@ class SocialImportPipelineService:
                         "retry_after_seconds": retry_after,
                     },
                 )
-                if extraction_reserved:
-                    try:
-                        await AISettingsService.release_usage(
-                            user_id=self.user_id,
-                            operation_type=OperationType.EXTRACTION,
-                            db=self.db,
-                        )
-                    except Exception as release_err:
-                        logger.warning(
-                            "Failed to release extraction reservation after capacity exhaustion",
-                            extra={
-                                "job_id": job_id,
-                                "photo_id": photo_id,
-                                "error": str(release_err),
-                            },
-                        )
+                if OperationType.EXTRACTION in reserved_on:
+                    unused[OperationType.EXTRACTION] = 1
                 await SocialImportJobStore.update_photo(
                     self.db,
                     job_id=job_id,
@@ -1367,28 +1427,7 @@ class SocialImportPipelineService:
                 )
                 await self._sync_job_counters(job_id)
                 return
-            # The extraction reservation was never consumed by a provider
-            # call (fetch/setup failed before the VLM ran): give the slot back
-            # so the failure cannot silently consume the daily extraction
-            # budget. Best-effort: a failed release must not mask the original
-            # error.
-            if extraction_reserved and not extraction_attempted:
-                try:
-                    await AISettingsService.release_usage(
-                        user_id=self.user_id,
-                        operation_type=OperationType.EXTRACTION,
-                        db=self.db,
-                    )
-                except Exception as release_err:
-                    logger.warning(
-                        "Failed to release un-consumed extraction reservation",
-                        extra={
-                            "job_id": job_id,
-                            "photo_id": photo_id,
-                            "error": str(release_err),
-                        },
-                    )
-            await SocialImportJobStore.update_photo(
+            failed = await SocialImportJobStore.update_photo(
                 self.db,
                 job_id=job_id,
                 user_id=self.user_id,
@@ -1398,7 +1437,17 @@ class SocialImportPipelineService:
                     "error_message": str(e),
                     "processing_completed_at": utcnow_iso(),
                 },
+                only_statuses=(SocialImportPhotoStatus.PROCESSING,),
             )
+            if failed is None:
+                # Delivered before the error; the user may even have reviewed it.
+                logger.warning(
+                    "Error after a social import photo was delivered",
+                    job_id=job_id,
+                    photo_id=photo_id,
+                    error=str(e)[:300],
+                )
+                return
             await self._publish_event(
                 job_id,
                 "photo_failed",
@@ -1414,10 +1463,30 @@ class SocialImportPipelineService:
             await self._sync_job_counters(job_id)
         finally:
             if unsaved_paths:
-                await StorageService.cleanup_temp_images(self.db, unsaved_paths)
+                await self._best_effort(
+                    "delete undelivered images",
+                    job_id,
+                    StorageService.cleanup_temp_images(self.db, unsaved_paths),
+                )
+            for operation, count in unused.items():
+                # The release lowers today's counter, so a reservation made
+                # before midnight UTC must not be returned after it.
+                if count > 0 and reserved_on[operation] == utc_today():
+                    await self._best_effort(
+                        f"release unused {operation.value} quota",
+                        job_id,
+                        AISettingsService.release_usage(
+                            user_id=self.user_id,
+                            operation_type=operation,
+                            db=self.db,
+                            count=count,
+                        ),
+                    )
 
-    async def _require_reviewable(self, job_id: str, photo_id: str, action: str) -> None:
-        """Raise unless the user may still approve or reject the photo.
+    async def _require_reviewable(
+        self, job_id: str, photo_id: str, action: str
+    ) -> Dict[str, Any]:
+        """The photo, if the user may still approve or reject it; raises otherwise.
 
         Reviewing a photo that is still processing would be overwritten by its
         result, and rejecting an approved one would discard saved items. A
@@ -1431,90 +1500,34 @@ class SocialImportPipelineService:
         )
         if not photo:
             raise SocialImportPhotoNotFoundError(photo_id)
-        if photo.get("status") not in {
-            SocialImportPhotoStatus.AWAITING_REVIEW.value,
-            SocialImportPhotoStatus.BUFFERED_READY.value,
-        }:
+        if photo.get("status") not in {s.value for s in _REVIEWABLE_PHOTO_STATUSES}:
             raise SocialImportPhotoStateError(
                 f"Only photos awaiting review can be {action}"
             )
-        job = await SocialImportJobStore.get_job(
-            self.db, job_id=job_id, user_id=self.user_id
-        )
-        if job and job.get("status") == SocialImportJobStatus.CANCELLED.value:
+        if await self._is_cancelled(job_id):
             raise SocialImportPhotoStateError("This import was cancelled")
+        return photo
 
     async def approve_photo(self, job_id: str, photo_id: str) -> Dict[str, Any]:
         async with self._job_lock(job_id):
-            await self._require_reviewable(job_id, photo_id, "approved")
-            items = await SocialImportJobStore.list_items_for_photo(
-                self.db,
-                job_id=job_id,
-                photo_id=photo_id,
-                user_id=self.user_id,
-            )
-            saved_count = 0
-            saved_items: List[Dict[str, Any]] = []
-            for item in items:
-                if item.get("status") in {
-                    SocialImportItemStatus.FAILED.value,
-                    SocialImportItemStatus.DISCARDED.value,
-                    SocialImportItemStatus.SAVED.value,
-                }:
-                    continue
-                try:
-                    saved_item_id = await self._save_item_from_social_item(item)
-                except Exception as save_error:
-                    logger.warning(
-                        "Failed to save approved social import item",
-                        job_id=job_id,
-                        photo_id=photo_id,
-                        item_id=item.get("id"),
-                        user_id=self.user_id,
-                        error=str(save_error),
-                    )
-                    await SocialImportJobStore.update_item(
-                        self.db,
-                        job_id=job_id,
-                        photo_id=photo_id,
-                        item_id=item["id"],
-                        user_id=self.user_id,
-                        updates={
-                            "status": SocialImportItemStatus.FAILED.value,
-                            "generation_error": f"Save failed: {save_error}",
-                        },
-                    )
-                    continue
-                if saved_item_id:
-                    saved_count += 1
-                    saved_items.append(
-                        {
-                            "id": saved_item_id,
-                            "category": item.get("category"),
-                        }
-                    )
-                    await SocialImportJobStore.update_item(
-                        self.db,
-                        job_id=job_id,
-                        photo_id=photo_id,
-                        item_id=item["id"],
-                        user_id=self.user_id,
-                        updates={
-                            "status": SocialImportItemStatus.SAVED.value,
-                            "saved_item_id": saved_item_id,
-                        },
-                    )
-
-            await SocialImportJobStore.update_photo(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-                photo_id=photo_id,
-                updates={
-                    "status": SocialImportPhotoStatus.APPROVED.value,
-                    "reviewed_at": utcnow_iso(),
-                },
-            )
+            photo = await self._require_reviewable(job_id, photo_id, "approved")
+            try:
+                await self._begin_saving(job_id, photo)
+                saved_items = await self._save_items(job_id, photo_id)
+                await self._end_saving(
+                    job_id, photo, status=SocialImportPhotoStatus.APPROVED
+                )
+            except BaseException:
+                # Also when the mark failed: it may be stored, its answer lost.
+                await self._best_effort(
+                    "end the approval", job_id, self._end_saving(job_id, photo)
+                )
+                raise
+            finally:
+                # A cancel on another instance left these images to us.
+                await self._best_effort(
+                    "clean up", job_id, self._clean_up_if_cancelled(job_id)
+                )
 
             await self._publish_event(
                 job_id,
@@ -1522,7 +1535,7 @@ class SocialImportPipelineService:
                 {
                     "job_id": job_id,
                     "photo_id": photo_id,
-                    "saved_count": saved_count,
+                    "saved_count": len(saved_items),
                 },
             )
 
@@ -1530,41 +1543,150 @@ class SocialImportPipelineService:
             await self._sync_job_counters(job_id)
 
         await self.schedule_job(self, job_id)
-        return {"saved_count": saved_count, "saved_items": saved_items}
+        return {"saved_count": len(saved_items), "saved_items": saved_items}
+
+    async def _begin_saving(self, job_id: str, photo: Dict[str, Any]) -> None:
+        """Mark the photo as being saved, unless the import was cancelled.
+
+        Mark first, then read the job; a cancel writes the job first, then reads
+        the marks. So at least one of the two sees the other.
+        """
+        marked = await SocialImportJobStore.update_photo(
+            self.db,
+            job_id=job_id,
+            user_id=self.user_id,
+            photo_id=photo["id"],
+            updates={
+                "metadata": {**(photo.get("metadata") or {}), SAVING_SINCE_KEY: utcnow_iso()}
+            },
+            only_statuses=_REVIEWABLE_PHOTO_STATUSES,
+        )
+        if marked is None:
+            raise SocialImportPhotoStateError("Only photos awaiting review can be approved")
+        if await self._is_cancelled(job_id):
+            raise SocialImportPhotoStateError("This import was cancelled")
+
+    async def _end_saving(
+        self,
+        job_id: str,
+        photo: Dict[str, Any],
+        status: Optional[SocialImportPhotoStatus] = None,
+    ) -> None:
+        """Take the mark of _begin_saving off, with the approval if it succeeded."""
+        updates: Dict[str, Any] = {
+            "metadata": {
+                key: value
+                for key, value in (photo.get("metadata") or {}).items()
+                if key != SAVING_SINCE_KEY
+            }
+        }
+        if status is not None:
+            updates.update(status=status.value, reviewed_at=utcnow_iso())
+        await SocialImportJobStore.update_photo(
+            self.db,
+            job_id=job_id,
+            user_id=self.user_id,
+            photo_id=photo["id"],
+            updates=updates,
+        )
+
+    async def _is_cancelled(self, job_id: str) -> bool:
+        job = await SocialImportJobStore.get_job(
+            self.db, job_id=job_id, user_id=self.user_id
+        )
+        return bool(job) and job.get("status") == SocialImportJobStatus.CANCELLED.value
+
+    async def _clean_up_if_cancelled(self, job_id: str) -> None:
+        if await self._is_cancelled(job_id):
+            await self._clean_up_ended_job(job_id)
+
+    async def _save_items(self, job_id: str, photo_id: str) -> List[Dict[str, Any]]:
+        """Put the photo's items that are up for review into the wardrobe."""
+        items = await SocialImportJobStore.list_items_for_photo(
+            self.db,
+            job_id=job_id,
+            photo_id=photo_id,
+            user_id=self.user_id,
+        )
+        saved_items: List[Dict[str, Any]] = []
+        for item in items:
+            if item.get("status") not in {s.value for s in _UNSAVED_ITEM_STATUSES}:
+                continue
+            row = {
+                "job_id": job_id,
+                "photo_id": photo_id,
+                "item_id": item["id"],
+                "user_id": self.user_id,
+            }
+            try:
+                saved_item_id = await self._save_item_from_social_item(item)
+            except Exception as save_error:
+                logger.warning(
+                    "Failed to save approved social import item",
+                    error=str(save_error),
+                    **row,
+                )
+                await SocialImportJobStore.update_item(
+                    self.db,
+                    **row,
+                    updates={
+                        "status": SocialImportItemStatus.FAILED.value,
+                        "generation_error": f"Save failed: {save_error}",
+                    },
+                    # Not if an approval on another instance has saved it.
+                    only_statuses=_UNSAVED_ITEM_STATUSES,
+                )
+                continue
+            if not saved_item_id:
+                continue
+            await SocialImportJobStore.update_item(
+                self.db,
+                **row,
+                updates={
+                    "status": SocialImportItemStatus.SAVED.value,
+                    "saved_item_id": saved_item_id,
+                },
+            )
+            saved_items.append({"id": saved_item_id, "category": item.get("category")})
+            # Only now: until SAVED is written, a new approval needs it.
+            await StorageService.cleanup_temp_images(
+                self.db, [item["generated_storage_path"]]
+            )
+        return saved_items
 
     async def reject_photo(self, job_id: str, photo_id: str) -> Dict[str, Any]:
         async with self._job_lock(job_id):
-            await self._require_reviewable(job_id, photo_id, "rejected")
+            photo = await self._require_reviewable(job_id, photo_id, "rejected")
+            if not is_being_saved(photo):
+                photo = await SocialImportJobStore.update_photo(
+                    self.db,
+                    job_id=job_id,
+                    user_id=self.user_id,
+                    photo_id=photo_id,
+                    updates={
+                        "status": SocialImportPhotoStatus.REJECTED.value,
+                        "reviewed_at": utcnow_iso(),
+                    },
+                    only_statuses=_REVIEWABLE_PHOTO_STATUSES,
+                )
+            # Rejected first, files second: an approval on another instance has
+            # either left its mark in the row by now or will find it rejected.
+            if photo is None or is_being_saved(photo):
+                raise SocialImportPhotoStateError("This photo is already being saved")
             items = await SocialImportJobStore.list_items_for_photo(
                 self.db,
                 job_id=job_id,
                 photo_id=photo_id,
                 user_id=self.user_id,
             )
-            temp_paths = [
-                item.get("generated_storage_path")
-                for item in items
-                if item.get("generated_storage_path")
-            ]
-            await StorageService.cleanup_temp_images(self.db, temp_paths)
-
-            await SocialImportJobStore.set_items_status_for_photo(
-                self.db,
-                job_id=job_id,
-                photo_id=photo_id,
-                user_id=self.user_id,
-                status=SocialImportItemStatus.DISCARDED,
+            await SocialImportJobStore.discard_items_for_photo(
+                self.db, job_id=job_id, photo_id=photo_id, user_id=self.user_id
             )
-
-            await SocialImportJobStore.update_photo(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-                photo_id=photo_id,
-                updates={
-                    "status": SocialImportPhotoStatus.REJECTED.value,
-                    "reviewed_at": utcnow_iso(),
-                },
+            source_path = (photo.get("metadata") or {}).get("source_image_storage_path")
+            await self._delete_images(
+                job_id,
+                [i["generated_storage_path"] for i in items if i.get("generated_storage_path")],
+                [source_path] if source_path else [],
             )
 
             await self._publish_event(
@@ -1586,16 +1708,33 @@ class SocialImportPipelineService:
         item_id: str,
         updates: Dict[str, Any],
     ) -> Optional[Dict[str, Any]]:
-        payload = dict(updates)
-        payload["status"] = SocialImportItemStatus.EDITED.value
-        return await SocialImportJobStore.update_item(
-            self.db,
-            job_id=job_id,
-            photo_id=photo_id,
-            item_id=item_id,
-            user_id=self.user_id,
-            updates=payload,
-        )
+        """Edit an item that is still up for review; None when there is none.
+
+        A saved or discarded item is final. A failed one has no image to save:
+        installed mobile apps let the user edit it, but it must stay failed.
+        """
+        async with self._job_lock(job_id):
+            for only_statuses, status in (
+                (_UNSAVED_ITEM_STATUSES, {"status": SocialImportItemStatus.EDITED.value}),
+                ((SocialImportItemStatus.FAILED,), {}),
+            ):
+                updated = await SocialImportJobStore.update_item(
+                    self.db,
+                    job_id=job_id,
+                    photo_id=photo_id,
+                    item_id=item_id,
+                    user_id=self.user_id,
+                    updates={**updates, **status},
+                    only_statuses=only_statuses,
+                )
+                if updated:
+                    return updated
+            items = await SocialImportJobStore.list_items_for_photo(
+                self.db, job_id=job_id, photo_id=photo_id, user_id=self.user_id
+            )
+        if any(item["id"] == item_id for item in items):
+            raise SocialImportPhotoStateError("This item can no longer be edited")
+        return None
 
     async def cancel_job(self, job_id: str) -> bool:
         """Cancel a live job; False when it had already finished.
@@ -1620,21 +1759,79 @@ class SocialImportPipelineService:
             )
             if not job:
                 raise SocialImportJobNotFoundError(job_id)
+            if job.get("status") == SocialImportJobStatus.CANCELLED.value:
+                # The first cancel may have died before its cleanup.
+                async with self._job_lock(job_id):
+                    await self._clean_up_cancelled_job(job_id)
             return False
         await self.cancel_scheduled_job(job_id)
         async with self._job_lock(job_id):
-            await self._cleanup_unsaved_temp_assets(job_id)
-            await SocialImportJobStore.delete_job_artifacts(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-            )
+            await self._clean_up_cancelled_job(job_id)
             await self._publish_event(
                 job_id,
                 "job_cancelled",
                 {"job_id": job_id},
             )
         return True
+
+    async def _clean_up_cancelled_job(self, job_id: str) -> None:
+        """Clean up, and once more if a photo was left to an approval that may
+        be dead. A live one cleans up itself when it ends."""
+
+        async def repeat_when_marks_expire() -> None:
+            photos = await SocialImportJobStore.list_photos(
+                self.db,
+                job_id=job_id,
+                user_id=self.user_id,
+                statuses=_REVIEWABLE_PHOTO_STATUSES,
+            )
+            if any(is_being_saved(photo) for photo in photos):
+                self._spawn_background(self._clean_up_after_dead_approval(job_id))
+
+        await self._clean_up_ended_job(job_id)
+        await self._best_effort(
+            "look for unfinished approvals", job_id, repeat_when_marks_expire()
+        )
+
+    async def _clean_up_after_dead_approval(self, job_id: str) -> None:
+        await asyncio.sleep(SAVING_TIMEOUT_SECONDS + 60)
+        async with self._job_lock(job_id):
+            await self._clean_up_ended_job(job_id)
+
+    async def _require_live_job(self, job_id: str) -> Dict[str, Any]:
+        """The job, unless it has ended. Hold the job lock to store credentials:
+        a cancel deletes them under it, after it has written its status."""
+        job = await SocialImportJobStore.get_job(
+            self.db, job_id=job_id, user_id=self.user_id
+        )
+        if not job:
+            raise SocialImportJobNotFoundError(job_id)
+        if job.get("status") in _TERMINAL_JOB_VALUES:
+            raise SocialImportError(
+                "Cannot accept authentication for a job in terminal state"
+            )
+        return job
+
+    async def _purge_credentials_after_expiry(self, job_id: str) -> None:
+        """Nobody ends an import that was abandoned at the sign-in step."""
+        await asyncio.sleep(max(5, settings.SOCIAL_IMPORT_AUTH_SESSION_TTL_MINUTES) * 60 + 60)
+        await self._delete_expired_credentials(job_id)
+
+    async def _delete_expired_credentials(self, job_id: str) -> None:
+        await self._best_effort(
+            "delete expired credentials",
+            job_id,
+            SocialAuthService.cleanup_expired_sessions(self.db),
+        )
+
+    async def store_account_choice(self, job_id: str, **session: Any) -> None:
+        """Keep the OAuth token while the user picks one of several accounts."""
+        async with self._job_lock(job_id):
+            await self._require_live_job(job_id)
+            await SocialAuthService.store_selection_pending_session(
+                self.db, job_id=job_id, user_id=self.user_id, **session
+            )
+            self._spawn_background(self._purge_credentials_after_expiry(job_id))
 
     async def accept_auth(
         self,
@@ -1644,19 +1841,8 @@ class SocialImportPipelineService:
     ) -> None:
         """Accept OAuth or scraper authentication and resume the job."""
         async with self._job_lock(job_id):
-            job = await SocialImportJobStore.get_job(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-            )
-            if not job:
-                raise SocialImportJobNotFoundError(job_id)
-
+            job = await self._require_live_job(job_id)
             job_status = job.get("status")
-            if job_status in _TERMINAL_JOB_VALUES:
-                raise SocialImportError(
-                    "Cannot accept authentication for a job in terminal state"
-                )
 
             if auth_type == "oauth":
                 await SocialAuthService.store_oauth_session(
@@ -1692,6 +1878,7 @@ class SocialImportPipelineService:
                     ds_user_id=existing_payload.get("ds_user_id"),
                 )
 
+            self._spawn_background(self._purge_credentials_after_expiry(job_id))
             if job_status != SocialImportJobStatus.AWAITING_AUTH.value:
                 # A discovery that is still running picks the session up
                 # before it would ask for one (see _signed_in_again).
@@ -1744,7 +1931,8 @@ class SocialImportPipelineService:
         ).get("encrypted_session_blob")
 
     async def _recover_stale_job_if_needed(self, job: Dict[str, Any]) -> bool:
-        """Recover a job left in `processing`/`discovering` by a dead process.
+        """Recover a job left in `processing`/`discovering` by a dead process,
+        or handed back by one that shut down (see ``_nobody_works_on``).
 
         Least-destructive option (documented): the job is NOT failed. Stuck
         photos are requeued to `queued` (they will be claimed and processed
@@ -1761,23 +1949,28 @@ class SocialImportPipelineService:
         }:
             return False
 
-        updated_at = job.get("updated_at")
-        parsed = parse_utc_datetime(updated_at)
-        if parsed is None:
-            return False
-        try:
-            age = (utcnow() - parsed).total_seconds()
-        except (TypeError, ValueError):
-            return False
-        if age < self.STALE_JOB_THRESHOLD_SECONDS:
+        parsed = parse_utc_datetime(job.get("updated_at"))
+        stale = (
+            parsed is not None
+            and (utcnow() - parsed).total_seconds() >= self.STALE_JOB_THRESHOLD_SECONDS
+        )
+        # First without the lock, which an approval may hold for a while.
+        if not stale and not await self._nobody_works_on(job):
             return False
 
         job_id = job["id"]
         async with self._job_lock(job_id):
             # A live run owns its photos, however slow its provider call is.
-            if self._has_live_run(job_id) or await self._waits_for_review(job):
+            if self._has_live_run(job_id):
                 return False
-            # Claim the job first. A refused write means the job went terminal, so
+            slots = await SocialImportJobStore.get_slots(
+                self.db, job_id=job_id, user_id=self.user_id
+            )
+            if await self._waits_for_review(job, slots):
+                return False
+            if not stale and slots["processing"]:
+                return False
+            # Claim the job first. A refused write means the job has moved on, so
             # no photo is requeued and nothing is rescheduled.
             claim_status = (
                 SocialImportJobStatus.PROCESSING.value
@@ -1789,13 +1982,15 @@ class SocialImportPipelineService:
                 job_id=job_id,
                 user_id=self.user_id,
                 updates={"status": claim_status},
-                exclude_statuses=TERMINAL_JOB_STATUSES,
+                exclude_statuses=set(SocialImportJobStatus)
+                - {SocialImportJobStatus(status)},
             )
             if claimed is None:
                 return False
             # Requeue photos stuck in `processing` so the next run claims them
-            # again instead of treating them as an in-flight slot forever.
-            stuck_photos = await SocialImportJobStore.list_photos(
+            # again instead of treating them as an in-flight slot forever. In a
+            # job that is not stale, another server has just claimed them.
+            stuck_photos = [] if not stale else await SocialImportJobStore.list_photos(
                 self.db,
                 job_id=job_id,
                 user_id=self.user_id,
@@ -1842,15 +2037,38 @@ class SocialImportPipelineService:
             await self.schedule_job(self, job_id)
             return True
 
-    async def _waits_for_review(self, job: Dict[str, Any]) -> bool:
+    async def _nobody_works_on(self, job: Dict[str, Any]) -> bool:
+        """Whether the job has work left, but no photo is being processed.
+
+        A run that was shut down leaves this behind. So does, for a moment, one
+        on another server between two photos; the claims then decide which of
+        the two goes on. Not a job that waits for its capacity retry.
+        """
+        if (
+            job.get("status") != SocialImportJobStatus.PROCESSING.value
+            or not job.get("discovery_completed")
+            or self._has_live_run(job["id"])
+            or "capacity_retry_attempts" in (job.get("metadata") or {})
+        ):
+            return False
+        slots = await SocialImportJobStore.get_slots(
+            self.db, job_id=job["id"], user_id=self.user_id
+        )
+        return not slots["processing"] and not await self._waits_for_review(job, slots)
+
+    async def _waits_for_review(
+        self, job: Dict[str, Any], slots: Dict[str, Optional[Dict[str, Any]]]
+    ) -> bool:
         """Whether only the user can move the job on: a photo awaits review and
         nothing behind it could be prepared meanwhile."""
-        scope = {"job_id": job["id"], "user_id": self.user_id}
-        slots = await SocialImportJobStore.get_slots(self.db, **scope)
         if not slots["awaiting"] or slots["processing"]:
             return False
         return bool(slots["buffered"]) or not await SocialImportJobStore.list_photos(
-            self.db, **scope, statuses=[SocialImportPhotoStatus.QUEUED], limit=1
+            self.db,
+            job_id=job["id"],
+            user_id=self.user_id,
+            statuses=[SocialImportPhotoStatus.QUEUED],
+            limit=1,
         )
 
     async def get_status(self, job_id: str) -> Dict[str, Any]:
@@ -1864,7 +2082,7 @@ class SocialImportPipelineService:
         # restarted process never resume on their own. get_status is the
         # recovery trigger (every SSE connect and poll lands here): stale
         # jobs get their stuck photos requeued and are re-scheduled from
-        # their pre-run state. run() itself re-drives whatever state it
+        # their pre-run state; one handed back by a shutdown goes on at once. run() itself re-drives whatever state it
         # finds, so once a run is scheduled the job recovers naturally.
         if await self._recover_stale_job_if_needed(job):
             job = await SocialImportJobStore.get_job(
@@ -2070,21 +2288,35 @@ class SocialImportPipelineService:
         )
 
     async def _try_resume_rate_limited_job(self, job_id: str) -> bool:
-        extraction_check = await AISettingsService.check_rate_limit(
-            user_id=self.user_id,
-            operation_type=OperationType.EXTRACTION,
-            db=self.db,
-            count=1,
-        )
-        generation_check = await AISettingsService.check_rate_limit(
-            user_id=self.user_id,
-            operation_type=OperationType.GENERATION,
-            db=self.db,
-            count=1,
-        )
-
-        if not extraction_check.get("allowed") or not generation_check.get("allowed"):
+        # Until the run has ended it is still putting the photo back.
+        if self._has_live_run(job_id):
             return False
+        # Resuming with less quota than the next photo needs would only pause the
+        # job again, on every status read.
+        queued = await SocialImportJobStore.list_photos(
+            self.db,
+            job_id=job_id,
+            user_id=self.user_id,
+            statuses=[SocialImportPhotoStatus.QUEUED],
+            limit=1,
+        )
+        metadata = (queued[0].get("metadata") if queued else None) or {}
+        extracted = (metadata.get(self._PENDING_EXTRACTION_KEY) or {}).get("items")
+        needed = {
+            OperationType.EXTRACTION: 0 if extracted else 1,
+            OperationType.GENERATION: len(extracted) if extracted else 1,
+        }
+        for operation, count in needed.items():
+            if not count:
+                continue
+            check = await AISettingsService.check_rate_limit(
+                user_id=self.user_id,
+                operation_type=operation,
+                db=self.db,
+                count=count,
+            )
+            if not check.get("allowed"):
+                return False
 
         updated = await SocialImportJobStore.update_job(
             self.db,
@@ -2094,7 +2326,9 @@ class SocialImportPipelineService:
                 "status": SocialImportJobStatus.PROCESSING.value,
                 "error_message": None,
             },
-            exclude_statuses=TERMINAL_JOB_STATUSES,
+            # Only one of two concurrent status reads may resume it.
+            exclude_statuses=set(SocialImportJobStatus)
+            - {SocialImportJobStatus.PAUSED_RATE_LIMITED},
         )
         if not updated:
             return False
@@ -2153,37 +2387,12 @@ class SocialImportPipelineService:
         if marked is None:
             # Terminal guard refused the write: keep artifacts, publish nothing.
             return
-        await self._cleanup_unsaved_temp_assets(job_id)
-        await SocialImportJobStore.delete_job_artifacts(
-            self.db,
-            job_id=job_id,
-            user_id=self.user_id,
-        )
+        await self._clean_up_ended_job(job_id)
         await self._publish_event(
             job_id,
             "job_completed",
             {"job_id": job_id, "status": SocialImportJobStatus.COMPLETED.value},
         )
-
-    async def _cleanup_unsaved_temp_assets(self, job_id: str) -> None:
-        photos = await SocialImportJobStore.list_photos(
-            self.db, job_id=job_id, user_id=self.user_id
-        )
-        temp_paths: List[str] = []
-        for photo in photos:
-            items = await SocialImportJobStore.list_items_for_photo(
-                self.db,
-                job_id=job_id,
-                photo_id=photo["id"],
-                user_id=self.user_id,
-            )
-            for item in items:
-                if item.get("status") != SocialImportItemStatus.SAVED.value:
-                    storage_path = item.get("generated_storage_path")
-                    if storage_path:
-                        temp_paths.append(storage_path)
-        if temp_paths:
-            await StorageService.cleanup_temp_images(self.db, temp_paths)
 
     async def _save_item_from_social_item(
         self, social_item: Dict[str, Any]
@@ -2192,14 +2401,20 @@ class SocialImportPipelineService:
         if not storage_path:
             return None
 
-        promoted = await StorageService.promote_temp_image_to_item(
+        # The wardrobe item takes the id of the import item, so an approval that
+        # is repeated after a failure finds what the first one saved.
+        item_id = social_item["id"]
+        if await self._has_image(item_id):
+            return item_id
+
+        promoted = await StorageService.copy_temp_image_to_item(
             db=self.db,
             user_id=self.user_id,
             temp_storage_path=storage_path,
             filename_hint=f"{social_item.get('temp_id') or 'generated'}.png",
         )
 
-        item_id = str(uuid.uuid4())
+        metadata = social_item.get("metadata") or {}
         now_iso = utcnow_iso()
         item_data = {
             "id": item_id,
@@ -2228,17 +2443,15 @@ class SocialImportPipelineService:
             "cost_per_wear": None,
             # Persist the source photo reference so re-generation, audit, and
             # UI can fetch the original garment photo later.
-            "source_image_url": social_item.get("source_image_url"),
-            "source_image_storage_path": social_item.get("source_image_storage_path"),
+            "source_image_url": metadata.get("source_image_url"),
+            "source_image_storage_path": metadata.get("source_image_storage_path"),
             "created_at": now_iso,
             "updated_at": now_iso,
             "is_deleted": False,
         }
 
-        await asyncio.to_thread(self.db.table("items").insert(item_data).execute)
-
         image_data = {
-            "id": str(uuid.uuid4()),
+            "id": str(uuid.uuid5(uuid.NAMESPACE_OID, f"{item_id}/image")),
             "item_id": item_id,
             "image_url": promoted["image_url"],
             "thumbnail_url": promoted["thumbnail_url"],
@@ -2248,8 +2461,10 @@ class SocialImportPipelineService:
             "height": None,
             "created_at": now_iso,
         }
-        await asyncio.to_thread(self.db.table("item_images").insert(image_data).execute)
+        await self._insert_item_with_image(item_data, image_data)
 
+        reserved_on = utc_today()
+        reserved = embedding_stored = False
         try:
             reserved = await AISettingsService.reserve_usage(
                 user_id=self.user_id,
@@ -2273,6 +2488,7 @@ class SocialImportPipelineService:
                             "name": item_data["name"],
                         },
                     )
+                    embedding_stored = True
         except Exception as e:
             logger.debug(
                 "Failed to generate or store embedding for imported item (best-effort, continuing)",
@@ -2280,8 +2496,43 @@ class SocialImportPipelineService:
                 item_id=item_id,
                 error=str(e)[:300],
             )
+        finally:
+            if reserved and not embedding_stored:
+                await release_embedding_reservation(
+                    self.user_id, self.db, reserved_on=reserved_on
+                )
 
         return item_id
+
+    async def _has_image(self, item_id: str) -> bool:
+        result = await asyncio.to_thread(
+            self.db.table("item_images").select("id").eq("item_id", item_id).limit(1).execute
+        )
+        return bool(result.data)
+
+    async def _insert_item_with_image(
+        self, item_data: Dict[str, Any], image_data: Dict[str, Any]
+    ) -> None:
+        """Insert both rows or neither. Never overwrites a row that is there."""
+        try:
+            for table, row in (("items", item_data), ("item_images", image_data)):
+                await asyncio.to_thread(
+                    self.db.table(table)
+                    .upsert(row, on_conflict="id", ignore_duplicates=True)
+                    .execute
+                )
+        except Exception:
+            if await self._has_image(item_data["id"]):
+                return  # Written; only the answer was lost.
+            await asyncio.to_thread(
+                self.db.table("items")
+                .delete()
+                .eq("id", item_data["id"])
+                .eq("user_id", self.user_id)
+                .execute
+            )
+            await StorageService.cleanup_temp_images(self.db, [image_data["storage_path"]])
+            raise
 
     @staticmethod
     def _suggest_item_name(item: Dict[str, Any]) -> str:

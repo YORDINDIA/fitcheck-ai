@@ -7,7 +7,9 @@ database; only the providers, storage and quota are fakes.
 from __future__ import annotations
 
 import asyncio
+import itertools
 from datetime import datetime, timedelta, timezone
+from weakref import WeakValueDictionary
 
 import pytest
 import pytest_asyncio
@@ -17,9 +19,10 @@ from hypothesis import strategies as st
 from app.core.exceptions import SocialImportPhotoStateError
 from app.models.social_import import SocialImportJobStatus, SocialImportPhotoStatus
 from app.services.social_auth_service import SocialAuthService
-from app.services.social_import_job_store import TERMINAL_JOB_STATUSES
+from app.services.social_import_job_store import TERMINAL_JOB_STATUSES, SocialImportJobStore
 from app.services.social_import_pipeline_service import SocialImportPipelineService
 from app.services.social_scraper_service import SocialScraperService
+from app.services.storage_service import StorageService
 
 from tests.utils.social_import_helpers import SocialWorld, make_discovery_result
 
@@ -67,9 +70,11 @@ async def test_cancel_stops_a_run_parked_in_a_provider_call(world):
     assert await in_time(service.cancel_job("job-1")) is True
 
     assert world.job["status"] == "cancelled"
+    assert world.photo(2)["status"] == _ACTIVE  # not offered to anyone again
     assert "job-1" not in SocialImportPipelineService._tasks
     assert world.generated and len(world.generated) == 1  # photo 1 only
-    assert world.temp == set()
+    assert world.temp == world.sources == set()
+    assert world.quota == {"extraction": 2, "generation": 1}
     assert world.rows("auth_sessions") == []
     assert world.events()[-1] == "job_cancelled"
 
@@ -109,24 +114,234 @@ async def test_two_approvals_of_one_photo_save_it_once(world):
 
 
 async def test_approval_while_the_run_is_ending_is_not_lost(world, monkeypatch):
-    """The run has decided there is nothing to do but has not finished. An
-    approval then frees a slot; the queued photo must still be processed."""
+    """The run has read that both review slots are full and is about to stop. An
+    approval frees one just then; the queued photo must still be processed."""
     service = world.service()
-    real_run = SocialImportPipelineService._run_once
-    runs = []
+    real_slots = SocialImportJobStore.get_slots
+    approvals = []
 
-    async def run_then_approve(self, job_id):
-        await real_run(self, job_id)
-        runs.append(job_id)
-        if len(runs) == 1:
-            assert world.photo(3)["status"] == "queued"
-            await world.service().approve_photo(job_id, "photo-1")
+    async def slots_then_pause(db, **scope):
+        slots = await real_slots(db, **scope)
+        run = asyncio.current_task() is SocialImportPipelineService._tasks.get("job-1")
+        if run and slots["awaiting"] and slots["buffered"] and not approvals:
+            approvals.append(
+                asyncio.create_task(world.service().approve_photo("job-1", "photo-1"))
+            )
+            await asyncio.sleep(0.05)
+        return slots
 
-    monkeypatch.setattr(SocialImportPipelineService, "_run_once", run_then_approve)
+    monkeypatch.setattr(SocialImportJobStore, "get_slots", staticmethod(slots_then_pause))
     await service.schedule_job(service, "job-1")
 
     await world.until(lambda: world.photo(3)["status"] == "buffered_ready")
+    assert (await approvals[0])["saved_count"] == 1
     assert world.extracted == [f"https://ig/{n}.jpg" for n in (1, 2, 3)]
+
+
+async def test_a_photo_is_announced_before_it_can_be_reviewed(world, monkeypatch):
+    """The status is written before the event. A poll can show the photo in
+    between; reviewing it then must not put "ready" after "approved"."""
+    service = world.service()
+    real = SocialImportJobStore.get_photo_with_items
+    approvals = []
+
+    async def pause_after_the_status_write(db, **kwargs):
+        if not approvals:
+            approvals.append(
+                asyncio.create_task(world.service().approve_photo("job-1", "photo-1"))
+            )
+            await asyncio.sleep(0.05)
+        return await real(db, **kwargs)
+
+    monkeypatch.setattr(
+        SocialImportJobStore, "get_photo_with_items", staticmethod(pause_after_the_status_write)
+    )
+    await service.schedule_job(service, "job-1")
+    await world.until(lambda: approvals and approvals[0].done())
+    await world.drained()
+
+    events = [
+        e["event_type"]
+        for e in world.rows("events")
+        if (e["payload"].get("photo") or {}).get("id") == "photo-1"
+        or (e["event_type"], e["payload"].get("photo_id")) == ("photo_approved", "photo-1")
+    ]
+    assert events == ["photo_ready_for_review", "photo_approved"]
+
+
+async def test_cancel_returns_only_after_the_run_has_stopped_writing(world, monkeypatch):
+    """The upload runs in a worker thread that cancelling the task cannot stop."""
+    uploading = asyncio.Event()
+    real_upload = StorageService.upload_temp_generated_image
+
+    async def slow_upload(**kwargs):
+        uploading.set()
+        await asyncio.sleep(0.1)
+        return await real_upload(**kwargs)
+
+    monkeypatch.setattr(StorageService, "upload_temp_generated_image", staticmethod(slow_upload))
+    service = world.service()
+    await service.schedule_job(service, "job-1")
+    run = SocialImportPipelineService._tasks["job-1"]
+    await in_time(uploading.wait())
+
+    assert await in_time(service.cancel_job("job-1")) is True
+
+    assert run.done()
+    assert world.temp == world.sources == set()
+    assert world.events()[-1] == "job_cancelled"
+
+
+@pytest.mark.parametrize("age_minutes, takes_over", [(1, False), (11, True), (None, True)])
+async def test_only_an_abandoned_photo_is_taken_over(world, age_minutes, takes_over):
+    """Two instances share the job while a deploy overlaps them. The other one is
+    still working on photo 2 when the user approves photo 1 here."""
+    world.photo(1)["status"] = _REVIEW
+    world.photo(2)["status"] = _ACTIVE
+    world.photo(2)["processing_started_at"] = (
+        None
+        if age_minutes is None
+        else (datetime.now(timezone.utc) - timedelta(minutes=age_minutes)).isoformat()
+    )
+    world.add_items(1)
+
+    await world.service().approve_photo("job-1", "photo-1")
+    await world.drained()
+
+    assert ("https://ig/2.jpg" in world.extracted) is takes_over
+    if not takes_over:
+        assert world.extracted == []
+
+
+@pytest.mark.parametrize("during", ["extraction", "claim"])
+async def test_a_shutdown_hands_the_photo_to_the_next_server(world, monkeypatch, during):
+    """A deploy cancels the run, not the import."""
+    if during == "extraction":
+        await _park_on(world, 2)
+    else:
+        real_claim = SocialImportJobStore.claim_next_queued_photo
+        claiming = asyncio.Event()
+
+        async def slow_claim(db, **scope):
+            if world.photo(1)["status"] != _REVIEW:
+                return await real_claim(db, **scope)
+            row = await real_claim(db, **scope)
+            claiming.set()
+            await asyncio.sleep(0.02)
+            return row
+
+        monkeypatch.setattr(
+            SocialImportJobStore, "claim_next_queued_photo", staticmethod(slow_claim)
+        )
+        service = world.service()
+        await service.schedule_job(service, "job-1")
+        await in_time(claiming.wait())
+        monkeypatch.setattr(
+            SocialImportJobStore, "claim_next_queued_photo", staticmethod(real_claim)
+        )
+    run = SocialImportPipelineService._tasks.pop("job-1")
+    run.cancel()
+    await asyncio.wait({run})
+    assert run.cancelled()
+    assert world.photo(2)["status"] == "queued"
+    assert world.photo(2).get("processing_started_at") is None
+    assert world.job["status"] == "processing"
+
+    world.gates.clear()
+    await in_time(world.service().approve_photo("job-1", "photo-1"))
+    await world.drained()
+    assert world.photo(2)["status"] == _REVIEW
+
+
+class OtherServer(SocialImportPipelineService):
+    """The same code in another process: it shares the database, not the locks."""
+
+    _locks = WeakValueDictionary()
+    _tasks = {}
+
+
+@pytest.mark.parametrize("servers", [1, 2])
+async def test_a_handed_back_import_restarts_on_the_next_status_read(world, servers):
+    """Not only once the job row is 10 minutes old. Of two servers that are
+    polled at once, one gets each photo."""
+    await _park_on(world, 1)
+    run = SocialImportPipelineService._tasks.pop("job-1")
+    run.cancel()
+    await asyncio.wait({run})
+    world.gates.clear()
+    world.extracted.clear()
+    world.job["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    polled = (world.service(), OtherServer(user_id="user-1", db=world.db))[:servers]
+    await in_time(asyncio.gather(*(s.get_status("job-1") for s in polled)))
+    await world.drained()
+    await asyncio.gather(*OtherServer._tasks.values())
+
+    assert world.photo(1)["status"] == _REVIEW
+    assert len(world.extracted) == len(set(world.extracted)) >= 2
+    assert len(world.rows("items")) == len(world.extracted)
+
+
+async def test_a_status_read_does_not_cut_the_capacity_backoff_short(world):
+    """The retry is a sleeping timer, so no run is live meanwhile."""
+    world.job["metadata"] = {"capacity_retry_attempts": 1}
+    await world.service().get_status("job-1")
+    await world.drained()
+    assert world.extracted == []
+
+
+@pytest.mark.parametrize("status", list(SocialImportJobStatus))
+@pytest.mark.parametrize("discovered", [True, False])
+async def test_a_status_read_starts_a_run_exactly_when_nobody_can_be_at_work(
+    monkeypatch, status, discovered
+):
+    """Exhaustive: job status x first three photos, no live run here."""
+    started = []
+
+    async def schedule(cls, service, job_id):
+        started.append(job_id)
+
+    monkeypatch.setattr(SocialImportPipelineService, "schedule_job", classmethod(schedule))
+    monkeypatch.setattr(
+        SocialImportPipelineService, "_try_resume_rate_limited_job", _not_resumed
+    )
+    for photos in itertools.product((_REVIEW, _BUFFER, _QUEUED, _ACTIVE, _DONE), repeat=3):
+        started.clear()
+        world = SocialWorld(
+            monkeypatch,
+            statuses=dict(enumerate(photos, start=1)),
+            job={
+                "status": status.value,
+                "discovery_completed": discovered,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        await world.service().get_status("job-1")
+        work_left = _REVIEW not in photos or (_BUFFER not in photos and _QUEUED in photos)
+        expected = (
+            status is SocialImportJobStatus.PROCESSING
+            and discovered
+            and _ACTIVE not in photos
+            and work_left
+        )
+        assert bool(started) is expected, photos
+        assert [p["status"] for p in world.rows("photos")] == list(photos)
+
+
+async def _not_resumed(self, job_id):
+    return False
+
+
+async def test_one_of_two_takers_gets_the_abandoned_photo(world):
+    world.photo(1).update(status=_ACTIVE, processing_started_at="2026-01-01T00:00:00+00:00")
+    seen = dict(world.photo(1))
+    takes = [
+        await SocialImportJobStore.take_over_photo(
+            world.db, photo=seen, user_id="user-1", started_before=datetime.now(timezone.utc)
+        )
+        for _ in range(2)
+    ]
+    assert [take is not None for take in takes] == [True, False]
 
 
 async def test_cancel_during_an_approval_keeps_what_was_saved(world, monkeypatch):
@@ -295,6 +510,48 @@ async def test_stale_recovery_only_restarts_interrupted_work(monkeypatch, photos
     assert any("interrupted" in m for m in messages) is recovers
 
 
+@pytest.mark.parametrize(
+    "event, when", [("pause", "checked"), ("claim", "checked"), ("claim", "recovering")]
+)
+async def test_a_recovery_leaves_alone_what_another_server_just_did(
+    world, monkeypatch, event, when
+):
+    """The other server acts after the check that found nobody at work, or even
+    after the second check under the lock."""
+    world.job["updated_at"] = datetime.now(timezone.utc).isoformat()
+    service = world.service()
+    owner, name = {
+        "checked": (service, "_nobody_works_on"), "recovering": (SocialImportJobStore, "update_job")
+    }[when]
+    real = getattr(owner, name)
+    acted = []
+
+    async def with_the_other_server(*args, **kwargs):
+        found = await real(*args, **kwargs)
+        if not acted:
+            acted.append(found)
+            if event == "pause":
+                world.job["status"] = "paused_rate_limited"
+            else:
+                await SocialImportJobStore.claim_next_queued_photo(
+                    world.db, job_id="job-1", user_id="user-1"
+                )
+        return found
+
+    monkeypatch.setattr(owner, name, with_the_other_server)
+    recovered = await service._recover_stale_job_if_needed(dict(world.job))
+    await world.drained()
+
+    assert acted[0]  # it would have recovered the job
+    assert recovered is (when == "recovering")
+    if event == "pause":
+        assert world.job["status"] == "paused_rate_limited"
+    else:
+        assert world.photo(1)["status"] == _ACTIVE
+        assert world.photo(1).get("error_message") is None
+    assert world.extracted == []
+
+
 @pytest.mark.parametrize("start", list(SocialImportJobStatus))
 async def test_exhaustive_job_transitions(monkeypatch, start):
     """Every status against every event: finished jobs never change, and each
@@ -326,7 +583,7 @@ async def test_exhaustive_job_transitions(monkeypatch, start):
         "cancel": lambda: SocialImportJobStatus.CANCELLED,
         "pause": lambda: paused,
         "auth": lambda: processing if start is awaiting else start,
-        "resume": lambda: processing,
+        "resume": lambda: processing if start is paused else start,
         "complete": lambda: SocialImportJobStatus.COMPLETED,
     }
 
@@ -425,6 +682,12 @@ async def test_any_interleaving_processes_and_saves_each_photo_once(photos, step
         approved = sum(1 for s in final.values() if s == "approved")
         assert len(world.saved) == len(world.db._rows_for("items")) == approved
         assert world.temp == set()
+        assert world.sources == {
+            f"sources/{k.split('-')[1]}.jpg" for k, s in final.items() if s == "approved"
+        }
+        # Charged for exactly the provider calls that were started.
+        assert world.quota.get("extraction", 0) == len(world.extracted)
+        assert world.quota.get("generation", 0) == len(world.generated)
         assert world.events("job_completed", "job_cancelled", "job_failed") == [
             "job_cancelled" if cancelled else "job_completed"
         ]

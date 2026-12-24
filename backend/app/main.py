@@ -460,8 +460,24 @@ async def _init_pinecone_in_thread() -> None:
         logging.getLogger(__name__).warning(f"Pinecone index initialization failed: {e}")
 
 
+async def _delete_expired_social_credentials() -> None:
+    """Remove social import logins that nothing else will.
+
+    Versions before 2026-12 kept them when an import failed, and a restart
+    loses the timers that delete those of an abandoned sign-in.
+    """
+    import asyncio
+
+    from app.services.social_auth_service import SocialAuthService
+
+    db = await asyncio.to_thread(SupabaseDB.get_service_client)
+    deleted = await SocialAuthService.cleanup_expired_sessions(db)
+    if deleted:
+        logging.getLogger(__name__).info(f"Deleted {deleted} expired social import sessions")
+
+
 async def _background_startup(logger: logging.Logger) -> None:
-    """Schema + Pinecone after the server is already accepting traffic.
+    """Schema, Pinecone and credential cleanup after the server is already accepting traffic.
 
     Never raises: failures are logged so the create_task caller does not
     leave a "Task exception was never retrieved" on the event loop.
@@ -472,6 +488,7 @@ async def _background_startup(logger: logging.Logger) -> None:
         results = await asyncio.gather(
             _seed_schema_status_in_thread(),
             _init_pinecone_in_thread(),
+            _delete_expired_social_credentials(),
             return_exceptions=True,
         )
         for result in results:

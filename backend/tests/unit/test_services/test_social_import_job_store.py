@@ -779,24 +779,19 @@ async def test_update_item_returns_none_when_missing(fake_db):
 
 
 @pytest.mark.asyncio
-async def test_set_items_status_for_photo_updates_matching_rows(fake_db):
+async def test_discard_items_for_photo_leaves_saved_ones(fake_db):
     fake_db.rows["social_import_items"] = [
-        _item_row(id="item-1", photo_id="photo-1"),
-        _item_row(id="item-2", photo_id="photo-1"),
+        _item_row(id="item-1", photo_id="photo-1", status="generated"),
+        _item_row(id="item-2", photo_id="photo-1", status="saved"),
+        _item_row(id="item-3", photo_id="photo-2", status="generated"),
     ]
 
-    await SocialImportJobStore.set_items_status_for_photo(
-        fake_db,
-        job_id=JOB_ID,
-        photo_id="photo-1",
-        user_id=USER_ID,
-        status=SocialImportItemStatus.SAVED,
+    await SocialImportJobStore.discard_items_for_photo(
+        fake_db, job_id=JOB_ID, photo_id="photo-1", user_id=USER_ID
     )
 
-    assert len(fake_db.updates) == 1
-    payload = fake_db.updates[0][1]
-    assert payload["status"] == SocialImportItemStatus.SAVED.value
-    assert payload["updated_at"]
+    statuses = [row["status"] for row in fake_db.rows["social_import_items"]]
+    assert statuses == ["discarded", "saved", "generated"]
 
 
 # =============================================================================

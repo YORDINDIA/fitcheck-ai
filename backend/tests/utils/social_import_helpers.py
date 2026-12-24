@@ -9,6 +9,7 @@ once before this module existed).
 
 import asyncio
 import base64
+import collections
 import copy
 import itertools
 import threading
@@ -81,7 +82,7 @@ def make_discovery_result(**overrides):
 
 
 def make_service(user_id="user-1", db=None):
-    service = SocialImportPipelineService(user_id=user_id, db=db or SimpleNamespace())
+    service = SocialImportPipelineService(user_id=user_id, db=db or SocialDB())
     # Keep any accidentally-untouched sleeps instant rather than 60s+.
     service.CAPACITY_RETRY_DELAYS_SECONDS = (0,)
     return service
@@ -181,15 +182,35 @@ def patch_process_collaborators(monkeypatch, *, reserve=True, gen_reserve=True, 
 
 
 class _SocialBuilder(FakeBuilder):
-    """FakeBuilder plus what Postgres does for the social tables: generated
-    ids, upserts that keep the row's id, and results that are copies."""
+    """FakeBuilder plus what hosted Supabase does for the social tables:
+    generated ids, foreign keys to ``items``, upserts that keep the row's id, results that are copies and
+    never more than 1000 rows per response."""
 
     def execute(self):
         with self._db.guard:
             if self._mode == "insert":
                 payload = self._payload if isinstance(self._payload, list) else [self._payload]
                 self._payload = [self._with_id(row) for row in payload]
-            return copy.deepcopy(super().execute())
+            self._check_item_reference()
+            result = super().execute()
+            if self._mode == "delete" and self._table == "items":
+                gone = {row["id"] for row in result.data}
+                images = self._db._rows_for("item_images")
+                images[:] = [i for i in images if i["item_id"] not in gone]
+            self._db.rows_read[self._table] += len(result.data)
+            result.data = copy.deepcopy(result.data[:1000])
+            return result
+
+    def _check_item_reference(self):
+        """The foreign keys to ``items``."""
+        column = {
+            ("item_images", "insert"): "item_id",
+            ("social_import_items", "update"): "saved_item_id",
+        }.get((self._table, self._mode))
+        rows = self._payload if isinstance(self._payload, list) else [self._payload]
+        wanted = {row[column] for row in rows if row.get(column)} if column else set()
+        if wanted - {item["id"] for item in self._db._rows_for("items")}:
+            raise RuntimeError("violates foreign key constraint")
 
     def _with_id(self, row):
         if self._on_conflict:
@@ -205,6 +226,7 @@ class SocialDB(FakeDB):
         super().__init__(rows=rows)
         self.guard = threading.Lock()
         self.ids = itertools.count(1)
+        self.rows_read = collections.Counter()
 
     def table(self, name):
         return _SocialBuilder(self, name)
@@ -221,7 +243,7 @@ class SocialWorld:
     def __init__(self, monkeypatch, *, photos=3, items_per_photo=1, job=None, statuses=None):
         self.db = SocialDB(
             {
-                "social_import_jobs": [make_job(discovery_completed=True, **(job or {}))],
+                "social_import_jobs": [make_job(**{"discovery_completed": True, **(job or {})})],
                 "social_import_photos": [
                     make_photo(
                         id=f"photo-{n}",
@@ -243,6 +265,8 @@ class SocialWorld:
         self.temp = set()
         self.saved = []
         self.quota = {}
+        self.limits = {}
+        self.sources = set()
         self._install(monkeypatch)
 
     def service(self):
@@ -276,6 +300,15 @@ class SocialWorld:
                 }
             )
 
+    def add_source(self, n):
+        """Give photo ``n`` and its items their stored original."""
+        path = f"sources/{n}.jpg"
+        self.sources.add(path)
+        items = [i for i in self.rows("items") if i["photo_id"] == f"photo-{n}"]
+        for row in (self.photo(n), *items):
+            row["metadata"] = {"source_image_storage_path": path}
+        return path
+
     async def until(self, condition):
         async def _poll():
             while not condition():
@@ -290,8 +323,15 @@ class SocialWorld:
     def _install(self, monkeypatch):
         world = self
 
+        async def check(user_id, operation_type, db, count=1):
+            op = getattr(operation_type, "value", operation_type)
+            limit = world.limits.get(op, 10**6)
+            return {"allowed": world.quota.get(op, 0) + count <= limit}
+
         async def reserve(user_id, operation_type, db, count=1):
             op = getattr(operation_type, "value", operation_type)
+            if not (await check(user_id, operation_type, db, count))["allowed"]:
+                return False
             world.quota[op] = world.quota.get(op, 0) + count
             return True
 
@@ -328,7 +368,9 @@ class SocialWorld:
                 return SimpleNamespace(image_base64="aGVsbG8=")
 
         async def upload_source(db, user_id, file_data, extension):
-            return {"image_url": "https://src/1.jpg", "storage_path": "sources/1.jpg"}
+            name = file_data.decode().rsplit("/", 1)[-1]
+            world.sources.add(f"sources/{name}")
+            return {"image_url": f"https://src/{name}", "storage_path": f"sources/{name}"}
 
         async def upload_temp(db, user_id, file_data, source):
             path = f"temp/{next(world.db.ids)}"
@@ -339,16 +381,19 @@ class SocialWorld:
         async def cleanup_temp(db, paths):
             await asyncio.sleep(0)
             world.temp.difference_update(paths)
+            world.sources.difference_update(paths)
 
-        async def promote(db, user_id, temp_storage_path, filename_hint):
+        async def copy_temp(db, user_id, temp_storage_path, filename_hint):
             await asyncio.sleep(0)
-            world.temp.remove(temp_storage_path)
+            if temp_storage_path not in world.temp:
+                raise RuntimeError("NoSuchKey")
             world.saved.append(temp_storage_path)
             return {"image_url": "https://i", "thumbnail_url": "https://t", "storage_path": "items/x"}
 
         async def embed(item):
             return None
 
+        monkeypatch.setattr(AISettingsService, "check_rate_limit", staticmethod(check))
         monkeypatch.setattr(AISettingsService, "reserve_usage", staticmethod(reserve))
         monkeypatch.setattr(AISettingsService, "release_usage", staticmethod(release))
         monkeypatch.setattr(SocialScraperService, "fetch_photo_as_base64", staticmethod(fetch))
@@ -362,4 +407,4 @@ class SocialWorld:
         monkeypatch.setattr(StorageService, "upload_source_image", staticmethod(upload_source))
         monkeypatch.setattr(StorageService, "upload_temp_generated_image", staticmethod(upload_temp))
         monkeypatch.setattr(StorageService, "cleanup_temp_images", staticmethod(cleanup_temp))
-        monkeypatch.setattr(StorageService, "promote_temp_image_to_item", staticmethod(promote))
+        monkeypatch.setattr(StorageService, "copy_temp_image_to_item", staticmethod(copy_temp))

@@ -17,7 +17,7 @@ from sse_starlette.sse import EventSourceResponse
 from supabase import Client
 
 from app.core.config import settings
-from app.core.exceptions import SocialImportJobNotFoundError, ValidationError
+from app.core.exceptions import SocialImportError, SocialImportJobNotFoundError, ValidationError
 from app.core.logging_config import get_context_logger
 from app.api.v1.deps import get_active_user_id
 from app.db.connection import get_db
@@ -47,12 +47,27 @@ logger = get_context_logger(__name__)
 
 # Note the ``_completed`` spelling here: this stream's terminal names differ
 # from batch/photoshoot's ``job_complete``. Kept as-is to avoid a client break.
-_TERMINAL_SSE_EVENTS = {
-    "job_completed",
-    "job_failed",
-    "job_cancelled",
-    STREAM_OVERFLOW,
+_TERMINAL_STATUS_EVENTS = {
+    "completed": "job_completed",
+    "failed": "job_failed",
+    "cancelled": "job_cancelled",
 }
+_TERMINAL_SSE_EVENTS = {*_TERMINAL_STATUS_EVENTS.values(), STREAM_OVERFLOW}
+
+
+def _terminal_event(status_payload: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """The event that ends the stream of a finished job, or None while it runs."""
+    job_status = status_payload["status"]
+    if job_status not in _TERMINAL_STATUS_EVENTS:
+        return None
+    data = {
+        "job_id": status_payload["id"],
+        "status": job_status,
+        "timestamp": utcnow_iso(),
+    }
+    if job_status == "failed":
+        data["error"] = status_payload.get("error_message") or "Import failed"
+    return {"event": _TERMINAL_STATUS_EVENTS[job_status], "data": json.dumps(data)}
 
 
 def _service(user_id: str, db: Client) -> SocialImportPipelineService:
@@ -507,6 +522,15 @@ async def social_import_events(
                 }
                 if event["type"] in _TERMINAL_SSE_EVENTS:
                     return
+            # Compared by id, not by "<= last id": a slow insert can commit
+            # after a higher id was replayed and must still be sent.
+            replayed_ids = {event.get("id") for event in history}
+
+            # The client may already have seen the event that ended the job.
+            ended = _terminal_event(status_payload)
+            if ended:
+                yield ended
+                return
 
             while True:
                 try:
@@ -514,7 +538,9 @@ async def social_import_events(
                     # the byte budget tracks only buffered data.
                     event, event_size = await asyncio.wait_for(queue.get(), timeout=30)
                     note_consumed(queue, event_size)
-                    max_replayed_id = event.get("id") or max_replayed_id
+                    if event.get("id") is not None and event["id"] in replayed_ids:
+                        continue
+                    max_replayed_id = max(event.get("id") or 0, max_replayed_id or 0) or None
                     payload = {
                         "event": event["type"],
                         "data": json.dumps(event["data"]),
@@ -529,6 +555,10 @@ async def social_import_events(
                         break
                 except asyncio.TimeoutError:
                     status_payload = await _service(user_id, db).get_status(job_id)
+                    ended = _terminal_event(status_payload)
+                    if ended:
+                        yield ended
+                        return
                     heartbeat = {
                         "job_id": job_id,
                         "timestamp": utcnow_iso(),
@@ -659,6 +689,13 @@ async def social_oauth_callback(
 
     # Exchange code for token and resolve identity
     try:
+        # Checked before the exchange: a finished import would never delete
+        # the token stored for it.
+        job = await SocialImportJobStore.get_job(
+            db, job_id=job_id, user_id=state_payload.user_id
+        )
+        if job and job.get("status") in _TERMINAL_STATUS_EVENTS:
+            raise SocialImportError("This import has already ended. Please start a new one.")
         redirect_uri = str(request.url_for("social_oauth_callback"))
         token_payload = await SocialOAuthService.exchange_code_for_token(
             code=code,
@@ -713,10 +750,8 @@ async def social_oauth_callback(
             # token existed only in this frame's locals and nothing could bind
             # the user's selection to it (A4-28).
             try:
-                await SocialAuthService.store_selection_pending_session(
-                    db,
-                    job_id=job_id,
-                    user_id=state_payload.user_id,
+                await _service(state_payload.user_id, db).store_account_choice(
+                    job_id,
                     provider_access_token=token_payload["provider_access_token"],
                     provider_refresh_token=token_payload.get("provider_refresh_token"),
                     expires_at=token_payload.get("expires_at"),

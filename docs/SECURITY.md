@@ -1,7 +1,7 @@
 # Security
 
 Status: verified  
-Last updated: 2026-08-29
+Last updated: 2026-12-24
 
 ## Authentication and authorization
 
@@ -38,6 +38,16 @@ Details: `docs/references/mcp.md`. Security posture:
 - Never commit real keys. Use `*.env.example` for names only.
 - Production secrets via host env (not git).
 - User-provided AI keys encrypted at rest (`AI_ENCRYPTION_KEY`, settings service).
+- Social import credentials (`social_import_auth_sessions`: Instagram password or OAuth token, encrypted) are
+  deleted first when the import completes, fails or is cancelled, and are never stored for an import that has
+  ended. Rows of imports abandoned at the sign-in step expire after `SOCIAL_IMPORT_AUTH_SESSION_TTL_MINUTES`; a
+  timer deletes them then or, after a restart, the startup cleanup or the next import run of any user.
+- The original photos of a social import (`{user}/sources/`) are noted in the photo row's `metadata` and deleted
+  on reject, cancel, completion and failure, unless a wardrobe item uses them. A failed import keeps those of
+  photos that can still be approved.
+- Items cut from one photo share its original. It is deleted only when the `items` table shows that no other item
+  of the user has it (`StorageService.sources_no_item_uses`); if the table cannot be read, the file stays. Account
+  deletion removes everything.
 
 ## Input and output
 

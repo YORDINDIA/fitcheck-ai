@@ -318,7 +318,7 @@ class TestStoreScraperSession:
 
 
 # ---------------------------------------------------------------------------
-# get_active_session / delete_sessions / cleanup_expired_sessions
+# get_active_session / cleanup_expired_sessions
 # ---------------------------------------------------------------------------
 
 
@@ -378,21 +378,6 @@ class TestGetActiveSession:
 
         assert await SocialAuthService.get_active_session(fake_db, job_id="job-1", user_id="user-1") is None
         assert any(op == "gte" and col == "expires_at" for _t, op, col, _v in fake_db.filters)
-
-
-class TestDeleteSessions:
-    @pytest.mark.asyncio
-    async def test_deletes_only_matching_rows(self, fake_db):
-        fake_db.rows["social_import_auth_sessions"] = [
-            {"job_id": "job-1", "user_id": "user-1"},
-            {"job_id": "job-1", "user_id": "user-1"},
-            {"job_id": "job-1", "user_id": "user-2"},
-        ]
-
-        await SocialAuthService.delete_sessions(fake_db, job_id="job-1", user_id="user-1")
-
-        assert fake_db.rows["social_import_auth_sessions"] == [{"job_id": "job-1", "user_id": "user-2"}]
-        assert fake_db.ops_on("social_import_auth_sessions") == [("delete", None)]
 
 
 class TestCleanupExpiredSessions:

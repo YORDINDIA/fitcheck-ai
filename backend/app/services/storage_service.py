@@ -82,6 +82,8 @@ ALLOWED_IMAGE_EXTENSIONS = {
     # HEIC/TIFF); see _TRANSCODE_TO_WEBP_MIMES and _normalize_upload_bytes.
     '.heic', '.heif', '.bmp', '.tif', '.tiff',
 }
+# Hosted PostgREST returns at most this many rows per response.
+_ITEMS_PAGE_SIZE = 1000
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 
 # MIME types that are accepted at upload but NEVER stored as-is: they decode in
@@ -151,9 +153,9 @@ def _with_thumb_siblings(storage_paths: Iterable[str]) -> List[str]:
     """Return ``storage_paths`` in order, each followed by its ``_thumb`` sibling.
 
     Every path that leaves this service for a delete or a cleanup sweep must carry
-    its derived thumbnail, or the `_thumb` object orphans in the bucket (thumbs are
-    never DB-referenced, so nothing else will ever find it again). Shared by the
-    batch-delete and account-deletion paths so the two cannot drift.
+    its derived thumbnail, or the `_thumb` object orphans in the bucket (rows store
+    the key of the image, not of its thumbnail). Shared by the batch-delete and
+    account-deletion paths so the two cannot drift.
 
     Falsy paths are dropped and the result is deduped. Membership is tested against
     a set, not the output list: a heavy account carries thousands of paths and
@@ -760,6 +762,52 @@ class StorageService:
         prefix = f"users/{user_id}/"
         keys = await backend.list_keys(prefix=prefix)
         return [key for key in keys if is_owned_storage_key(key, user_id)]
+
+    @staticmethod
+    async def sources_no_item_uses(
+        db, user_id: str, paths: List[str], *, ignoring_item_ids: Iterable[str] = ()
+    ) -> List[str]:
+        """Those of ``paths`` that no item of the user has as its source photo.
+
+        Items cut from one photo share its file, so only the ``items`` table
+        can tell that a file is free. Raises when it cannot be read: the caller
+        must then keep the files.
+        """
+        if not paths:
+            return []
+        ignored = set(ignoring_item_ids)
+        used = set()
+        last_id = None
+        while True:
+
+            def read_page(d, after=last_id):
+                # By id, not by offset: an item deleted meanwhile would shift
+                # the pages and hide another one.
+                query = (
+                    d.table("items")
+                    .select("id,source_image_storage_path")
+                    .eq("user_id", user_id)
+                    .not_.is_("source_image_storage_path", "null")
+                )
+                if after is not None:
+                    query = query.gt("id", after)
+                return query.order("id").limit(_ITEMS_PAGE_SIZE).execute()
+
+            rows = (
+                await execute_with_reconnect(
+                    read_page,
+                    db,
+                    extra={"operation": "sources_no_item_uses", "user_id": user_id},
+                )
+            ).data or []
+            used.update(
+                key_from_path(row["source_image_storage_path"])
+                for row in rows
+                if str(row["id"]) not in ignored
+            )
+            if len(rows) < _ITEMS_PAGE_SIZE:
+                return [path for path in paths if key_from_path(path) not in used]
+            last_id = rows[-1]["id"]
 
     @staticmethod
     async def resolve_owned_storage_paths(
@@ -1576,8 +1624,10 @@ class StorageService:
     # Admin ops: temp-object inventory + cleanup (bounded scan)
     #
     # Temp previews live under the shared top-level ``tmp/`` folder
-    # (``tmp/{user_id}/{source}/...``, see upload_temp_generated_image) — they
-    # are never DB-referenced, so the only way to find them is a bucket scan.
+    # (``tmp/{user_id}/{source}/...``, see upload_temp_generated_image). Rows
+    # name some of them until the user has reviewed them (social_import_items,
+    # extraction_jobs, photoshoot_jobs); abandoned ones only a bucket scan finds.
+    # Being listed here does not mean that an object is unused.
     # ``scan_keys`` bounds the scan by page count so an admin call cannot walk
     # an unbounded bucket.
     # =========================================================================

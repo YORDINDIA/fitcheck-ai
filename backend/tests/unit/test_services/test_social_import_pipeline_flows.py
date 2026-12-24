@@ -43,6 +43,8 @@ from app.services.social_scraper_service import SocialScraperService
 from app.services.storage_service import StorageService
 
 from tests.utils.social_import_helpers import (
+    SocialDB,
+    SocialWorld,
     _async_value,
     _identity_photo,
     _noop_async,
@@ -780,62 +782,32 @@ async def test_discover_all_photos_auth_required_without_session_payload(monkeyp
 
 @pytest.mark.asyncio
 async def test_discover_all_photos_surfaces_discovery_failure(monkeypatch):
-    events = patch_event(monkeypatch)
-    updated = []
-
-    async def fake_get_job(db, *, job_id, user_id):
-        return make_job()
-
-    async def fake_set_job_status(*args, **kwargs):
-        return make_job()
-
-    async def fake_get_active_session(db, *, job_id, user_id):
-        return None
+    """The scraper reports network errors in the result metadata. After the
+    retries the job is FAILED with that message and stores no photos."""
+    world = SocialWorld(
+        monkeypatch, photos=0, job={"discovery_completed": False, "status": "created"}
+    )
+    attempts = []
 
     async def fake_discover(normalized_url, platform, auth_session, cursor):
+        attempts.append(cursor)
         return make_discovery_result(
-            photos=[],
             metadata={"error_type": "fetch_failure", "message": "network down"},
         )
 
-    async def fake_with_retry(coro, **kwargs):
-        # The real _discover converts metadata errors into raised exceptions;
-        # simulate the retry cycle completing with the failure surfaced in the
-        # result metadata so the post-retry FAILED path is exercised.
-        return make_discovery_result(
-            photos=[],
-            metadata={"error_type": "fetch_failure", "message": "network down"},
-        )
-
-    async def fake_update_job(db, *, job_id, user_id, updates, **kwargs):
-        updated.append(dict(updates))
-        return {"id": job_id}
-
-    patch_store(
-        monkeypatch,
-        get_job=fake_get_job,
-        set_job_status=fake_set_job_status,
-        update_job=fake_update_job,
-    )
-    monkeypatch.setattr(SocialAuthService, "get_active_session", staticmethod(fake_get_active_session))
     monkeypatch.setattr(
         SocialScraperService, "discover_profile_photos", staticmethod(fake_discover)
     )
-    monkeypatch.setattr(pipeline_mod, "with_retry", fake_with_retry)
-    monkeypatch.setattr(
-        SocialImportPipelineService, "_persist_scraper_session_from_payload",
-        lambda self, **kwargs: _noop(),
-    )
+    service = world.service()
+    service.DISCOVERY_RETRY_BASE_DELAY_SECONDS = 0
+    await service.run("job-1")
 
-    service = make_service()
-    await service._discover_all_photos("job-1")
-
-    fail_update = updated[-1]  # last write: the failure status after the live-job guard
-    assert fail_update["status"] == SocialImportJobStatus.FAILED.value
-    assert fail_update["error_message"] == "network down"
-    assert fail_update["metadata"]["discovery_failure"] is True
-    failed_events = [e for e in events if e["event_type"] == "job_failed"]
-    assert failed_events and failed_events[0]["payload"]["retryable"] is True
+    assert len(attempts) == service.DISCOVERY_RETRY_ATTEMPTS
+    assert world.job["status"] == SocialImportJobStatus.FAILED.value
+    assert "network down" in world.job["error_message"]
+    assert world.rows("photos") == []
+    [failed] = [e for e in world.rows("events") if e["event_type"] == "job_failed"]
+    assert "network down" in failed["payload"]["error"]
 
 
 @pytest.mark.asyncio
@@ -1283,6 +1255,7 @@ async def test_run_queue_processes_processing_slot(monkeypatch):
         get_slots=_async_value(
             {"awaiting": None, "buffered": None, "processing": make_photo()}
         ),
+        take_over_photo=_async_value(make_photo()),
         set_job_status=_async_value(make_job()),
     )
     service = make_service()
@@ -1322,7 +1295,7 @@ async def test_run_queue_promotes_buffered_photo(monkeypatch):
     events = patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append((photo_id, dict(updates)))
         return {"id": photo_id, **updates}
 
@@ -1525,7 +1498,7 @@ async def test_process_single_photo_rate_limit_blocks(monkeypatch):
     events = patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -1546,7 +1519,7 @@ async def test_process_single_photo_no_items_detected(monkeypatch):
     events = patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -1569,7 +1542,7 @@ async def test_process_single_photo_happy_path(monkeypatch):
     updated = []
     items_upserted = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -1606,8 +1579,10 @@ async def test_process_single_photo_happy_path(monkeypatch):
     assert items_upserted[0][0]["status"] == SocialImportItemStatus.GENERATED.value
     assert items_upserted[0][0]["generated_image_url"] == "https://gen"
     assert items_upserted[0][0]["source_image_url"] == "https://src"
-    assert updated[0]["status"] == SocialImportPhotoStatus.AWAITING_REVIEW.value
-    assert updated[0]["processing_completed_at"] is not None
+    delivered = updated[-1]
+    assert delivered["status"] == SocialImportPhotoStatus.AWAITING_REVIEW.value
+    assert delivered["processing_completed_at"] is not None
+    assert delivered["metadata"]["source_image_storage_path"] == "src-path"
     ready_events = [e for e in events if e["event_type"] == "photo_ready_for_review"]
     assert ready_events and ready_events[0]["payload"]["photo"]["id"] == "photo-1"
 
@@ -1617,7 +1592,7 @@ async def test_process_single_photo_buffered_when_awaiting_slot(monkeypatch):
     events = patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -1637,7 +1612,7 @@ async def test_process_single_photo_buffered_when_awaiting_slot(monkeypatch):
     monkeypatch.setattr(service, "_sync_job_counters", _noop_async)
     await service._process_single_photo("job-1", make_photo())
 
-    assert updated[0]["status"] == SocialImportPhotoStatus.BUFFERED_READY.value
+    assert updated[-1]["status"] == SocialImportPhotoStatus.BUFFERED_READY.value
     buffered_events = [e for e in events if e["event_type"] == "photo_buffered_ready"]
     assert buffered_events
 
@@ -1650,7 +1625,7 @@ async def test_process_single_photo_item_generation_failure(monkeypatch):
     async def fake_upsert_items(db, *, job_id, photo_id, user_id, items):
         items_upserted.append(items)
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         return {"id": photo_id, **updates}
 
     patch_store(
@@ -1689,7 +1664,7 @@ async def test_process_single_photo_capacity_exhaustion_sets_flag(monkeypatch):
     async def fake_upsert_items(db, *, job_id, photo_id, user_id, items):
         items_upserted.append(items)
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -1714,12 +1689,19 @@ async def test_process_single_photo_capacity_exhaustion_sets_flag(monkeypatch):
         raise QuotaError("quota")
 
     fake_generation.generate_product_image = _quota_generation
+    released = []
+
+    async def fake_release(user_id, operation_type, db, count=1):
+        released.append((operation_type.value, count))
+
+    monkeypatch.setattr(AISettingsService, "release_usage", staticmethod(fake_release))
 
     service = make_service()
     monkeypatch.setattr(service, "_sync_job_counters", _noop_async)
     await service._process_single_photo("job-1", make_photo())
 
     assert service._capacity_exhausted is True
+    assert released == [("generation", 1)]
     capacity_events = [e for e in events if e["event_type"] == "capacity_exhausted"]
     assert capacity_events
     assert capacity_events[0]["payload"]["error_kind"] == "upstream_quota"
@@ -1753,7 +1735,7 @@ async def test_capacity_pause_refunds_full_reservation_for_requeued_photo(monkey
     patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -1837,7 +1819,7 @@ async def test_capacity_pause_persists_generated_items_and_retries_only_remainde
     patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -1914,7 +1896,7 @@ async def test_capacity_pause_assigns_fallback_temp_id_before_remainder(monkeypa
     patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -1976,7 +1958,7 @@ async def test_process_single_photo_outer_failure_marks_photo_failed(monkeypatch
     events = patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -1992,7 +1974,7 @@ async def test_process_single_photo_outer_failure_marks_photo_failed(monkeypatch
 
     released = []
 
-    async def fake_release(user_id, operation_type, db):
+    async def fake_release(user_id, operation_type, db, count=1):
         released.append(operation_type)
 
     monkeypatch.setattr(AISettingsService, "reserve_usage", staticmethod(fake_reserve))
@@ -2015,7 +1997,7 @@ async def test_process_single_photo_release_failure_does_not_mask(monkeypatch):
     patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -2029,7 +2011,7 @@ async def test_process_single_photo_release_failure_does_not_mask(monkeypatch):
     async def fake_reserve(user_id, operation_type, db, count=1):
         return True
 
-    async def fake_release(user_id, operation_type, db):
+    async def fake_release(user_id, operation_type, db, count=1):
         raise RuntimeError("release failed too")
 
     monkeypatch.setattr(AISettingsService, "reserve_usage", staticmethod(fake_reserve))
@@ -2051,11 +2033,11 @@ async def test_process_single_photo_generation_reserve_blocked(monkeypatch):
     updated = []
     released = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
-    async def fake_release(user_id, operation_type, db):
+    async def fake_release(user_id, operation_type, db, count=1):
         released.append(operation_type)
 
     patch_store(
@@ -2096,7 +2078,7 @@ async def test_process_single_photo_reuses_pending_extraction(monkeypatch):
         reserves.append(operation_type)
         return True
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
@@ -2149,7 +2131,7 @@ async def test_process_single_photo_source_upload_failure_degrades(monkeypatch):
     async def fake_upsert_items(db, *, job_id, photo_id, user_id, items):
         items_upserted.append(items)
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         return {"id": photo_id, **updates}
 
     patch_store(
@@ -2184,7 +2166,7 @@ async def test_process_single_photo_reference_fetch_failure_degrades(monkeypatch
     async def fake_upsert_items(db, *, job_id, photo_id, user_id, items):
         return None
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         return {"id": photo_id, **updates}
 
     patch_store(
@@ -2294,13 +2276,19 @@ async def test_approve_photo_happy_path(monkeypatch):
         return make_photo(status=SocialImportPhotoStatus.AWAITING_REVIEW.value)
 
     async def fake_list_items(db, *, job_id, photo_id, user_id):
-        return [{"id": "i1", "status": SocialImportItemStatus.GENERATED.value}]
+        return [
+            {
+                "id": "i1",
+                "status": SocialImportItemStatus.GENERATED.value,
+                "generated_storage_path": "gen/1",
+            }
+        ]
 
     async def fake_update_item(db, *, job_id, photo_id, item_id, user_id, updates):
         update_item_calls.append((item_id, dict(updates)))
         return {"id": item_id, **updates}
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         return {"id": photo_id, **updates}
 
     async def fake_save(social_item):
@@ -2315,6 +2303,12 @@ async def test_approve_photo_happy_path(monkeypatch):
         update_item=fake_update_item,
         update_photo=fake_update_photo,
     )
+    cleaned = []
+
+    async def fake_cleanup(db, paths):
+        cleaned.extend(paths)
+
+    monkeypatch.setattr(StorageService, "cleanup_temp_images", staticmethod(fake_cleanup))
     service = make_service()
     monkeypatch.setattr(service, "_save_item_from_social_item", fake_save)
     monkeypatch.setattr(service, "_promote_buffered_if_available", _noop_async)
@@ -2327,6 +2321,7 @@ async def test_approve_photo_happy_path(monkeypatch):
 
     assert result == {"saved_count": 1, "saved_items": [{"id": "saved-item-1", "category": None}]}
     assert update_item_calls == [("i1", {"status": SocialImportItemStatus.SAVED.value, "saved_item_id": "saved-item-1"})]
+    assert cleaned == ["gen/1"]
     approved_events = [e for e in events if e["event_type"] == "photo_approved"]
     assert approved_events and approved_events[0]["payload"]["saved_count"] == 1
 
@@ -2345,48 +2340,18 @@ async def test_approve_photo_missing_photo_raises(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_reject_photo_happy_path(monkeypatch):
-    events = patch_event(monkeypatch)
-    cleaned = []
+    world = SocialWorld(monkeypatch, photos=1, statuses={1: "awaiting_review"})
+    world.add_items(1, count=2)
+    world.rows("items")[1]["generated_storage_path"] = None
+    world.add_source(1)
 
-    async def fake_get_photo(db, *, job_id, user_id, photo_id):
-        return make_photo(status=SocialImportPhotoStatus.AWAITING_REVIEW.value)
-
-    async def fake_list_items(db, *, job_id, photo_id, user_id):
-        return [
-            {"id": "i1", "generated_storage_path": "gen/path-1"},
-            {"id": "i2", "generated_storage_path": None},
-        ]
-
-    async def fake_cleanup(db, paths):
-        cleaned.append(paths)
-
-    async def fake_set_items(db, *, job_id, photo_id, user_id, status):
-        return None
-
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
-        return {"id": photo_id, **updates}
-
-    patch_store(
-        monkeypatch,
-        get_photo=fake_get_photo,
-        get_job=_async_value(make_job()),
-        list_items_for_photo=fake_list_items,
-        set_items_status_for_photo=fake_set_items,
-        update_photo=fake_update_photo,
-    )
-    monkeypatch.setattr(StorageService, "cleanup_temp_images", staticmethod(fake_cleanup))
-    service = make_service()
-    monkeypatch.setattr(service, "_promote_buffered_if_available", _noop_async)
-    monkeypatch.setattr(service, "_sync_job_counters", _noop_async)
-    monkeypatch.setattr(
-        SocialImportPipelineService, "schedule_job", classmethod(_noop_classmethod)
-    )
-
-    result = await service.reject_photo("job-1", "photo-1")
+    result = await world.service().reject_photo("job-1", "photo-1")
     assert result == {"rejected": True}
-    assert cleaned == [["gen/path-1"]]
-    rejected_events = [e for e in events if e["event_type"] == "photo_rejected"]
-    assert rejected_events
+    assert world.temp == {"temp/seed-1-1"} and world.sources == set()
+    assert {i["status"] for i in world.rows("items")} == {"discarded"}
+    assert world.photo(1)["status"] == "rejected"
+    assert world.events("photo_rejected") == ["photo_rejected"]
+    await world.drained()
 
 
 @pytest.mark.asyncio
@@ -2411,7 +2376,7 @@ async def test_reject_photo_not_awaiting_review_raises(monkeypatch):
 async def test_patch_item_marks_edited(monkeypatch):
     captured = {}
 
-    async def fake_update_item(db, *, job_id, photo_id, item_id, user_id, updates):
+    async def fake_update_item(db, *, job_id, photo_id, item_id, user_id, updates, only_statuses):
         captured["updates"] = dict(updates)
         return {"id": item_id, **updates}
 
@@ -2433,8 +2398,9 @@ async def test_cancel_job(monkeypatch):
         calls.append(("set_status", status, completed))
         return make_job(id=job_id, status=status.value)
 
-    async def fake_cleanup_assets(job_id):
+    async def fake_unsaved_paths(db, *, job_id, user_id, keep_reviewable=False):
         calls.append(("cleanup",))
+        return [], []
 
     async def fake_delete_artifacts(db, *, job_id, user_id):
         calls.append(("delete_artifacts",))
@@ -2446,9 +2412,9 @@ async def test_cancel_job(monkeypatch):
         monkeypatch,
         set_job_status=fake_set_job_status,
         delete_job_artifacts=fake_delete_artifacts,
+        list_unsaved_image_paths=fake_unsaved_paths,
     )
     service = make_service()
-    monkeypatch.setattr(service, "_cleanup_unsaved_temp_assets", fake_cleanup_assets)
     monkeypatch.setattr(
         SocialImportPipelineService, "cancel_scheduled_job", classmethod(fake_cancel_scheduled)
     )
@@ -2487,16 +2453,17 @@ def _guarded_job_status(monkeypatch, current_status):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("terminal", ["completed", "failed", "cancelled"])
 async def test_cancel_job_on_terminal_status_is_noop(monkeypatch, terminal):
-    """A cancel on a finished job must not overwrite status, clean up
-    artifacts, or publish job_cancelled."""
+    """A cancel on a finished job must not overwrite status or publish
+    job_cancelled. Only a cancelled job is cleaned up again."""
     events = patch_event(monkeypatch)
     cleanup_calls = []
     artifact_calls = []
     cancel_scheduled_calls = []
     state, fake_set_job_status = _guarded_job_status(monkeypatch, terminal)
 
-    async def fake_cleanup_assets(job_id):
+    async def fake_unsaved_paths(db, *, job_id, user_id, keep_reviewable=False):
         cleanup_calls.append(job_id)
+        return [], []
 
     async def fake_delete_artifacts(db, *, job_id, user_id):
         artifact_calls.append(job_id)
@@ -2508,10 +2475,10 @@ async def test_cancel_job_on_terminal_status_is_noop(monkeypatch, terminal):
         monkeypatch,
         set_job_status=fake_set_job_status,
         delete_job_artifacts=fake_delete_artifacts,
+        list_unsaved_image_paths=fake_unsaved_paths,
         get_job=_async_value(make_job(status=terminal)),
     )
     service = make_service()
-    monkeypatch.setattr(service, "_cleanup_unsaved_temp_assets", fake_cleanup_assets)
     monkeypatch.setattr(
         SocialImportPipelineService, "cancel_scheduled_job", classmethod(fake_cancel_scheduled)
     )
@@ -2522,8 +2489,9 @@ async def test_cancel_job_on_terminal_status_is_noop(monkeypatch, terminal):
     assert state["status"] == terminal
     assert state["writes"] == 0
     assert {s.value for s in state["exclude_seen"]} == {"completed", "cancelled", "failed"}
-    assert cleanup_calls == []
-    assert artifact_calls == []
+    again = ["job-1"] if terminal == "cancelled" else []
+    assert cleanup_calls == again
+    assert artifact_calls == again
     assert cancel_scheduled_calls == []
     assert [e for e in events if e["event_type"] == "job_cancelled"] == []
 
@@ -2537,8 +2505,9 @@ async def test_cancel_job_on_processing_still_cancels_and_cleans(monkeypatch):
         monkeypatch, SocialImportJobStatus.PROCESSING.value
     )
 
-    async def fake_cleanup_assets(job_id):
+    async def fake_unsaved_paths(db, *, job_id, user_id, keep_reviewable=False):
         cleanup_calls.append(job_id)
+        return [], []
 
     async def fake_delete_artifacts(db, *, job_id, user_id):
         artifact_calls.append(job_id)
@@ -2550,9 +2519,9 @@ async def test_cancel_job_on_processing_still_cancels_and_cleans(monkeypatch):
         monkeypatch,
         set_job_status=fake_set_job_status,
         delete_job_artifacts=fake_delete_artifacts,
+        list_unsaved_image_paths=fake_unsaved_paths,
     )
     service = make_service()
-    monkeypatch.setattr(service, "_cleanup_unsaved_temp_assets", fake_cleanup_assets)
     monkeypatch.setattr(
         SocialImportPipelineService, "cancel_scheduled_job", classmethod(fake_cancel_scheduled)
     )
@@ -2595,8 +2564,9 @@ async def test_late_pipeline_write_does_not_overwrite_cancelled(monkeypatch, lat
     cleanup_calls = []
     artifact_calls = []
 
-    async def fake_cleanup_assets(job_id):
+    async def fake_unsaved_paths(db, *, job_id, user_id, keep_reviewable=False):
         cleanup_calls.append(job_id)
+        return [], []
 
     async def fake_delete_artifacts(db, *, job_id, user_id):
         artifact_calls.append(job_id)
@@ -2605,11 +2575,11 @@ async def test_late_pipeline_write_does_not_overwrite_cancelled(monkeypatch, lat
         monkeypatch,
         set_job_status=fake_set_job_status,
         delete_job_artifacts=fake_delete_artifacts,
+        list_unsaved_image_paths=fake_unsaved_paths,
     )
     service = make_service()
     monkeypatch.setattr(service, "_sync_job_counters", _noop_async)
     monkeypatch.setattr(service, "_clear_capacity_retry_state", _noop_async)
-    monkeypatch.setattr(service, "_cleanup_unsaved_temp_assets", fake_cleanup_assets)
 
     if late_write == "complete":
         await service._complete_job("job-1")
@@ -2837,7 +2807,7 @@ async def test_recover_stale_job_requeues_stuck_photos_and_reschedules(monkeypat
     async def fake_list_photos(db, *, job_id, user_id, statuses=None, limit=None):
         return [{"id": "photo-stuck", "status": SocialImportPhotoStatus.PROCESSING.value}]
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated_photos.append((photo_id, dict(updates)))
         return {"id": photo_id, **updates}
 
@@ -2952,7 +2922,7 @@ async def test_recover_terminal_job_requeues_no_photos(monkeypatch, discovery_co
     async def fake_list_photos(db, *, job_id, user_id, statuses=None, limit=None):
         return [{"id": "photo-stuck", "status": SocialImportPhotoStatus.PROCESSING.value}]
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated_photos.append((photo_id, dict(updates)))
         return {"id": photo_id, **updates}
 
@@ -3058,7 +3028,7 @@ async def test_promote_buffered_promotes_and_publishes(monkeypatch):
     events = patch_event(monkeypatch)
     updated = []
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append((photo_id, dict(updates)))
         return {"id": photo_id, **updates}
 
@@ -3115,6 +3085,7 @@ async def test_try_resume_rate_limited_returns_false_when_blocked(monkeypatch):
         return {"allowed": operation_type == OperationType.GENERATION}
 
     monkeypatch.setattr(AISettingsService, "check_rate_limit", staticmethod(fake_check))
+    patch_store(monkeypatch, list_photos=_async_value([]))
     service = make_service()
     assert await service._try_resume_rate_limited_job("job-1") is False
 
@@ -3156,8 +3127,9 @@ async def test_complete_job(monkeypatch):
         calls.append(("set_status", status, completed))
         return make_job(id=job_id, status=status.value)
 
-    async def fake_cleanup_assets(job_id):
+    async def fake_unsaved_paths(db, *, job_id, user_id, keep_reviewable=False):
         calls.append(("cleanup",))
+        return [], []
 
     async def fake_delete_artifacts(db, *, job_id, user_id):
         calls.append(("delete_artifacts",))
@@ -3166,10 +3138,10 @@ async def test_complete_job(monkeypatch):
         monkeypatch,
         set_job_status=fake_set_job_status,
         delete_job_artifacts=fake_delete_artifacts,
+        list_unsaved_image_paths=fake_unsaved_paths,
     )
     service = make_service()
     monkeypatch.setattr(service, "_sync_job_counters", _noop_async)
-    monkeypatch.setattr(service, "_cleanup_unsaved_temp_assets", fake_cleanup_assets)
 
     await service._complete_job("job-1")
 
@@ -3181,51 +3153,26 @@ async def test_complete_job(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cleanup_unsaved_temp_assets_only_unsaved(monkeypatch):
-    cleaned = []
-
-    async def fake_list_photos(db, *, job_id, user_id):
-        return [{"id": "photo-1"}, {"id": "photo-2"}]
-
-    async def fake_list_items(db, *, job_id, photo_id, user_id):
-        if photo_id == "photo-1":
-            return [
-                {"status": SocialImportItemStatus.SAVED.value, "generated_storage_path": "saved/path"},
-                {"status": SocialImportItemStatus.GENERATED.value, "generated_storage_path": "temp/path-1"},
-            ]
-        return [{"status": SocialImportItemStatus.GENERATED.value, "generated_storage_path": "temp/path-2"}]
-
-    async def fake_cleanup(db, paths):
-        cleaned.append(paths)
-
-    patch_store(
-        monkeypatch,
-        list_photos=fake_list_photos,
-        list_items_for_photo=fake_list_items,
-    )
-    monkeypatch.setattr(StorageService, "cleanup_temp_images", staticmethod(fake_cleanup))
-    service = make_service()
-    await service._cleanup_unsaved_temp_assets("job-1")
-    assert cleaned == [["temp/path-1", "temp/path-2"]]
+async def test_clean_up_ended_job_only_unsaved(monkeypatch):
+    world = SocialWorld(monkeypatch, photos=2)
+    world.add_items(1, count=2)
+    world.add_items(2)
+    world.rows("items")[0]["status"] = SocialImportItemStatus.SAVED.value
+    await world.service()._clean_up_ended_job("job-1")
+    assert world.temp == {"temp/seed-1-0"}
 
 
 @pytest.mark.asyncio
-async def test_cleanup_unsaved_temp_assets_skips_when_none(monkeypatch):
+async def test_clean_up_ended_job_skips_when_none(monkeypatch):
+    world = SocialWorld(monkeypatch, photos=1)
+    world.add_items(1, status=SocialImportItemStatus.SAVED.value)
     cleaned = []
 
-    async def fake_list_photos(db, *, job_id, user_id):
-        return [{"id": "photo-1"}]
-
-    async def fake_list_items(db, *, job_id, photo_id, user_id):
-        return [{"status": SocialImportItemStatus.SAVED.value, "generated_storage_path": "saved"}]
-
     async def fake_cleanup(db, paths):
-        cleaned.append(paths)
+        cleaned.extend(paths)
 
-    patch_store(monkeypatch, list_photos=fake_list_photos, list_items_for_photo=fake_list_items)
     monkeypatch.setattr(StorageService, "cleanup_temp_images", staticmethod(fake_cleanup))
-    service = make_service()
-    await service._cleanup_unsaved_temp_assets("job-1")
+    await world.service()._clean_up_ended_job("job-1")
     assert cleaned == []
 
 
@@ -3242,28 +3189,11 @@ async def test_save_item_skips_without_storage_path(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_save_item_happy_path_with_embedding(monkeypatch):
-    db = SimpleNamespace(inserts=[])
-
-    class FakeTable:
-        def __init__(self, name, db):
-            self.name = name
-            self.db = db
-
-        def insert(self, row):
-            self.db.inserts.append((self.name, row))
-            return self
-
-        def execute(self):
-            return SimpleNamespace(data=[])
-
-    def fake_table(name):
-        return FakeTable(name, db)
-
-    db.table = fake_table
+    db = SocialDB()
 
     promoted = {"image_url": "https://i", "thumbnail_url": "https://t", "storage_path": "p"}
 
-    async def fake_promote(db, user_id, temp_storage_path, filename_hint):
+    async def fake_copy(db, user_id, temp_storage_path, filename_hint):
         return promoted
 
     async def fake_reserve(user_id, operation_type, db, count=1):
@@ -3278,7 +3208,7 @@ async def test_save_item_happy_path_with_embedding(monkeypatch):
         async def upsert_item(self, item_id, embedding, metadata):
             upserted.append((item_id, embedding, metadata))
 
-    monkeypatch.setattr(StorageService, "promote_temp_image_to_item", staticmethod(fake_promote))
+    monkeypatch.setattr(StorageService, "copy_temp_image_to_item", staticmethod(fake_copy))
     monkeypatch.setattr(AISettingsService, "reserve_usage", staticmethod(fake_reserve))
     monkeypatch.setattr(pipeline_mod.AIService, "generate_item_embedding", staticmethod(fake_embedding))
     monkeypatch.setattr(pipeline_mod, "get_vector_service", lambda: FakeVectorService())
@@ -3286,20 +3216,23 @@ async def test_save_item_happy_path_with_embedding(monkeypatch):
     service = make_service(db=db)
     item_id = await service._save_item_from_social_item(
         {
+            "id": "i1",
             "temp_id": "t1",
             "name": "Blue Shirt",
             "category": "tops",
             "colors": ["blue"],
             "generated_storage_path": "gen/path",
-            "source_image_url": "https://src",
-            "source_image_storage_path": "src/path",
+            "metadata": {
+                "source_image_url": "https://src",
+                "source_image_storage_path": "src/path",
+            },
         }
     )
 
     assert item_id
-    tables = [name for name, _ in db.inserts]
-    assert tables == ["items", "item_images"]
-    items_row = dict(db.inserts[0][1])
+    (items_row,) = db.rows["items"]
+    (image_row,) = db.rows["item_images"]
+    assert (items_row["id"], image_row["item_id"]) == ("i1", "i1")
     assert items_row["category"] == "tops"
     assert items_row["tags"] == ["social-import"]
     assert items_row["source_image_url"] == "https://src"
@@ -3309,27 +3242,9 @@ async def test_save_item_happy_path_with_embedding(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_save_item_embedding_failure_is_best_effort(monkeypatch):
-    db = SimpleNamespace()
-    db.inserts = []
+    db = SocialDB()
 
-    class FakeTable:
-        def __init__(self, name, db):
-            self.name = name
-            self.db = db
-
-        def insert(self, row):
-            self.db.inserts.append((self.name, row))
-            return self
-
-        def execute(self):
-            return SimpleNamespace(data=[])
-
-    def fake_table(name):
-        return FakeTable(name, db)
-
-    db.table = fake_table
-
-    async def fake_promote(db, user_id, temp_storage_path, filename_hint):
+    async def fake_copy(db, user_id, temp_storage_path, filename_hint):
         return {"image_url": "https://i", "thumbnail_url": "https://t", "storage_path": "p"}
 
     async def fake_reserve(user_id, operation_type, db, count=1):
@@ -3338,42 +3253,24 @@ async def test_save_item_embedding_failure_is_best_effort(monkeypatch):
     async def fake_embedding(data):
         raise RuntimeError("embedding provider down")
 
-    monkeypatch.setattr(StorageService, "promote_temp_image_to_item", staticmethod(fake_promote))
+    monkeypatch.setattr(StorageService, "copy_temp_image_to_item", staticmethod(fake_copy))
     monkeypatch.setattr(AISettingsService, "reserve_usage", staticmethod(fake_reserve))
     monkeypatch.setattr(pipeline_mod.AIService, "generate_item_embedding", staticmethod(fake_embedding))
 
     service = make_service(db=db)
     item_id = await service._save_item_from_social_item(
-        {"temp_id": "t1", "generated_storage_path": "gen/path"}
+        {"id": "i1", "temp_id": "t1", "generated_storage_path": "gen/path"}
     )
     # Item and image are still saved; embedding failure is swallowed.
-    assert item_id
-    assert [name for name, _ in db.inserts] == ["items", "item_images"]
+    assert item_id == "i1"
+    assert len(db.rows["items"]) == len(db.rows["item_images"]) == 1
 
 
 @pytest.mark.asyncio
 async def test_save_item_skips_embedding_when_not_reserved(monkeypatch):
-    db = SimpleNamespace()
-    db.inserts = []
+    db = SocialDB()
 
-    class FakeTable:
-        def __init__(self, name, db):
-            self.name = name
-            self.db = db
-
-        def insert(self, row):
-            db.inserts.append((self.name, row))
-            return self
-
-        def execute(self):
-            return SimpleNamespace(data=[])
-
-    def fake_table(name):
-        return FakeTable(name, db)
-
-    db.table = fake_table
-
-    async def fake_promote(db, user_id, temp_storage_path, filename_hint):
+    async def fake_copy(db, user_id, temp_storage_path, filename_hint):
         return {"image_url": "https://i", "thumbnail_url": "https://t", "storage_path": "p"}
 
     async def fake_reserve(user_id, operation_type, db, count=1):
@@ -3385,12 +3282,14 @@ async def test_save_item_skips_embedding_when_not_reserved(monkeypatch):
         called.append(True)
         return [1.0]
 
-    monkeypatch.setattr(StorageService, "promote_temp_image_to_item", staticmethod(fake_promote))
+    monkeypatch.setattr(StorageService, "copy_temp_image_to_item", staticmethod(fake_copy))
     monkeypatch.setattr(AISettingsService, "reserve_usage", staticmethod(fake_reserve))
     monkeypatch.setattr(pipeline_mod.AIService, "generate_item_embedding", staticmethod(fake_embedding))
 
     service = make_service(db=db)
-    assert await service._save_item_from_social_item({"generated_storage_path": "p"})
+    assert await service._save_item_from_social_item(
+        {"id": "i1", "generated_storage_path": "p"}
+    )
     assert called == []
 
 

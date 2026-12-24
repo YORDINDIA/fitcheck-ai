@@ -336,6 +336,33 @@ async def test_extract_single_image_capacity_recheck_skips_image():
 
 
 @pytest.mark.asyncio
+async def test_capacity_lost_during_the_upload_skips_the_call_and_the_source_photo():
+    """Another image exhausts the provider while this one is still uploading:
+    no doomed call, and the photo it just uploaded is not left behind."""
+    job = _make_job(["img-1"])
+    await _register(job)
+    agent = _make_extraction_agent([{"temp_id": "t1", "category": "tops"}])
+    service = BatchExtractionService(user_id="u1", db=None)
+
+    async def upload(image_id, image_base64):
+        service._extraction_capacity_exhausted = True
+        return {"image_url": "https://src", "storage_path": "u1/sources/1.jpg"}
+
+    with (
+        patch.object(service, "_persist_source_image", side_effect=upload),
+        patch(
+            "app.services.batch_extraction_service.StorageService.delete_image", AsyncMock()
+        ) as delete,
+    ):
+        result = await service._extract_single_image(job, "img-1", "b64", agent)
+
+    assert result == []
+    agent.extract_multiple_items.assert_not_awaited()
+    delete.assert_awaited_once_with(db=None, storage_path="u1/sources/1.jpg")
+    assert job.extraction_failed["img-1"].startswith("Skipped: AI service capacity exhausted")
+
+
+@pytest.mark.asyncio
 async def test_extract_single_image_skips_source_persist_without_bytes():
     """No source bytes means no storage upload; extraction still proceeds."""
     job = _make_job(["img-1"])

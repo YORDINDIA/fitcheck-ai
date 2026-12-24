@@ -167,8 +167,30 @@ Stripe, browser-E2E, mobile integration, or production-load behavior.
   `SERVER_BUSY`, never the user's own plan-limit code.
 - A social import run holds its per-job lock only while it reads and writes the review slots, never during a
   provider call, so approve, reject and sign-in return at once. Cancel writes `cancelled` and stops the run
-  before it waits for anything, then cleans up. Work scheduled while a run is ending makes that run start over.
-- Stale-import recovery (10 min without a write) skips jobs that have a live run or only wait for the user's review.
+  before it waits for anything, then cleans up. A run decides under
+  the lock that nothing is left to do and ends without waiting again, so an approval is never missed.
+- Two instances share an import while a deploy overlaps them. A photo in `processing` is taken over only when
+  it started more than 10 minutes ago, with a compare-and-set on its start time. After a crash, the photo that
+  was being processed therefore continues after up to 10 minutes. A graceful shutdown puts it back to `queued`,
+  and the next status read on any server goes on with the import at once: it starts a run when the import has work
+  left, no photo is in `processing` and no capacity retry is pending. An interrupted discovery waits the 10 minutes.
+- An approval can fail at any write and be repeated: the wardrobe item takes the id of the import item, rows that
+  exist are not overwritten, and the generated image is copied and deleted only after `saved` is written.
+- While it saves, an approval marks the photo (`metadata.saving_since`) and then reads the job status; a cancel
+  writes the status and then reads the marks. So of two instances one always sees the other: the approval stops, or
+  the cancel leaves the images to the approval, which cleans up when it ends. Reject answers 409 during a save. A
+  mark older than 10 minutes is ignored, and a cancel that met one cleans up again after that time (a timer in the
+  process: a restart in between loses it, and the images then stay until account deletion).
+- An import paused by the daily limit resumes on a status read only when the remaining quota covers the next
+  photo with all its items; otherwise each read would resume and pause it again.
+- A delivered import photo stays delivered: errors after that are logged, and `failed` is written only while the
+  photo is still `processing`.
+- Stale-import recovery (10 min without a write, or handed back as above) skips jobs that have a live run or only wait for the user's review.
+- Social import quota: a photo's unused reservation is returned once, when its processing ends for any reason
+  (including cancel), and only on the UTC day it was made. A generation call the provider answered stays
+  charged, even with an error; a capacity refusal is free because the retry reserves again.
+- The social import event stream ends with the job's terminal event when the job has finished, also on a
+  reconnect that has nothing left to replay.
 - Clear error JSON with codes for clients.
 - SSE event streams should not silently die without a terminal error/complete event when the server knows the job failed.
 - A retried write must be safe to replay: `execute_with_reconnect` only wraps reads, upserts on a client-minted PK, or idempotent RPCs (2026-09-17: replaying a plain insert 23505'd on `item_images_pkey`).

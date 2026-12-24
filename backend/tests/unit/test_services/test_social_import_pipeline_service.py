@@ -1,5 +1,7 @@
 import pytest
 
+import app.services.social_import_pipeline_service as pipeline_mod
+
 from app.core.exceptions import SocialImportError, SocialImportJobNotFoundError
 from app.services.ai_settings_service import AISettingsService
 from app.services.social_import_event_service import SocialImportEventService
@@ -152,6 +154,10 @@ async def test_try_resume_rate_limited_job_when_limits_reset(monkeypatch):
     monkeypatch.setattr(SocialImportEventService, "publish", staticmethod(fake_publish))
     monkeypatch.setattr(SocialImportPipelineService, "schedule_job", classmethod(fake_schedule_job))
 
+    async def fake_list_photos(db, **kwargs):  # noqa: ANN001
+        return []
+
+    monkeypatch.setattr(SocialImportJobStore, "list_photos", staticmethod(fake_list_photos))
     service = SocialImportPipelineService(user_id="user-1", db=object())
     resumed = await service._try_resume_rate_limited_job("job-1")
 
@@ -222,11 +228,11 @@ async def test_approve_photo_continues_when_one_item_save_fails(monkeypatch):
 
     async def fake_list_items_for_photo(db, *, job_id, photo_id, user_id):  # noqa: ANN001
         return [
-            {"id": "item-1", "status": "generated"},
-            {"id": "item-2", "status": "generated"},
+            {"id": "item-1", "status": "generated", "generated_storage_path": "gen/1"},
+            {"id": "item-2", "status": "generated", "generated_storage_path": "gen/2"},
         ]
 
-    async def fake_update_item(db, *, job_id, photo_id, item_id, user_id, updates):  # noqa: ANN001
+    async def fake_update_item(db, *, job_id, photo_id, item_id, user_id, updates, only_statuses=None):  # noqa: ANN001
         update_item_calls.append({"item_id": item_id, "updates": dict(updates)})
         return {"id": item_id, **updates}
 
@@ -257,6 +263,7 @@ async def test_approve_photo_continues_when_one_item_save_fails(monkeypatch):
     monkeypatch.setattr(service, "_promote_buffered_if_available", fake_noop)
     monkeypatch.setattr(service, "_sync_job_counters", fake_noop)
     monkeypatch.setattr(service, "_save_item_from_social_item", fake_save)
+    monkeypatch.setattr(pipeline_mod.StorageService, "cleanup_temp_images", staticmethod(fake_noop))
 
     result = await service.approve_photo("job-1", "photo-1")
 
