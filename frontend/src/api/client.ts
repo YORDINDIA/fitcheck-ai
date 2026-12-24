@@ -147,55 +147,76 @@ let refreshPromise: Promise<void> | null = null;
  */
 let failedRefreshToken: string | null = null;
 
-async function ensureFreshToken(): Promise<void> {
+/**
+ * Replace the stored token pair with a fresh one. The only refresh in the app:
+ * concurrent callers share one request, and tabs take turns (Web Locks) because
+ * they share one single-use refresh token.
+ */
+export function refreshTokens(): Promise<void> {
   const tokens = getTokens();
   if (failedRefreshToken && tokens?.refresh_token === failedRefreshToken) {
-    throw new Error('Token refresh already failed');
+    return Promise.reject(new Error('Token refresh already failed'));
   }
-  if (refreshPromise) return refreshPromise;
-
-  refreshPromise = (async () => {
-    try {
-      if (!tokens?.refresh_token) {
-        throw new Error('No refresh token available');
-      }
-
-      const response = await axios.post<{
-        data?: { access_token: string; refresh_token: string };
-        access_token?: string;
-        refresh_token?: string;
-      }>(
-        `${API_BASE_URL}${ENDPOINTS.AUTH.REFRESH}`,
-        { refresh_token: tokens.refresh_token },
-        { timeout: 15_000 }
-      );
-
-      const refreshed = response.data?.data || response.data;
-      if (!refreshed?.access_token || !refreshed?.refresh_token) {
-        throw new Error('Token refresh failed');
-      }
-
-      const newTokens: AuthTokens = {
-        access_token: refreshed.access_token,
-        refresh_token: refreshed.refresh_token,
-      };
-
-      failedRefreshToken = null;
-      setTokens(newTokens);
-    } catch (error) {
-      // Only a definitive server rejection of the token (rotated out,
-      // expired, revoked) is permanent; a network blip must stay retryable.
-      const status = (error as AxiosError)?.response?.status;
-      if (status === 401 || status === 400) {
-        failedRefreshToken = tokens?.refresh_token ?? null;
-      }
-      throw error;
-    } finally {
+  if (!refreshPromise) {
+    refreshPromise = inTabTurn(() => rotateTokens(tokens)).finally(() => {
       refreshPromise = null;
-    }
-  })();
-
+    });
+  }
   return refreshPromise;
+}
+
+async function inTabTurn(run: () => Promise<void>): Promise<void> {
+  if (navigator.locks) await navigator.locks.request('fitcheck-token-refresh', run);
+  else await run();
+}
+
+/** True when another tab or a new login has stored a different pair since `tokens` was read. */
+function wasReplaced(tokens: AuthTokens): boolean {
+  const current = getTokens();
+  return Boolean(current) && current?.refresh_token !== tokens.refresh_token;
+}
+
+async function rotateTokens(tokens: AuthTokens | null): Promise<void> {
+  if (!tokens?.refresh_token) {
+    throw new Error('No refresh token available');
+  }
+  if (wasReplaced(tokens)) return;
+
+  try {
+    const response = await axios.post<{
+      data?: { access_token: string; refresh_token: string };
+      access_token?: string;
+      refresh_token?: string;
+    }>(
+      `${API_BASE_URL}${ENDPOINTS.AUTH.REFRESH}`,
+      { refresh_token: tokens.refresh_token },
+      { timeout: 15_000 }
+    );
+
+    const refreshed = response.data?.data || response.data;
+    if (!refreshed?.access_token || !refreshed?.refresh_token) {
+      throw new Error('Token refresh failed');
+    }
+
+    failedRefreshToken = null;
+    if (wasReplaced(tokens)) return;
+    // Signing out while this was in flight must stay signed out.
+    if (!getTokens()) throw new Error('Signed out during token refresh');
+    setTokens({
+      access_token: refreshed.access_token,
+      refresh_token: refreshed.refresh_token,
+    });
+  } catch (error) {
+    // Only a definitive server rejection of the token (rotated out,
+    // expired, revoked) is permanent; a network blip must stay retryable.
+    const status = (error as AxiosError)?.response?.status;
+    if (status === 401 || status === 400) {
+      // Without Web Locks another tab can use this token first; its pair is good.
+      if (wasReplaced(tokens)) return;
+      failedRefreshToken = tokens.refresh_token;
+    }
+    throw error;
+  }
 }
 
 // ============================================================================
@@ -215,7 +236,7 @@ apiClient.interceptors.request.use(
     // Proactively refresh if the token is expired and this isn't an auth endpoint
     if (token && isTokenExpired(token) && !isAuthEndpoint(config.url)) {
       try {
-        await ensureFreshToken();
+        await refreshTokens();
         token = getAccessToken();
       } catch {
         // Refresh failed; attach the stale token and let the 401 handler deal with it
@@ -459,7 +480,7 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        await ensureFreshToken();
+        await refreshTokens();
 
         // Retry original request with fresh token
         const freshToken = getAccessToken();

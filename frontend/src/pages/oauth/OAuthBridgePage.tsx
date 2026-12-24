@@ -16,6 +16,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { getSupabase } from '@/lib/supabase';
 import { API_BASE_URL } from '@/lib/apiBaseUrl';
+import { getTokens } from '@/lib/auth';
 import { trackEvent } from '@/lib/analytics';
 import { useAuthStore } from '@/stores/authStore';
 import { useTranslation } from '@/i18n'
@@ -70,18 +71,17 @@ export default function OAuthBridgePage() {
           // app auth store even when the SDK has no persisted session.
         }
         if (!accessToken) {
-          const auth = useAuthStore.getState();
-          accessToken = auth.tokens?.access_token;
+          accessToken = getTokens()?.access_token;
           if (accessToken && tokenExpiresSoon(accessToken)) {
-            if (!auth.tokens?.refresh_token) {
+            if (!getTokens()?.refresh_token) {
               // The local token cannot meet the backend's exp requirement and
               // there is no credential to refresh it. Do not post it to the
               // bridge; send the user through the normal sign-in flow.
               accessToken = undefined;
             } else {
               try {
-                await auth.refreshToken();
-                accessToken = useAuthStore.getState().tokens?.access_token;
+                await useAuthStore.getState().refreshToken();
+                accessToken = getTokens()?.access_token;
               } catch {
                 // refreshToken clears invalid credentials. Continue to the
                 // sign-in prompt instead of showing an opaque bridge error.

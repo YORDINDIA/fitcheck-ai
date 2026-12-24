@@ -1,17 +1,18 @@
 /**
  * Authentication store using Zustand
- * Manages user authentication state, tokens, and auth actions
+ * Manages the signed-in user and auth actions. Tokens live in lib/auth only.
  */
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { toast } from '../components/ui/use-toast';
-import type { User, AuthTokens, AuthResponse } from '../types';
+import type { User, AuthResponse } from '../types';
 import * as authApi from '../api/auth';
 import { getCurrentUser } from '../api/users';
 import { getApiError } from '../lib/errors';
 import { logger } from '../lib/logger';
-import { resetForcedLogoutFlag, setTokens } from '../lib/auth';
+import { refreshTokens } from '../api/client';
+import { clearTokens, resetForcedLogoutFlag, restoreTokens, setTokens, type AuthTokens } from '../lib/auth';
 import { clearRequestCache, request } from '../lib/requestCache';
 import { getSupabase } from '../lib/supabase';
 import { useClosetStore } from './wardrobeStore';
@@ -25,7 +26,6 @@ import { useSubscriptionStore } from './subscriptionStore';
 interface AuthState {
   // State
   user: User | null;
-  tokens: AuthTokens | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   error: string | null;
@@ -60,7 +60,6 @@ export const useAuthStore = create<AuthState>()(
     (set, get) => ({
       // Initial state
       user: null,
-      tokens: null,
       isAuthenticated: false,
       isLoading: false,
       error: null,
@@ -74,12 +73,6 @@ export const useAuthStore = create<AuthState>()(
           const hasTokens = Boolean(response.access_token && response.refresh_token);
           set({
             user: response.user,
-            tokens: hasTokens
-              ? {
-                  access_token: response.access_token,
-                  refresh_token: response.refresh_token,
-                }
-              : null,
             isAuthenticated: hasTokens,
             isLoading: false,
             error: null,
@@ -96,7 +89,6 @@ export const useAuthStore = create<AuthState>()(
             error: message,
             isAuthenticated: false,
             user: null,
-            tokens: null,
           });
           throw error;
         }
@@ -115,12 +107,6 @@ export const useAuthStore = create<AuthState>()(
           const hasTokens = Boolean(response.access_token && response.refresh_token);
           set({
             user: response.user,
-            tokens: hasTokens
-              ? {
-                  access_token: response.access_token,
-                  refresh_token: response.refresh_token,
-                }
-              : null,
             isAuthenticated: hasTokens,
             isLoading: false,
             error: null,
@@ -137,7 +123,6 @@ export const useAuthStore = create<AuthState>()(
             error: message,
             isAuthenticated: false,
             user: null,
-            tokens: null,
           });
           throw error;
         }
@@ -153,7 +138,6 @@ export const useAuthStore = create<AuthState>()(
         } finally {
           set({
             user: null,
-            tokens: null,
             isAuthenticated: false,
             isLoading: false,
             error: null,
@@ -174,33 +158,16 @@ export const useAuthStore = create<AuthState>()(
 
       // Refresh token action
       refreshToken: async () => {
-        const { tokens } = get();
-        if (!tokens?.refresh_token) {
-          set({
-            user: null,
-            tokens: null,
-            isAuthenticated: false,
-            error: 'No refresh token available',
-          });
-          authApi.clearUser();
-          return;
-        }
-
         try {
-          const newTokens = await authApi.refreshAccessToken(tokens.refresh_token);
-          set({
-            tokens: newTokens,
-            isAuthenticated: true,
-            error: null,
-          });
+          await refreshTokens();
+          set({ isAuthenticated: true, error: null });
         } catch (error) {
+          clearTokens();
           set({
             user: null,
-            tokens: null,
             isAuthenticated: false,
             error: 'Token refresh failed',
           });
-          authApi.clearUser();
           throw error;
         }
       },
@@ -221,21 +188,22 @@ export const useAuthStore = create<AuthState>()(
       },
 
       // Refresh user from the server (fresh avatar URL, profile fields).
-      // Same request-cache key as rehydration, so shell-level refreshes
-      // coalesce with it: at most one /users/me per freshness window.
+      // Rehydration calls this too, so shell-level refreshes coalesce with it:
+      // at most one /users/me per freshness window.
       refreshUser: async () => {
-        const { tokens } = get();
-        if (!tokens?.access_token) return;
-        const tokenAtCall = tokens.access_token;
+        const { user, isAuthenticated } = get();
+        if (!isAuthenticated) return;
         try {
           const freshUser = await request(
-            `users:me:${tokenAtCall}`,
+            `users:me:${user?.id}`,
             () => getCurrentUser(),
             { label: 'authStore.refreshUser' }
           );
           // Drop the response if the session changed mid-flight (logout /
-          // re-login) — never overwrite a newer session's user.
-          if (get().tokens?.access_token !== tokenAtCall) return;
+          // re-login) — never overwrite a newer session's user. Compare users,
+          // not tokens: this very request may have rotated the token.
+          const now = get();
+          if (!now.isAuthenticated || now.user?.id !== user?.id) return;
           set({ user: freshUser });
           authApi.storeUser(freshUser);
         } catch (error) {
@@ -308,7 +276,6 @@ export const useAuthStore = create<AuthState>()(
 
           set({
             user,
-            tokens,
             isAuthenticated: true,
             isLoading: false,
             error: null,
@@ -346,36 +313,24 @@ export const useAuthStore = create<AuthState>()(
       name: 'fitcheck-auth-storage',
       partialize: (state) => ({
         user: state.user,
-        tokens: state.tokens,
         isAuthenticated: state.isAuthenticated,
         // Note: hasHydrated is NOT persisted - it's runtime state
       }),
+      merge: (persisted, current) => {
+        const saved = persisted as
+          | { user?: User | null; isAuthenticated?: boolean; tokens?: AuthTokens | null }
+          | undefined;
+        const tokens = restoreTokens(saved?.tokens);
+        return {
+          ...current,
+          user: saved?.user ?? null,
+          isAuthenticated: Boolean(saved?.isAuthenticated && tokens),
+        };
+      },
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);
-
-        // Sync tokens to client.ts storage on rehydration to keep both storages in sync
-        if (state?.tokens?.access_token && state?.tokens?.refresh_token) {
-          setTokens(state.tokens);
-        }
-
-        // Sync user data with server to ensure avatar_url and other fields are fresh.
-        // Coalesced through the shared request cache: a double rehydration /
-        // StrictMode remount issues exactly one /users/me request, and the
-        // key is user-scoped so a different account's profile can never be
-        // served from the cache.
-        if (state?.isAuthenticated && state?.tokens?.access_token) {
-          const userId = state.tokens.access_token
-          request(`users:me:${userId}`, () => getCurrentUser(), {
-            label: 'authStore.rehydrate',
-          })
-            .then((freshUser) => {
-              useAuthStore.setState({ user: freshUser });
-              authApi.storeUser(freshUser);
-            })
-            .catch(() => {
-              // Silently fail - user data from localStorage will be used
-            });
-        }
+        // The persisted user can be stale (its avatar_url is presigned, 1h).
+        void state?.refreshUser();
       },
     }
   )

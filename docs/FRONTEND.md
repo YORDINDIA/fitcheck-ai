@@ -1,6 +1,6 @@
 # Frontend
 
-Last updated: 2026-11-28
+Last updated: 2026-12-24
 
 React + TypeScript web app under `frontend/`. Package-local agent entry: `frontend/AGENTS.md` (thin pointer here). UI direction: `docs/DESIGN.md`.
 
@@ -52,7 +52,7 @@ The four stages run inside npm lifecycle hooks: `prebuild`
 All HTTP goes through `src/api/client.ts`:
 
 - Auth token injection
-- Refresh on 401 with request queue
+- Refresh on 401, one request at a time across tabs (`refreshTokens`)
 - Global error toasts (`skipToast` to opt out)
 - `getApiError()` (from `src/lib/errors.ts`) for consistent messages
 
@@ -62,7 +62,12 @@ Domain modules: `src/api/*.ts` (auth, items, outfits, ai, batch, etc.).
 
 - `useAuthStore` with `hasHydrated` to avoid auth flash
 - `ProtectedRoute` / `PublicRoute` in `App.tsx`
-- Tokens in localStorage (`fitcheck_auth_tokens`)
+- Tokens live only in localStorage `fitcheck_auth_tokens`, owned by `lib/auth.ts`
+  (`getTokens` / `setTokens`). The auth store persists the user, never tokens; on
+  load it adopts the copy older builds kept in `fitcheck-auth-storage` only when
+  the owner key is empty.
+- `refreshTokens()` in `api/client.ts` is the only refresh. Tabs take turns through
+  Web Locks, and a tab whose refresh is rejected uses the pair another tab stored.
 
 ### Routing (representative)
 

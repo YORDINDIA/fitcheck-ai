@@ -4,6 +4,10 @@
  * Kept separate from api/client.ts so the HTTP transport layer owns retries
  * and interceptors only, while auth flow decisions (token CRUD, forced
  * logout redirects) live in a single, testable module.
+ *
+ * `fitcheck_auth_tokens` is the only copy of the token pair. Read it with
+ * getTokens(); never cache the pair in a store, or a later write brings back
+ * tokens the server has already rotated out.
  */
 
 import { setAuthSessionCookie, clearAuthSessionCookie } from './sessionCookie';
@@ -11,19 +15,12 @@ import { setAuthSessionCookie, clearAuthSessionCookie } from './sessionCookie';
 const TOKEN_STORAGE_KEY = 'fitcheck_auth_tokens';
 const AUTH_STORAGE_KEY = 'fitcheck-auth-storage';
 const USER_STORAGE_KEY = 'fitcheck_user';
-
-export { TOKEN_STORAGE_KEY, AUTH_STORAGE_KEY, USER_STORAGE_KEY };
+/** Older builds put the access token itself in the name of these keys. */
+const TOKEN_NAMED_KEY_PREFIX = 'fitcheck_calendar_connected_';
 
 export interface AuthTokens {
   access_token: string;
   refresh_token: string;
-}
-
-export interface PersistedAuth {
-  state?: {
-    tokens?: AuthTokens;
-    isAuthenticated?: boolean;
-  };
 }
 
 let hasForcedLogout = false;
@@ -63,11 +60,29 @@ export function getTokens(): AuthTokens | null {
 
 export function setTokens(tokens: AuthTokens): void {
   localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tokens));
-  syncPersistedTokens(tokens);
   // Worker-mode image serving reads the access token from the
   // `sb-<ref>-auth-token` cookie (TD-068); keep it in sync on every write so
   // an app left open across a token rotation never presents an expired one.
   setAuthSessionCookie(tokens.access_token);
+}
+
+/**
+ * Page load: return the stored pair, or adopt the copy older builds kept inside
+ * the persisted auth store when it is the only one left.
+ */
+export function restoreTokens(legacyTokens?: AuthTokens | null): AuthTokens | null {
+  Object.keys(localStorage)
+    .filter((key) => key.startsWith(TOKEN_NAMED_KEY_PREFIX))
+    .forEach((key) => localStorage.removeItem(key));
+
+  const stored = getTokens();
+  if (stored) {
+    setAuthSessionCookie(stored.access_token);
+    return stored;
+  }
+  if (!legacyTokens?.access_token || !legacyTokens.refresh_token) return null;
+  setTokens(legacyTokens);
+  return legacyTokens;
 }
 
 export function clearTokens(): void {
@@ -79,21 +94,6 @@ export function clearTokens(): void {
 
 export function getAccessToken(): string | null {
   return getTokens()?.access_token || null;
-}
-
-export function syncPersistedTokens(tokens: AuthTokens): void {
-  // Keep Zustand persist in sync so rehydrate does not restore stale tokens.
-  try {
-    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as PersistedAuth;
-    if (!parsed.state) return;
-    parsed.state.tokens = tokens;
-    parsed.state.isAuthenticated = true;
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(parsed));
-  } catch {
-    // Non-fatal: request-path tokens are already updated via setTokens.
-  }
 }
 
 export { hasForcedLogout };

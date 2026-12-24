@@ -23,15 +23,21 @@ import { connectCalendar, createCalendarEvent, getCalendarEvents, removeOutfitFr
 import { getWeatherRecommendations } from '@/api/recommendations'
 import { getUserSettings, updateUserSettings } from '@/api/users'
 import { useGeolocation } from '@/hooks/useGeolocation'
+import { useCurrentUser } from '@/stores/authStore'
 import { useOutfitStore } from '@/stores/outfitStore'
 import { getApiError } from '@/lib/errors'
-import { getAccessToken } from '@/lib/auth'
 import { ErrorState } from '@/components/ui/error-state'
 import { formatDateTime, useTranslation } from '@/i18n'
 
 /** Storage key for the local-calendar connected flag, scoped per user. */
-function calendarConnectedKey(): string {
-  return `fitcheck_calendar_connected_${getAccessToken() || 'anon'}`
+const calendarConnectedKey = (userId: string) => `fitcheck_calendar_local_${userId}`
+
+function isMarkedConnected(userId: string | undefined): boolean {
+  try {
+    return userId !== undefined && localStorage.getItem(calendarConnectedKey(userId)) === '1'
+  } catch {
+    return false
+  }
 }
 
 function toDateTimeLocalValue(date: Date): string {
@@ -53,6 +59,7 @@ export function isValidCalendarRange(start: string, end: string): boolean {
 export default function CalendarPage() {
   const { t } = useTranslation()
   const { toast } = useToast()
+  const userId = useCurrentUser()?.id
 
   const outfits = useOutfitStore((s) => s.outfits)
   const fetchOutfits = useOutfitStore((s) => s.fetchOutfits)
@@ -74,16 +81,8 @@ export default function CalendarPage() {
   const failedMonthKeyRef = useRef<string>('')
 
   const [isConnecting, setIsConnecting] = useState(false)
-  const [isCalendarConnected, setIsCalendarConnected] = useState(() => {
-    try {
-      // F2b-06: per-user key — the old unkeyed flag survived logout and left
-      // "Local calendar active" with the connect button disabled for the
-      // next account on the same browser.
-      return localStorage.getItem(calendarConnectedKey()) === '1'
-    } catch {
-      return false
-    }
-  })
+  const [justConnected, setJustConnected] = useState(false)
+  const isCalendarConnected = justConnected || isMarkedConnected(userId)
   const [assignOutfitOpen, setAssignOutfitOpen] = useState(false)
 
   // Location state for weather
@@ -253,9 +252,9 @@ export default function CalendarPage() {
     setIsConnecting(true)
     try {
       await connectCalendar('local')
-      setIsCalendarConnected(true)
+      setJustConnected(true)
       try {
-        localStorage.setItem(calendarConnectedKey(), '1')
+        if (userId) localStorage.setItem(calendarConnectedKey(userId), '1')
       } catch {
         /* ignore */
       }

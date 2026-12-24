@@ -30,6 +30,7 @@ const { getSupabase, trackEvent, useAuthStore, authState } = vi.hoisted(() => {
 vi.mock('@/lib/supabase', () => ({ getSupabase }))
 vi.mock('@/lib/analytics', () => ({ trackEvent }))
 vi.mock('@/stores/authStore', () => ({ useAuthStore }))
+vi.mock('@/lib/auth', () => ({ getTokens: () => authState.tokens }))
 
 import OAuthBridgePage from '../OAuthBridgePage'
 
