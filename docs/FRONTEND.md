@@ -145,6 +145,9 @@ stores must not import pages
   completed/total), `currentSceneLabel` (next pending slot from
   `batch_started.scene_labels`), rolling `etaSeconds`, `cancelGeneration()`,
   and a bounded poll fallback when the stream dies silently.
+  Each generate, cancel and reset starts a new run, and results of an older run are
+  dropped. Cancel works before the job id is known: the job is cancelled when the
+  id arrives.
 - `components/landing/PhotoshootDemo.tsx` — anonymous demo polls
   `GET /photoshoot/demo/{job_id}/status` every 2.5s and shows partial images.
 

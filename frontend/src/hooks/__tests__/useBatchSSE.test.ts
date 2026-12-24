@@ -153,3 +153,22 @@ describe('useBatchSSE reconnect budget', () => {
     expect(onStreamEnded).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('useBatchSSE resume position', () => {
+  it('starts a new job at event 0 but resumes the same job where it stopped', () => {
+    const connections = captureConnections()
+    const sentIds = () => mocks.subscribeToBatchJobEvents.mock.calls.map((call) => [call[0], call[4]])
+    mocks.subscribeToBatchJobEvents.mockClear()
+
+    const { result, rerender } = renderHook(
+      ({ jobId }) => useBatchSSE({ jobId, onEvent: vi.fn() }),
+      { initialProps: { jobId: 'job-a' as string | null } },
+    )
+    act(() => connections.get('job-a')!.onMessage({ type: 'item_done', data: {}, id: 40 }))
+    act(() => result.current.reconnect())
+    rerender({ jobId: null })
+    rerender({ jobId: 'job-b' })
+
+    expect(sentIds()).toEqual([['job-a', 0], ['job-a', 40], ['job-b', 0]])
+  })
+})

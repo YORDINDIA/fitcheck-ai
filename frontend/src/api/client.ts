@@ -334,6 +334,13 @@ function notifyApiError(error: AxiosError) {
   }
 }
 
+/** The global toast, once, for a caller that retried a request with `skipToast`. */
+export function toastFailedRequest(error: unknown) {
+  if (axios.isAxiosError(error) && shouldShowApiToast(error, undefined)) {
+    notifyApiError(error);
+  }
+}
+
 /**
  * Toast a transient failure exactly once, at the point the retry interceptor
  * decides the request is terminal (auth endpoint, token-refresh retry, or

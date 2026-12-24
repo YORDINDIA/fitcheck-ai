@@ -14,6 +14,7 @@ import {
   PhotoshootJobStatusResponse,
   GeneratedImage,
 } from '@/api/photoshoot';
+import { skipToast } from '@/api/client';
 import { getApiError, RATE_LIMIT_EXCEEDED } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import { isPhotoshootComplete } from '@/lib/photoshoot-status';
@@ -79,6 +80,11 @@ const pollJob = async (
       await sleep(retryDelayMs);
       continue;
     }
+    // Checked before the status is used: it may belong to a run that was
+    // cancelled or replaced while this request was in flight.
+    if (shouldContinue && !shouldContinue()) {
+      return null;
+    }
     onUpdate?.(status);
     if (status.status !== 'pending' && status.status !== 'processing') {
       return status;
@@ -86,9 +92,6 @@ const pollJob = async (
     attempt += 1;
     if (attempt >= maxAttempts) {
       throw new Error(timeoutMessage);
-    }
-    if (shouldContinue && !shouldContinue()) {
-      return null;
     }
     await sleep(intervalMs);
   }
@@ -187,6 +190,15 @@ const initialState = {
 };
 
 export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
+  // Identifies the current run. generate, cancel and reset each start a new one;
+  // work that awaited across the change must drop its result.
+  let currentRun = 0;
+
+  /** Stop a server job nobody is waiting for any more, so it stops using quota. */
+  const abandonJob = (jobId: string) => {
+    cancelPhotoshootJob(jobId, skipToast).catch((e) => logger.warn('Failed to cancel photoshoot job:', e));
+  };
+
   // Shared terminal settle for cancelled runs: the SSE job_cancelled event,
   // the poll fallback, and the local cancelGeneration action all land here.
   const settleCancelled = () => {
@@ -311,9 +323,18 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
         jobId: '',
         currentSceneLabel: null,
         etaSeconds: null,
+        sessionId: '',
+        generatedImages: [],
+        failedIndices: [],
+        failedCount: 0,
+        partialSuccess: false,
+        retryingFailedIndex: null,
       });
+      const run = ++currentRun;
+      const isCurrent = () => run === currentRun;
 
       const photoPreviewUrls = await Promise.all(photos.map(fileToReplayablePreview));
+      if (!isCurrent()) return null;
       set({ photoPreviewUrls });
 
       ensureSessionRecording();
@@ -328,6 +349,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
         set({ statusMessage: 'Encoding photos…', progress: null });
 
         const photosBase64 = await Promise.all(photos.map(fileToBase64));
+        if (!isCurrent()) return null;
 
         set({
           statusMessage: `Starting ${numImages} image${numImages === 1 ? '' : 's'}…`,
@@ -342,11 +364,17 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
           num_images: numImages,
         });
 
-        set({ jobId: start.job_id, statusMessage: 'Planning your scenes…' });
-
         // The job reserves today's photoshoot quota; the next usage read must
         // hit the server, not the 60s-fresh cache (F1-10).
         invalidateUsageCache();
+
+        // Cancelled before the server had answered with an id to cancel.
+        if (!isCurrent()) {
+          abandonJob(start.job_id);
+          return null;
+        }
+
+        set({ jobId: start.job_id, statusMessage: 'Planning your scenes…' });
 
         // Drive the run from SSE events. Returns a promise that resolves with
         // the final images on a terminal event, or rejects on failure.
@@ -490,7 +518,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
               try {
                 const terminal = await pollJob(start.job_id, {
                   maxAttempts: 90, // ~3 minutes at 2s cadence
-                  shouldContinue: () => get().isGenerating && !settled,
+                  shouldContinue: () => isCurrent() && !settled,
                   onUpdate: applyPollUpdate,
                 });
                 // null means the run was cancelled mid-poll; already settled.
@@ -641,6 +669,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
         set({ generatedImages: images });
         return images;
       } catch (error) {
+        if (!isCurrent()) return null;
         const apiError = getApiError(error);
         set({
           // Friendly copy only — the backend logs the diagnostic detail. The
@@ -675,26 +704,39 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
         useJobUiStore.getState().clearJob('photoshoot');
         return null;
       } finally {
-        // Always release the SSE stream once the promise settles.
-        try {
-          get()._abortSse?.();
-        } catch {
-          // ignore
+        // Always release the SSE stream once the promise settles. After a cancel
+        // or reset it is already released, and these may be the next run's.
+        if (isCurrent()) {
+          try {
+            get()._abortSse?.();
+          } catch {
+            // ignore
+          }
+          get()._settleGeneration = null;
         }
-        get()._settleGeneration = null;
       }
     },
 
     cancelGeneration: async () => {
-      const { jobId } = get();
-      if (!jobId) return;
+      const { jobId, isGenerating } = get();
+      if (!isGenerating) return;
 
+      if (!jobId) {
+        // The start request is still on its way; generate() cancels the job as
+        // soon as its id arrives.
+        currentRun += 1;
+        settleCancelled();
+        return;
+      }
+
+      const run = currentRun;
       try {
         await cancelPhotoshootJob(jobId);
       } catch (e) {
         logger.warn('Failed to cancel photoshoot job:', e);
       }
 
+      if (run !== currentRun) return;
       // The run may have completed while the cancel request was in flight.
       // Settling a finished run would move results back to configure.
       if (!get().isGenerating) {
@@ -702,6 +744,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
         return;
       }
 
+      currentRun += 1;
       // Abort the SSE stream; the terminal job_cancelled event (or the abort
       // itself) settles the run.
       try {
@@ -725,9 +768,9 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
     },
 
     retryFailedSlot: async (index) => {
-      const { photos, useCase, customPrompt, usage, failedIndices, generatedImages } = get();
+      const { photos, useCase, customPrompt, usage } = get();
 
-      if (!failedIndices.includes(index)) return;
+      if (!get().failedIndices.includes(index)) return;
       if (photos.length === 0) return;
       if (usage && usage.remaining <= 0) {
         set({ error: 'Not enough images remaining today' });
@@ -735,9 +778,12 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
       }
 
       set({ retryingFailedIndex: index, error: null });
+      const run = currentRun;
+      const isCurrent = () => run === currentRun;
 
       try {
         const photosBase64 = await Promise.all(photos.map(fileToBase64));
+        if (!isCurrent()) return;
 
         // Retry the single failed slot through the async job flow (same path as
         // generate): start a 1-image job, then poll status until terminal.
@@ -747,15 +793,17 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
           custom_prompt: useCase === 'custom' ? customPrompt : undefined,
           num_images: 1,
         });
+        invalidateUsageCache();
 
         const terminal = await pollJob(start.job_id, {
           maxAttempts: 120, // ~4 minutes at 2s cadence
           timeoutMessage: 'Retry timed out. Please try again.',
+          shouldContinue: isCurrent,
         });
-        // Never null here: retries pass no `shouldContinue`, so the loop only
-        // exits on a terminal status or an exhausted attempt budget.
+        // null: the user started over, so nothing is waiting for this image.
         if (terminal === null) {
-          throw new Error('Retry timed out. Please try again.');
+          abandonJob(start.job_id);
+          return;
         }
 
         const imgs = [...terminal.images].sort((a, b) => a.index - b.index);
@@ -768,6 +816,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
 
         const retriedImage = imgs[0];
         const patchedImage: GeneratedImage = { ...retriedImage, index };
+        const { generatedImages, failedIndices } = get();
         const nextImages = [...generatedImages.filter((img) => img.index !== index), patchedImage]
           .sort((a, b) => a.index - b.index);
         const nextFailed = failedIndices.filter((i) => i !== index).sort((a, b) => a - b);
@@ -785,6 +834,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
           set({ usage: terminal.usage });
         }
       } catch (error) {
+        if (!isCurrent()) return;
         const apiError = getApiError(error);
         set({
           error:
@@ -801,6 +851,7 @@ export const usePhotoshootStore = create<PhotoshootState>()((set, get) => {
     },
 
     reset: () => {
+      currentRun += 1;
       // Abort any in-flight SSE stream before tearing state down.
       try {
         get()._abortSse?.();

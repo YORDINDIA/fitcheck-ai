@@ -2,6 +2,7 @@
  * Photoshoot API functions
  */
 
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from './client';
 import { getApiError } from '@/lib/errors';
 import { createAuthenticatedSSEConnection } from './batch';
@@ -143,9 +144,12 @@ export async function getPhotoshootJobStatus(
 /**
  * Cancel a running photoshoot job.
  */
-export async function cancelPhotoshootJob(jobId: string): Promise<void> {
+export async function cancelPhotoshootJob(
+  jobId: string,
+  config?: AxiosRequestConfig
+): Promise<void> {
   try {
-    await apiClient.post(`/api/v1/photoshoot/${jobId}/cancel`);
+    await apiClient.post(`/api/v1/photoshoot/${jobId}/cancel`, undefined, config);
   } catch (error) {
     throw getApiError(error);
   }
