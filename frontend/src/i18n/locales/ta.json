@@ -209,8 +209,6 @@
   "common.termsOfService": "சேவை விதிமுறைகள்",
   "common.unsavedChanges": "சேமிக்கப்படாத மாற்றங்கள் — விண்ணப்பிக்க அமைப்புகளைச் சேமிக்கவும்.",
   "dashboard.addFirstPhotos": "முதல் படங்களைச் சேர்க்க",
-  "dashboard.aiTools": "AI கருவிகள்",
-  "dashboard.createOutfit": "உடை உருவாக்கு",
   "dashboard.emptySubtitle": "உடை படங்களுடன் தொடங்குங்கள். AI ஒவ்வொரு பொருளையும் கண்டறிந்து உடைகளை உருவாக்க உதவுகிறது.",
   "dashboard.howItWorks": "இது எப்படி வேலை செய்கிறது",
   "dashboard.loadErrorBody": "சர்வரை அடைய முடியவில்லை. இணைப்பைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.",

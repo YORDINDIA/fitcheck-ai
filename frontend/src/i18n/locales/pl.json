@@ -209,8 +209,6 @@
   "common.termsOfService": "Regulamin",
   "common.unsavedChanges": "Niezapisane zmiany – kliknij Zapisz ustawienia, aby je zastosować.",
   "dashboard.addFirstPhotos": "Dodaj pierwsze zdjęcia",
-  "dashboard.aiTools": "Narzędzia AI",
-  "dashboard.createOutfit": "Stwórz zestaw",
   "dashboard.emptySubtitle": "Dodaj kilka zdjęć ubrań. AI znajdzie każdy element, abyś dzisiaj mógł stworzyć stylizacje.",
   "dashboard.howItWorks": "Jak to działa",
   "dashboard.loadErrorBody": "Brak połączenia z serwerem. Sprawdź połączenie i spróbuj ponownie.",

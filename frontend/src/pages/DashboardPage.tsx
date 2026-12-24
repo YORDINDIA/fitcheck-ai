@@ -21,6 +21,7 @@ import {
   Heart,
   Camera,
   Wand2,
+  type LucideIcon,
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { StatCard } from '@/components/dashboard/StatCard'
@@ -44,48 +45,52 @@ import { FEATURES } from '@/lib/feature-flags'
 import { categoryLabel, useTranslation, formatDate } from '@/i18n'
 
 // Message ids, not English: module scope, so resolving here would freeze the
-// grid in the language active at import time.
-const aiTools = [
+// grid in the language active at import time. `tile` holds complete class
+// names because Tailwind's JIT only finds literals. The one entry without a
+// link opens the upload dialog.
+const ACTIONS: { nameKey: string; descriptionKey: string; icon: LucideIcon; link?: string; tile: string }[] = [
   {
-    nameKey: 'dashboard.toolPhotoshoot',
-    descriptionKey: 'dashboard.toolPhotoshootDescription',
-    icon: Camera,
-    link: '/photoshoot',
-    tone: 'coral',
+    nameKey: 'dashboard.toolAddItem',
+    descriptionKey: 'dashboard.toolAddItemDescription',
+    icon: Shirt,
+    tile: 'bg-tint-teal-pale text-tint-teal',
   },
   {
-    nameKey: 'dashboard.toolTryOn',
-    descriptionKey: 'dashboard.toolTryOnDescription',
-    icon: Wand2,
-    link: '/try-on',
-    tone: 'teal',
+    nameKey: 'dashboard.toolCreateOutfit',
+    descriptionKey: 'dashboard.toolCreateOutfitDescription',
+    icon: Layers,
+    link: '/outfits/new',
+    tile: 'bg-tint-violet-pale text-tint-violet',
   },
   {
     nameKey: 'dashboard.toolWhatToWear',
     descriptionKey: 'dashboard.toolWhatToWearDescription',
     icon: Sparkles,
     link: '/recommendations',
-    tone: 'violet',
+    tile: 'bg-tint-amber-pale text-tint-amber',
+  },
+  {
+    nameKey: 'dashboard.toolTryOn',
+    descriptionKey: 'dashboard.toolTryOnDescription',
+    icon: Wand2,
+    link: '/try-on',
+    tile: 'bg-tint-teal-pale text-tint-teal',
+  },
+  {
+    nameKey: 'dashboard.toolPhotoshoot',
+    descriptionKey: 'dashboard.toolPhotoshootDescription',
+    icon: Camera,
+    link: '/photoshoot',
+    tile: 'bg-tint-coral-pale text-tint-coral',
   },
   {
     nameKey: 'dashboard.toolCalendar',
     descriptionKey: 'dashboard.toolCalendarDescription',
     icon: Calendar,
     link: '/calendar',
-    tone: 'blue',
+    tile: 'bg-tint-blue-pale text-tint-blue',
   },
-] as const
-
-type AiToolTone = (typeof aiTools)[number]['tone']
-
-// Literal class map: Tailwind's JIT needs complete class names at scan time,
-// so tinted tiles are selected from a record, never interpolated.
-const AI_TOOL_TILE: Record<AiToolTone, string> = {
-  coral: 'bg-tint-coral-pale text-tint-coral',
-  teal: 'bg-tint-teal-pale text-tint-teal',
-  violet: 'bg-tint-violet-pale text-tint-violet',
-  blue: 'bg-tint-blue-pale text-tint-blue',
-}
+]
 
 export default function DashboardPage() {
   const { t } = useTranslation()
@@ -144,9 +149,8 @@ export default function DashboardPage() {
   }, [user?.email_verified, user?.id])
 
   const giftPriority = resolveGiftPriority(giftSummary)
-  const shouldShowGiftPriority = Boolean(giftPriority)
   const shouldShowReferralBanner =
-    !shouldShowGiftPriority &&
+    !giftPriority &&
     !isGiftSummaryLoading &&
     (!isBannerDismissed || isNearLimit)
 
@@ -316,27 +320,6 @@ export default function DashboardPage() {
     },
   ]
 
-  const quickActions = [
-    {
-      name: t('dashboard.toolAddItem'),
-      description: t('dashboard.toolAddItemDescription'),
-      icon: Shirt,
-      onClick: () => setIsUploadModalOpen(true),
-    },
-    {
-      name: t('dashboard.toolCreateOutfit'),
-      description: t('dashboard.toolCreateOutfitDescription'),
-      icon: Layers,
-      link: '/outfits/new',
-    },
-    {
-      name: t('dashboard.toolWhatToWear'),
-      description: t('dashboard.toolWhatToWearDescription'),
-      icon: Sparkles,
-      link: '/recommendations',
-    },
-  ]
-
   if (loadError && totalItems === 0 && totalOutfits === 0) {
     return (
       <div className="app-page max-w-7xl">
@@ -375,22 +358,10 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {shouldShowGiftPriority && (
+      {/* A gift that waits to be claimed comes first; offers to invite others come last. */}
+      {giftPriority?.incoming && (
         <div className="mb-3 md:mb-4">
-          <GiftPriorityCard
-            incoming={giftPriority?.incoming}
-            incomingCount={giftPriority?.incomingCount}
-            allowance={giftPriority?.allowance}
-          />
-        </div>
-      )}
-
-      {shouldShowReferralBanner && (
-        <div className="mb-3 md:mb-4">
-          <ReferralBanner
-            variant={isNearLimit ? 'urgent' : 'default'}
-            onDismiss={dismissBanner}
-          />
+          <GiftPriorityCard incoming={giftPriority.incoming} incomingCount={giftPriority.incomingCount} />
         </div>
       )}
 
@@ -431,7 +402,7 @@ export default function DashboardPage() {
 
       {/* Stats — de-emphasize when empty */}
       {!isEmpty && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 mb-3 md:mb-4">
+        <div className="mb-3 grid grid-cols-2 gap-3 md:mb-4 xl:grid-cols-4">
           {stats.map((stat) => (
             <StatCard
               key={stat.name}
@@ -446,161 +417,101 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* AI tools */}
-      <div className="mb-3 md:mb-4">
-        <div className="flex items-center justify-between mb-2 md:mb-3 px-1">
-          <h2 className="text-base md:text-lg font-semibold text-foreground">{t('dashboard.aiTools')}</h2>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-3">
-          {aiTools.map((tool) => (
-            <Link
-              key={tool.link}
-              to={tool.link}
-              className={cn(
-                // Clay treatment: pressed at rest, hard offset shadow on
-                // hover/focus (`.card-interactive`), tinted icon tile from the
-                // literal class map below — no interpolated class names.
-                'flex flex-col gap-2 rounded-xl border border-border bg-card p-3 md:p-4',
-                'card-interactive',
-                'touch-target'
-              )}
-            >
-              <span
+      {/* Recent activity — only when there is something to show */}
+      {totalItems > 0 && (
+        <section className="mb-4 md:mb-6" aria-labelledby="dashboard-recent">
+          <h2 id="dashboard-recent" className="mb-2 px-1 text-base md:text-lg font-semibold text-foreground">
+            {t('dashboard.recentItems')}
+          </h2>
+          <div className="grid rounded-xl border border-border bg-card p-1.5 shadow-pressed md:p-2 lg:grid-cols-3">
+            {items.slice(0, 3).map((item) => (
+              <Link
+                key={item.id}
+                to={`/wardrobe/${item.id}`}
                 className={cn(
-                  'flex h-9 w-9 items-center justify-center rounded-xl',
-                  AI_TOOL_TILE[tool.tone]
+                  'flex items-center p-2.5 md:p-3 rounded-xl',
+                  'hover:bg-accent/50 transition-colors',
+                  'touch-target group'
                 )}
               >
-                <tool.icon className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div>
-                <p className="text-sm font-semibold text-foreground">{t(tool.nameKey)}</p>
-                <p className="text-xs text-muted-foreground line-clamp-1">{t(tool.descriptionKey)}</p>
-              </div>
-            </Link>
-          ))}
-        </div>
-      </div>
+                {item.images.length > 0 ? (
+                  <img loading="lazy" decoding="async"
+                    src={item.images[0].thumbnail_url || item.images[0].image_url}
+                    onError={thumbnailErrorFallback(item.images[0].image_url)}
+                    alt={item.name}
+                    className="h-12 w-12 md:h-14 md:w-14 rounded-lg bg-card object-contain"
+                  />
+                ) : (
+                  <div className="h-12 w-12 md:h-14 md:w-14 rounded-lg bg-muted flex items-center justify-center">
+                    <Shirt className="h-5 w-5 md:h-6 md:w-6 text-muted-foreground" />
+                  </div>
+                )}
+                <div className="ms-3 md:ms-4 flex-1 min-w-0">
+                  <p className="text-sm font-medium text-foreground truncate">{item.name}</p>
+                  {/* Canonical value is English and stays English; only the
+                      word on screen is translated. `capitalize` is dropped
+                      because it is not locale-aware — the message carries its
+                      own capitalization per language. */}
+                  <p className="text-xs md:text-sm text-muted-foreground">
+                    {categoryLabel(t, item.category)}
+                  </p>
+                </div>
+                <div className="ms-3 flex items-center gap-2">
+                  <span className="hidden sm:inline lg:hidden 2xl:inline text-xs text-muted-foreground shrink-0">
+                    {formatDate(item.created_at)}
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
-      {/* Quick actions — tonal cards, not purple gradient slabs */}
-      <div className="mb-3 md:mb-4">
-        <div className="flex items-center justify-between mb-2 md:mb-3 px-1">
-          <h2 className="text-base md:text-lg font-semibold text-foreground">{t('dashboard.quickActions')}</h2>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {quickActions.map((action) => {
-            const commonClassName = cn(
-              'group relative rounded-xl border border-border bg-card p-3 md:p-4 text-start w-full',
+      <section className="mb-4 md:mb-6" aria-labelledby="dashboard-actions">
+        <h2 id="dashboard-actions" className="mb-2 px-1 text-base md:text-lg font-semibold text-foreground">
+          {t('dashboard.quickActions')}
+        </h2>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:gap-3 xl:grid-cols-6">
+          {ACTIONS.map((action) => {
+            const className = cn(
+              'flex flex-col gap-2 rounded-xl border border-border bg-card p-3 text-start md:p-4',
               'card-interactive',
               'touch-target'
             )
-
             const content = (
-              <div className="relative flex items-start gap-3">
-                <action.icon className="h-5 w-5 md:h-6 md:w-6 text-foreground shrink-0 mt-0.5" />
-                <div className="flex-1 min-w-0">
-                  <h3 className="text-sm md:text-base font-semibold text-foreground">
-                    {action.name}
-                  </h3>
-                  <p className="mt-0.5 text-xs md:text-sm text-muted-foreground line-clamp-2">
-                    {action.description}
-                  </p>
-                </div>
-                <ArrowRight
-                  className={cn(
-                    'h-5 w-5 shrink-0 text-muted-foreground opacity-50',
-                    'transition-[opacity,transform] duration-200',
-                    'group-hover:opacity-100 group-hover:translate-x-0.5'
-                  )}
-                />
-              </div>
+              <>
+                <span className={cn('flex h-9 w-9 items-center justify-center rounded-xl', action.tile)}>
+                  <action.icon className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <span>
+                  <span className="block text-sm font-semibold text-foreground">{t(action.nameKey)}</span>
+                  <span className="line-clamp-2 text-xs text-muted-foreground">{t(action.descriptionKey)}</span>
+                </span>
+              </>
             )
-
-            if (action.onClick) {
-              return (
-                <button
-                  key={action.name}
-                  type="button"
-                  onClick={action.onClick}
-                  className={commonClassName}
-                >
-                  {content}
-                </button>
-              )
-            }
-
-            return (
-              <Link key={action.name} to={action.link!} className={commonClassName}>
+            return action.link ? (
+              <Link key={action.nameKey} to={action.link} className={className}>
                 {content}
               </Link>
+            ) : (
+              <button
+                key={action.nameKey}
+                type="button"
+                className={className}
+                onClick={() => setIsUploadModalOpen(true)}
+              >
+                {content}
+              </button>
             )
           })}
         </div>
-      </div>
+      </section>
 
-      {/* Recent activity — only when there is something to show */}
-      {totalItems > 0 && (
-        <div className="bg-card border border-border rounded-xl overflow-hidden shadow-pressed">
-          <div className="px-4 py-3 md:px-6 border-b border-border">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base md:text-lg font-semibold text-foreground">{t('dashboard.recentItems')}</h3>
-              {totalItems > 0 && totalOutfits === 0 && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => navigate('/outfits/new')}
-                >
-                  {t('dashboard.createOutfit')}
-                </Button>
-              )}
-            </div>
-          </div>
-          <div className="px-4 py-3 md:p-5">
-            <div className="space-y-2">
-              {items.slice(0, 3).map((item) => (
-                <Link
-                  key={item.id}
-                  to={`/wardrobe/${item.id}`}
-                  className={cn(
-                    'flex items-center p-2.5 md:p-3 rounded-xl',
-                    'hover:bg-accent/50 transition-colors',
-                    'touch-target group'
-                  )}
-                >
-                  {item.images.length > 0 ? (
-                    <img loading="lazy" decoding="async"
-                      src={item.images[0].thumbnail_url || item.images[0].image_url}
-                      onError={thumbnailErrorFallback(item.images[0].image_url)}
-                      alt={item.name}
-                      className="h-12 w-12 md:h-14 md:w-14 rounded-lg bg-card object-contain"
-                    />
-                  ) : (
-                    <div className="h-12 w-12 md:h-14 md:w-14 rounded-lg bg-muted flex items-center justify-center">
-                      <Shirt className="h-5 w-5 md:h-6 md:w-6 text-muted-foreground" />
-                    </div>
-                  )}
-                  <div className="ms-3 md:ms-4 flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">{item.name}</p>
-                    {/* Canonical value is English and stays English; only the
-                        word on screen is translated. `capitalize` is dropped
-                        because it is not locale-aware — the message carries its
-                        own capitalization per language. */}
-                    <p className="text-xs md:text-sm text-muted-foreground">
-                      {categoryLabel(t, item.category)}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="hidden sm:inline text-xs text-muted-foreground shrink-0">
-                      {formatDate(item.created_at)}
-                    </span>
-                    <ArrowRight className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </div>
-        </div>
+      {giftPriority?.allowance && <GiftPriorityCard allowance={giftPriority.allowance} />}
+
+      {shouldShowReferralBanner && (
+        <ReferralBanner variant={isNearLimit ? 'urgent' : 'default'} onDismiss={dismissBanner} />
       )}
 
       <BatchExtractionFlow

@@ -209,8 +209,6 @@
   "common.termsOfService": "Умови використання",
   "common.unsavedChanges": "Незбережені зміни — натисніть Зберегти налаштування.",
   "dashboard.addFirstPhotos": "Додати перші фото",
-  "dashboard.aiTools": "Інструменти ШІ",
-  "dashboard.createOutfit": "Створити образ",
   "dashboard.emptySubtitle": "Почніть з кількох фото одягу. ШІ знайде кожну річ, щоб ви могли складати образи.",
   "dashboard.howItWorks": "Як це працює",
   "dashboard.loadErrorBody": "Не вдалося підключитися до сервера. Перевірте зв'язок і спробуйте знову.",

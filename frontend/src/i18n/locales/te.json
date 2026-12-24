@@ -209,8 +209,6 @@
   "common.termsOfService": "సేవా నిబంధనలు",
   "common.unsavedChanges": "భద్రపరచని మార్పులు — వర్తింపజేయడానికి సెట్టింగ్‌లను భద్రపరచు క్లిక్ చేయండి.",
   "dashboard.addFirstPhotos": "మొదటి ఫోటోలను జోడించండి",
-  "dashboard.aiTools": "AI టూల్స్",
-  "dashboard.createOutfit": "ఔట్‌ఫిట్ సృష్టించు",
   "dashboard.emptySubtitle": "కొన్ని దుస్తుల ఫోటోలతో ప్రారంభించండి. AI ప్రతి వస్తువును గుర్తిస్తుంది.",
   "dashboard.howItWorks": "ఇది ఎలా పనిచేస్తుంది",
   "dashboard.loadErrorBody": "సర్వర్‌ని చేరుకోలేకపోయాము. మీ కనెక్షన్‌ని తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",

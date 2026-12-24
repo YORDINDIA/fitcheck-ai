@@ -209,8 +209,6 @@
   "common.termsOfService": "Όροι Χρήσης",
   "common.unsavedChanges": "Μη αποθηκευμένες αλλαγές — κάνε κλικ στο Αποθήκευση Ρυθμίσεων για εφαρμογή.",
   "dashboard.addFirstPhotos": "Πρόσθεσε τις πρώτες σου φωτογραφίες",
-  "dashboard.aiTools": "Εργαλεία AI",
-  "dashboard.createOutfit": "Δημιουργία συνόλου",
   "dashboard.emptySubtitle": "Ξεκίνα με μερικές φωτογραφίες ρούχων. Το AI εντοπίζει κάθε κομμάτι για να φτιάξεις σύνολα σήμερα.",
   "dashboard.howItWorks": "Πώς λειτουργεί",
   "dashboard.loadErrorBody": "Δεν μπορέσαμε να συνδεθούμε στον διακομιστή. Έλεγξε τη σύνδεση σου και δοκίμασε ξανά.",

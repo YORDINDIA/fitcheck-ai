@@ -209,8 +209,6 @@
   "common.termsOfService": "സേവന വ്യവസ്ഥകൾ",
   "common.unsavedChanges": "സേവ് ചെയ്യാത്ത മാറ്റങ്ങൾ — ബാധകമാക്കാൻ സേവ് ചെയ്യുക ക്ലിക്ക് ചെയ്യുക.",
   "dashboard.addFirstPhotos": "ആദ്യ ഫോട്ടോകൾ ചേർക്കുക",
-  "dashboard.aiTools": "AI ടൂളുകൾ",
-  "dashboard.createOutfit": "ഔട്ട്ഫിറ്റ് സൃഷ്ടിക്കുക",
   "dashboard.emptySubtitle": "ചില വസ്ത്ര ഫോട്ടോകളോടെ തുടങ്ങുക. AI ഓരോ ഇനവും കണ്ടെത്തുന്നതിനാൽ നിങ്ങൾക്ക് ഇന്ന് വസ്ത്രങ്ങൾ തയ്യാറാക്കാം.",
   "dashboard.howItWorks": "ഇത് എങ്ങനെ പ്രവർത്തിക്കുന്നു",
   "dashboard.loadErrorBody": "സെർവറുമായി ബന്ധപ്പെടാനായില്ല. കണക്ഷൻ പരിശോധിച്ച് വീണ്ടും ശ്രമിക്കുക.",

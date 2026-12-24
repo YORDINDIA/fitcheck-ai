@@ -209,8 +209,6 @@
   "common.termsOfService": "Pogoji uporabe",
   "common.unsavedChanges": "Neshranjene spremembe – za uveljavitev kliknite Shrani nastavitve.",
   "dashboard.addFirstPhotos": "Dodajte prve fotografije",
-  "dashboard.aiTools": "Orodja AI",
-  "dashboard.createOutfit": "Ustvari opravo",
   "dashboard.emptySubtitle": "Začnite s fotografijami oblačil. AI prepozna vsak kos, da lahko takoj sestavite oprave.",
   "dashboard.howItWorks": "Kako deluje",
   "dashboard.loadErrorBody": "Povezava s strežnikom ni uspela. Preverite povezavo in poskusite znova.",
