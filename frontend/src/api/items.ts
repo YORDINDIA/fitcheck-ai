@@ -15,6 +15,19 @@ import type {
   PaginatedItemsResponse,
 } from '../types';
 
+/** Rows from before a list column had a default hold null there; readers expect a list. */
+function withLists(item: Item): Item {
+  return {
+    ...item,
+    colors: item.colors ?? [],
+    materials: item.materials ?? [],
+    seasonal_tags: item.seasonal_tags ?? [],
+    occasion_tags: item.occasion_tags ?? [],
+    tags: item.tags ?? [],
+    images: item.images ?? [],
+  };
+}
+
 // ============================================================================
 // ITEMS API FUNCTIONS
 // ============================================================================
@@ -28,7 +41,7 @@ import type {
 export async function createItem(data: ItemCreate, config?: AxiosRequestConfig): Promise<Item> {
   try {
     const response = await apiClient.post<ApiEnvelope<Item>>('/api/v1/items', data, config);
-    return response.data.data;
+    return withLists(response.data.data);
   } catch (error) {
     throw getApiError(error);
   }
@@ -93,7 +106,8 @@ export async function getItems(filters?: ItemFilters): Promise<PaginatedItemsRes
     const response = await apiClient.get<ApiEnvelope<PaginatedItemsResponse<Item>>>(
       `/api/v1/items?${params.toString()}`
     );
-    return response.data.data;
+    const page = response.data.data;
+    return { ...page, items: page.items.map(withLists) };
   } catch (error) {
     throw getApiError(error);
   }
@@ -105,7 +119,7 @@ export async function getItems(filters?: ItemFilters): Promise<PaginatedItemsRes
 export async function getItem(id: string): Promise<Item> {
   try {
     const response = await apiClient.get<ApiEnvelope<Item>>(`/api/v1/items/${id}`);
-    return response.data.data;
+    return withLists(response.data.data);
   } catch (error) {
     throw getApiError(error);
   }
@@ -117,7 +131,7 @@ export async function getItem(id: string): Promise<Item> {
 export async function updateItem(id: string, data: Partial<ItemFormData>): Promise<Item> {
   try {
     const response = await apiClient.put<ApiEnvelope<Item>>(`/api/v1/items/${id}`, data);
-    return response.data.data;
+    return withLists(response.data.data);
   } catch (error) {
     throw getApiError(error);
   }
@@ -290,7 +304,8 @@ export async function findSimilarItems(
       // embedding generation + vector query instead of running to completion.
       { signal: options?.signal }
     );
-    return response.data.data;
+    const similar = response.data.data;
+    return { ...similar, items: similar.items.map(withLists) };
   } catch (error) {
     throw getApiError(error);
   }
