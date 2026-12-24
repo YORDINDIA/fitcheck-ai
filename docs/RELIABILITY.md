@@ -165,6 +165,10 @@ Stripe, browser-E2E, mobile integration, or production-load behavior.
 - Both job event routes share one stream (`app/api/v1/job_events.py`); `test_job_sse_wire.py` pins its bytes.
 - Only jobs with a pipeline in this process use one of the two slots per engine. A full engine answers 429
   `SERVER_BUSY`, never the user's own plan-limit code.
+- A social import run holds its per-job lock only while it reads and writes the review slots, never during a
+  provider call, so approve, reject and sign-in return at once. Cancel writes `cancelled` and stops the run
+  before it waits for anything, then cleans up. Work scheduled while a run is ending makes that run start over.
+- Stale-import recovery (10 min without a write) skips jobs that have a live run or only wait for the user's review.
 - Clear error JSON with codes for clients.
 - SSE event streams should not silently die without a terminal error/complete event when the server knows the job failed.
 - A retried write must be safe to replay: `execute_with_reconnect` only wraps reads, upserts on a client-minted PK, or idempotent RPCs (2026-09-17: replaying a plain insert 23505'd on `item_images_pkey`).

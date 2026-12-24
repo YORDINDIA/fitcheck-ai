@@ -9,7 +9,8 @@ import base64
 import httpx
 import uuid
 from app.utils.datetime_util import parse_utc_datetime, utcnow_iso, utcnow
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, TypeVar
+from weakref import WeakValueDictionary
 
 from app.agents.image_generation_agent import get_image_generation_agent
 from app.agents.item_extraction_agent import get_item_extraction_agent
@@ -45,13 +46,45 @@ from app.utils.tasks import spawn_background_task
 
 logger = get_context_logger(__name__)
 
+T = TypeVar("T")
+
+_TERMINAL_JOB_VALUES = {status.value for status in TERMINAL_JOB_STATUSES}
+
+
+async def _finish_despite_cancel(
+    awaitable: Awaitable[T], on_result: Callable[[T], None] = lambda _: None
+) -> T:
+    """Await a write that keeps running in its worker thread after a cancel.
+
+    On cancellation the write is waited for and handed to ``on_result`` before
+    CancelledError continues, so the canceller can clean up what it left.
+    """
+    write = asyncio.ensure_future(awaitable)
+    try:
+        result = await asyncio.shield(write)
+    except asyncio.CancelledError:
+        await asyncio.wait({write})
+        if not write.cancelled() and write.exception() is None:
+            on_result(write.result())
+        raise
+    on_result(result)
+    return result
+
 
 class SocialImportPipelineService:
-    """Coordinates discovery, processing, and per-photo approval queueing."""
+    """Coordinates discovery, processing, and per-photo approval queueing.
+
+    At most one run per job is live in this process (``_tasks``). A run never
+    holds the job lock while it calls a provider: the lock covers only the
+    steps that read the review slots and then write them, so reviews, sign-in
+    and cancel do not wait for the photo being processed.
+    """
 
     _tasks: Dict[str, asyncio.Task] = {}
-    _locks: Dict[str, asyncio.Lock] = {}
-    _task_lock: asyncio.Lock = asyncio.Lock()
+    # Jobs scheduled while their run was live; that run starts over at its end.
+    _rerun: "set[str]" = set()
+    # Weak: a lock lives exactly as long as somebody holds it or waits for it.
+    _locks: "WeakValueDictionary[str, asyncio.Lock]" = WeakValueDictionary()
     # Strong references to one-shot background tasks (the capacity-exhaustion
     # retry sleep). The event loop only keeps weak references, so a discarded
     # create_task() result can be GC'd mid-sleep and the retry never fires,
@@ -77,6 +110,8 @@ class SocialImportPipelineService:
     # is recovered by the get_status sweep: stuck photos are requeued and the
     # job is re-scheduled from its pre-run state.
     STALE_JOB_THRESHOLD_SECONDS = 600
+    # How long a cancel waits for the run to finish the write it is in.
+    CANCEL_WAIT_SECONDS = 15
 
     def __init__(self, *, user_id: str, db):
         self.user_id = user_id
@@ -89,7 +124,7 @@ class SocialImportPipelineService:
     @classmethod
     def _job_lock(cls, job_id: str) -> asyncio.Lock:
         lock = cls._locks.get(job_id)
-        if not lock:
+        if lock is None:
             lock = asyncio.Lock()
             cls._locks[job_id] = lock
         return lock
@@ -98,18 +133,25 @@ class SocialImportPipelineService:
     async def schedule_job(
         cls, service: "SocialImportPipelineService", job_id: str
     ) -> None:
-        async with cls._task_lock:
-            existing = cls._tasks.get(job_id)
-            if existing and not existing.done():
-                return
-            cls._tasks[job_id] = asyncio.create_task(service.run(job_id))
+        if cls._has_live_run(job_id):
+            # The run may already have decided that nothing is left to do.
+            cls._rerun.add(job_id)
+            return
+        cls._tasks[job_id] = asyncio.create_task(service.run(job_id))
+
+    @classmethod
+    def _has_live_run(cls, job_id: str) -> bool:
+        task = cls._tasks.get(job_id)
+        return task is not None and not task.done()
 
     @classmethod
     async def cancel_scheduled_job(cls, job_id: str) -> None:
-        async with cls._task_lock:
-            task = cls._tasks.pop(job_id, None)
-            if task and not task.done():
-                task.cancel()
+        """Cancel the job's run and wait until it has stopped writing."""
+        cls._rerun.discard(job_id)
+        task = cls._tasks.pop(job_id, None)
+        if task and not task.done():
+            task.cancel()
+            await asyncio.wait({task}, timeout=cls.CANCEL_WAIT_SECONDS)
 
     async def _schedule_capacity_retry(self, job_id: str, delay_seconds: float) -> None:
         """Re-run a capacity-exhausted job after ``delay_seconds``.
@@ -226,23 +268,15 @@ class SocialImportPipelineService:
 
     @classmethod
     async def _cleanup_job_resources(cls, job_id: str) -> None:
-        """Clean up task and lock resources for a job."""
-        async with cls._task_lock:
-            cls._tasks.pop(job_id, None)
-            cls._locks.pop(job_id, None)
+        """Drop the job's task entry, unless it already belongs to a newer run."""
+        task = cls._tasks.get(job_id)
+        if task is not None and (task.done() or task is asyncio.current_task()):
+            del cls._tasks[job_id]
 
     @classmethod
     def _spawn_background(cls, coro: "Any") -> asyncio.Task:
         """Kick off a one-shot background task while holding a strong reference."""
         return spawn_background_task(coro, cls._background_tasks)
-
-    @classmethod
-    def _cleanup_all_finished_tasks(cls) -> None:
-        """Periodic cleanup of completed task references to prevent memory growth."""
-        done_tasks = [job_id for job_id, task in cls._tasks.items() if task.done()]
-        for job_id in done_tasks:
-            cls._tasks.pop(job_id, None)
-            cls._locks.pop(job_id, None)
 
     async def _publish_event(
         self, job_id: str, event_type: str, payload: Dict[str, Any]
@@ -257,6 +291,18 @@ class SocialImportPipelineService:
         )
 
     async def run(self, job_id: str) -> None:
+        """Drive the job until it finishes or waits for the user."""
+        try:
+            while True:
+                self._rerun.discard(job_id)
+                await self._run_once(job_id)
+                if job_id not in self._rerun:
+                    return
+        finally:
+            self._rerun.discard(job_id)
+            await self._cleanup_job_resources(job_id)
+
+    async def _run_once(self, job_id: str) -> None:
         # Each run is a fresh attempt: a retry scheduled after capacity
         # exhaustion must not inherit the previous run's exhausted flag.
         self._capacity_exhausted = False
@@ -265,107 +311,90 @@ class SocialImportPipelineService:
             job_id=job_id,
             user_id=self.user_id,
         )
-        lock = self._job_lock(job_id)
-        async with lock:
-            job = await SocialImportJobStore.get_job(
-                self.db, job_id=job_id, user_id=self.user_id
+        job = await SocialImportJobStore.get_job(
+            self.db, job_id=job_id, user_id=self.user_id
+        )
+        if not job:
+            logger.warning(
+                "Job not found during run",
+                job_id=job_id,
+                user_id=self.user_id,
             )
-            if not job:
-                logger.warning(
-                    "Job not found during run",
+            return
+
+        status = job.get("status")
+        if status in _TERMINAL_JOB_VALUES:
+            logger.debug(
+                "Job already in terminal state",
+                job_id=job_id,
+                status=status,
+            )
+            return
+
+        try:
+            if not job.get("discovery_completed"):
+                logger.info(
+                    "Starting photo discovery",
                     job_id=job_id,
-                    user_id=self.user_id,
+                    platform=job.get("platform"),
                 )
-                await self._cleanup_job_resources(job_id)
-                return
-
-            status = job.get("status")
-            if status in {
-                SocialImportJobStatus.COMPLETED.value,
-                SocialImportJobStatus.CANCELLED.value,
-                SocialImportJobStatus.FAILED.value,
-            }:
-                logger.debug(
-                    "Job already in terminal state",
-                    job_id=job_id,
-                    status=status,
+                await self._discover_all_photos(job_id)
+                job = await SocialImportJobStore.get_job(
+                    self.db, job_id=job_id, user_id=self.user_id
                 )
-                await self._cleanup_job_resources(job_id)
-                return
-
-            try:
-                if not job.get("discovery_completed"):
-                    logger.info(
-                        "Starting photo discovery",
-                        job_id=job_id,
-                        platform=job.get("platform"),
-                    )
-                    await self._discover_all_photos(job_id)
-                    job = await SocialImportJobStore.get_job(
-                        self.db, job_id=job_id, user_id=self.user_id
-                    )
-                    if not job:
-                        logger.warning(
-                            "Job disappeared after discovery",
-                            job_id=job_id,
-                        )
-                        await self._cleanup_job_resources(job_id)
-                        return
-
-                    if job.get("status") == SocialImportJobStatus.FAILED.value:
-                        return
-
-                if job.get("status") == SocialImportJobStatus.AWAITING_AUTH.value:
-                    logger.info(
-                        "Job awaiting authentication",
+                if not job:
+                    logger.warning(
+                        "Job disappeared after discovery",
                         job_id=job_id,
                     )
                     return
 
-                await self._run_queue(job_id)
-            except SocialImportAuthRequiredError:
-                logger.info(
-                    "Authentication required for job",
-                    job_id=job_id,
-                )
-                # Job already moved to awaiting_auth and should resume after auth submission.
-                return
-            except asyncio.CancelledError:
-                logger.info(
-                    "Job cancelled",
-                    job_id=job_id,
-                )
-                raise
-            except Exception as e:
-                logger.exception(
-                    "Job failed with error",
-                    job_id=job_id,
-                    error=str(e),
-                )
-                failed = await SocialImportJobStore.set_job_status(
-                    self.db,
-                    job_id=job_id,
-                    user_id=self.user_id,
-                    status=SocialImportJobStatus.FAILED,
-                    error_message=str(e),
-                    exclude_statuses=TERMINAL_JOB_STATUSES,
-                )
-                if failed is None:
-                    # Terminal guard refused the write: no job_failed event.
+                if job.get("status") == SocialImportJobStatus.FAILED.value:
                     return
-                await self._publish_event(
-                    job_id,
-                    "job_failed",
-                    {"job_id": job_id, "error": str(e)},
-                )
-            finally:
-                # Clean up task and lock references after job finishes
-                await self._cleanup_job_resources(job_id)
+
+            if job.get("status") == SocialImportJobStatus.AWAITING_AUTH.value:
                 logger.info(
-                    "Job run completed",
+                    "Job awaiting authentication",
                     job_id=job_id,
-                    status="cleaned_up",
                 )
+                return
+
+            await self._run_queue(job_id)
+        except SocialImportAuthRequiredError:
+            logger.info(
+                "Authentication required for job",
+                job_id=job_id,
+            )
+            # Job already moved to awaiting_auth and should resume after auth submission.
+            return
+        except asyncio.CancelledError:
+            logger.info(
+                "Job cancelled",
+                job_id=job_id,
+            )
+            raise
+        except Exception as e:
+            logger.exception(
+                "Job failed with error",
+                job_id=job_id,
+                error=str(e),
+            )
+            failed = await SocialImportJobStore.set_job_status(
+                self.db,
+                job_id=job_id,
+                user_id=self.user_id,
+                status=SocialImportJobStatus.FAILED,
+                error_message=str(e),
+                exclude_statuses=TERMINAL_JOB_STATUSES,
+            )
+            if failed is None:
+                # Terminal guard refused the write: no job_failed event.
+                return
+            await self._publish_event(
+                job_id,
+                "job_failed",
+                {"job_id": job_id, "error": str(e)},
+            )
 
     async def _discover_all_photos(self, job_id: str) -> None:
         job = await SocialImportJobStore.get_job(
@@ -462,115 +491,126 @@ class SocialImportPipelineService:
                     f"Photo discovery failed after retries: {discovery_error}"
                 )
 
-            # Guarded write before any session, photo, or cursor write. A refused
-            # write means the job went terminal during the fetch: write nothing.
-            live_write = await SocialImportJobStore.update_job(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-                updates={"status": SocialImportJobStatus.DISCOVERING.value},
-                exclude_statuses=TERMINAL_JOB_STATUSES,
-            )
-            if live_write is None:
-                # Terminal guard refused the write: persist nothing for this job.
-                return
-
-            await self._persist_scraper_session_from_payload(
-                job_id=job_id,
-                auth_session=auth_session,
-            )
-
-            if result.requires_auth:
-                # Build auth required event with metadata
-                auth_metadata = result.metadata or {}
-                reason = auth_metadata.get("reason", "auth_required")
-                error_message = auth_metadata.get("message")
-                two_factor_identifier = auth_metadata.get("two_factor_identifier")
-
-                # Persist two-factor challenge state so OTP retries can resume login.
-                session_payload = (auth_session or {}).get("session_payload") or {}
-                if (
-                    two_factor_identifier
-                    and session_payload.get("username")
-                    and session_payload.get("password")
-                ):
-                    try:
-                        await SocialAuthService.store_scraper_session(
-                            self.db,
-                            job_id=job_id,
-                            user_id=self.user_id,
-                            username=session_payload["username"],
-                            password=session_payload["password"],
-                            otp_code=session_payload.get("otp_code"),
-                            two_factor_identifier=two_factor_identifier,
-                            sessionid=session_payload.get("sessionid"),
-                            csrftoken=session_payload.get("csrftoken"),
-                            ds_user_id=session_payload.get("ds_user_id"),
-                        )
-                    except Exception as persist_error:
-                        logger.warning(
-                            "Failed to persist two-factor identifier",
-                            job_id=job_id,
-                            user_id=self.user_id,
-                            error=str(persist_error),
-                        )
-
-                existing_metadata = dict(job_metadata)
-                existing_metadata["discovery_iteration"] = iteration_count
-                if cursor:
-                    existing_metadata["discovery_cursor"] = cursor
-                else:
-                    existing_metadata.pop("discovery_cursor", None)
-                existing_metadata.update(
-                    {
-                        "auth_reason": reason,
-                        "auth_message": error_message,
-                    }
-                )
-                if "two_factor_identifier" in auth_metadata:
-                    existing_metadata["two_factor_identifier"] = auth_metadata["two_factor_identifier"]
-                else:
-                    existing_metadata.pop("two_factor_identifier", None)
-                if "checkpoint_url" in auth_metadata:
-                    existing_metadata["checkpoint_url"] = auth_metadata["checkpoint_url"]
-                else:
-                    existing_metadata.pop("checkpoint_url", None)
-
-                awaiting_update = await SocialImportJobStore.update_job(
+            async with self._job_lock(job_id):
+                # Guarded write before any session, photo, or cursor write. A refused
+                # write means the job went terminal during the fetch: write nothing.
+                live_write = await SocialImportJobStore.update_job(
                     self.db,
                     job_id=job_id,
                     user_id=self.user_id,
-                    updates={
-                        "status": SocialImportJobStatus.AWAITING_AUTH.value,
-                        "auth_required": True,
-                        "error_message": error_message,
-                        "metadata": existing_metadata,
-                    },
+                    updates={"status": SocialImportJobStatus.DISCOVERING.value},
                     exclude_statuses=TERMINAL_JOB_STATUSES,
                 )
-                if awaiting_update is None:
-                    # Terminal guard refused the write: no auth_required event.
+                if live_write is None:
+                    # Terminal guard refused the write: persist nothing for this job.
                     return
 
-                event_payload = {
-                    "job_id": job_id,
-                    "status": SocialImportJobStatus.AWAITING_AUTH.value,
-                    "reason": reason,
-                    "message": error_message or "Login required to continue importing this profile",
-                }
+                if await self._signed_in_again(job_id, auth_session):
+                    # Keep the newer credentials, and use them before asking
+                    # the user to sign in.
+                    if result.requires_auth:
+                        continue
+                else:
+                    await _finish_despite_cancel(
+                        self._persist_scraper_session_from_payload(
+                            job_id=job_id,
+                            auth_session=auth_session,
+                        )
+                    )
 
-                # Include additional metadata for specific auth flows
-                if "two_factor_identifier" in auth_metadata:
-                    event_payload["two_factor_identifier"] = auth_metadata["two_factor_identifier"]
-                if "checkpoint_url" in auth_metadata:
-                    event_payload["checkpoint_url"] = auth_metadata["checkpoint_url"]
+                if result.requires_auth:
+                    # Build auth required event with metadata
+                    auth_metadata = result.metadata or {}
+                    reason = auth_metadata.get("reason", "auth_required")
+                    error_message = auth_metadata.get("message")
+                    two_factor_identifier = auth_metadata.get("two_factor_identifier")
 
-                await self._publish_event(
-                    job_id,
-                    "auth_required",
-                    event_payload,
-                )
-                raise SocialImportAuthRequiredError()
+                    # Persist two-factor challenge state so OTP retries can resume login.
+                    session_payload = (auth_session or {}).get("session_payload") or {}
+                    if (
+                        two_factor_identifier
+                        and session_payload.get("username")
+                        and session_payload.get("password")
+                    ):
+                        try:
+                            await _finish_despite_cancel(
+                                SocialAuthService.store_scraper_session(
+                                    self.db,
+                                    job_id=job_id,
+                                    user_id=self.user_id,
+                                    username=session_payload["username"],
+                                    password=session_payload["password"],
+                                    otp_code=session_payload.get("otp_code"),
+                                    two_factor_identifier=two_factor_identifier,
+                                    sessionid=session_payload.get("sessionid"),
+                                    csrftoken=session_payload.get("csrftoken"),
+                                    ds_user_id=session_payload.get("ds_user_id"),
+                                )
+                            )
+                        except Exception as persist_error:
+                            logger.warning(
+                                "Failed to persist two-factor identifier",
+                                job_id=job_id,
+                                user_id=self.user_id,
+                                error=str(persist_error),
+                            )
+
+                    existing_metadata = dict(job_metadata)
+                    existing_metadata["discovery_iteration"] = iteration_count
+                    if cursor:
+                        existing_metadata["discovery_cursor"] = cursor
+                    else:
+                        existing_metadata.pop("discovery_cursor", None)
+                    existing_metadata.update(
+                        {
+                            "auth_reason": reason,
+                            "auth_message": error_message,
+                        }
+                    )
+                    if "two_factor_identifier" in auth_metadata:
+                        existing_metadata["two_factor_identifier"] = auth_metadata["two_factor_identifier"]
+                    else:
+                        existing_metadata.pop("two_factor_identifier", None)
+                    if "checkpoint_url" in auth_metadata:
+                        existing_metadata["checkpoint_url"] = auth_metadata["checkpoint_url"]
+                    else:
+                        existing_metadata.pop("checkpoint_url", None)
+
+                    awaiting_update = await SocialImportJobStore.update_job(
+                        self.db,
+                        job_id=job_id,
+                        user_id=self.user_id,
+                        updates={
+                            "status": SocialImportJobStatus.AWAITING_AUTH.value,
+                            "auth_required": True,
+                            "error_message": error_message,
+                            "metadata": existing_metadata,
+                        },
+                        exclude_statuses=TERMINAL_JOB_STATUSES,
+                    )
+                    if awaiting_update is None:
+                        # Terminal guard refused the write: no auth_required event.
+                        return
+
+                    event_payload = {
+                        "job_id": job_id,
+                        "status": SocialImportJobStatus.AWAITING_AUTH.value,
+                        "reason": reason,
+                        "message": error_message or "Login required to continue importing this profile",
+                    }
+
+                    # Include additional metadata for specific auth flows
+                    if "two_factor_identifier" in auth_metadata:
+                        event_payload["two_factor_identifier"] = auth_metadata["two_factor_identifier"]
+                    if "checkpoint_url" in auth_metadata:
+                        event_payload["checkpoint_url"] = auth_metadata["checkpoint_url"]
+
+                    await self._publish_event(
+                        job_id,
+                        "auth_required",
+                        event_payload,
+                    )
+                    raise SocialImportAuthRequiredError()
 
             discovery_metadata = result.metadata or {}
             if discovery_metadata.get("error_type") in {
@@ -706,87 +746,48 @@ class SocialImportPipelineService:
                 # capped-backoff policy: bounded retries, then a clear pause.
                 await self._handle_capacity_exhaustion(job_id)
                 return
-            job = await SocialImportJobStore.get_job(
-                self.db, job_id=job_id, user_id=self.user_id
+            async with self._job_lock(job_id):
+                photo = await self._next_photo(job_id)
+            if photo is None:
+                return
+            await self._process_single_photo(job_id, photo)
+
+    async def _next_photo(self, job_id: str) -> Optional[Dict[str, Any]]:
+        """Claim the photo to process next, or settle the job and return None.
+
+        One photo waits for review and one is prepared behind it. The caller
+        holds the job lock, so a review cannot change the slots in between.
+        """
+        job = await SocialImportJobStore.get_job(
+            self.db, job_id=job_id, user_id=self.user_id
+        )
+        if not job or job.get("status") in _TERMINAL_JOB_VALUES | {
+            SocialImportJobStatus.AWAITING_AUTH.value,
+            SocialImportJobStatus.PAUSED_RATE_LIMITED.value,
+        }:
+            return None
+
+        slots = await SocialImportJobStore.get_slots(
+            self.db, job_id=job_id, user_id=self.user_id
+        )
+        if slots["processing"]:
+            return slots["processing"]
+
+        if not (slots["awaiting"] and slots["buffered"]):
+            await self._promote_buffered_if_available(job_id)
+            claimed = await SocialImportJobStore.claim_next_queued_photo(
+                self.db,
+                job_id=job_id,
+                user_id=self.user_id,
             )
-            if not job:
-                return
-
-            if job.get("status") in {
-                SocialImportJobStatus.CANCELLED.value,
-                SocialImportJobStatus.FAILED.value,
-                SocialImportJobStatus.AWAITING_AUTH.value,
-                SocialImportJobStatus.PAUSED_RATE_LIMITED.value,
-            }:
-                return
-
-            slots = await SocialImportJobStore.get_slots(
-                self.db, job_id=job_id, user_id=self.user_id
-            )
-            awaiting = slots["awaiting"]
-            buffered = slots["buffered"]
-            processing = slots["processing"]
-
-            if processing:
-                await self._process_single_photo(job_id, processing)
-                continue
-
-            if awaiting and buffered:
-                # Queue full: one awaiting, one preprocessed. Wait for user decision.
-                await self._sync_job_counters(job_id)
-                return
-
-            if not awaiting and buffered:
-                promoted = await SocialImportJobStore.update_photo(
-                    self.db,
-                    job_id=job_id,
-                    user_id=self.user_id,
-                    photo_id=buffered["id"],
-                    updates={
-                        "status": SocialImportPhotoStatus.AWAITING_REVIEW.value,
-                    },
-                )
-                promoted_full = await SocialImportJobStore.get_photo_with_items(
-                    self.db,
-                    job_id=job_id,
-                    photo=promoted,
-                    user_id=self.user_id,
-                )
-                await self._publish_event(
-                    job_id,
-                    "photo_ready_for_review",
-                    {"job_id": job_id, "photo": promoted_full},
-                )
-                awaiting = promoted
-
-            if not awaiting:
-                claimed = await SocialImportJobStore.claim_next_queued_photo(
-                    self.db,
-                    job_id=job_id,
-                    user_id=self.user_id,
-                )
-                if claimed:
-                    await self._process_single_photo(job_id, claimed)
-                    continue
-
-            if awaiting and not buffered:
-                # We can process one photo in background while user reviews current one.
-                claimed = await SocialImportJobStore.claim_next_queued_photo(
-                    self.db,
-                    job_id=job_id,
-                    user_id=self.user_id,
-                )
-                if claimed:
-                    await self._process_single_photo(job_id, claimed)
-                    continue
-
-            done = await self._is_job_complete(job_id)
-            if done:
+            if claimed:
+                return claimed
+            if await self._is_job_complete(job_id):
                 await self._complete_job(job_id)
-                return
+                return None
 
-            await self._sync_job_counters(job_id)
-            return
+        await self._sync_job_counters(job_id)
+        return None
 
     async def _check_rate_limit_with_pause(
         self, job_id: str, operation_type: str, count: int = 1
@@ -882,6 +883,8 @@ class SocialImportPipelineService:
         # consumed by an actual provider call.
         extraction_reserved = False
         extraction_attempted = False
+        # Generated images no item row refers to yet.
+        unsaved_paths: List[str] = []
         await self._publish_event(
             job_id,
             "photo_processing_started",
@@ -1127,11 +1130,14 @@ class SocialImportPipelineService:
                     # GENERATED below, so a later capacity pause excludes it
                     # from the retry instead of re-billing it (backend #15).
                     image_bytes = base64.b64decode(generated.image_base64)
-                    uploaded = await StorageService.upload_temp_generated_image(
-                        db=self.db,
-                        user_id=self.user_id,
-                        file_data=image_bytes,
-                        source="social-import",
+                    uploaded = await _finish_despite_cancel(
+                        StorageService.upload_temp_generated_image(
+                            db=self.db,
+                            user_id=self.user_id,
+                            file_data=image_bytes,
+                            source="social-import",
+                        ),
+                        lambda upload: unsaved_paths.append(upload.get("storage_path")),
                     )
                     processed_items.append(
                         self._build_item_dict(
@@ -1210,6 +1216,7 @@ class SocialImportPipelineService:
                         user_id=self.user_id,
                         items=processed_items,
                     )
+                    unsaved_paths.clear()
                 remainder = [
                     item
                     for item in raw_items
@@ -1251,54 +1258,57 @@ class SocialImportPipelineService:
                 await self._sync_job_counters(job_id)
                 return
 
-            await SocialImportJobStore.upsert_photo_items(
-                self.db,
-                job_id=job_id,
-                photo_id=photo_id,
-                user_id=self.user_id,
-                items=processed_items,
-            )
+            # Under the lock so a review cannot free or fill the slot in between.
+            async with self._job_lock(job_id):
+                await SocialImportJobStore.upsert_photo_items(
+                    self.db,
+                    job_id=job_id,
+                    photo_id=photo_id,
+                    user_id=self.user_id,
+                    items=processed_items,
+                )
+                unsaved_paths.clear()
 
-            slots = await SocialImportJobStore.get_slots(
-                self.db, job_id=job_id, user_id=self.user_id
-            )
-            target_status = (
-                SocialImportPhotoStatus.BUFFERED_READY
-                if slots["awaiting"]
-                else SocialImportPhotoStatus.AWAITING_REVIEW
-            )
+                slots = await SocialImportJobStore.get_slots(
+                    self.db, job_id=job_id, user_id=self.user_id
+                )
+                target_status = (
+                    SocialImportPhotoStatus.BUFFERED_READY
+                    if slots["awaiting"]
+                    else SocialImportPhotoStatus.AWAITING_REVIEW
+                )
 
-            # Drop the pending-extraction marker: the photo is delivered.
-            photo_metadata.pop(self._PENDING_EXTRACTION_KEY, None)
-            updated_photo = await SocialImportJobStore.update_photo(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-                photo_id=photo_id,
-                updates={
-                    "status": target_status.value,
-                    "processing_completed_at": utcnow_iso(),
-                    "error_message": None,
-                    "metadata": photo_metadata,
-                },
-            )
-            updated_photo = await SocialImportJobStore.get_photo_with_items(
-                self.db,
-                job_id=job_id,
-                photo=updated_photo,
-                user_id=self.user_id,
-            )
+                # Drop the pending-extraction marker: the photo is delivered.
+                photo_metadata.pop(self._PENDING_EXTRACTION_KEY, None)
+                updated_photo = await SocialImportJobStore.update_photo(
+                    self.db,
+                    job_id=job_id,
+                    user_id=self.user_id,
+                    photo_id=photo_id,
+                    updates={
+                        "status": target_status.value,
+                        "processing_completed_at": utcnow_iso(),
+                        "error_message": None,
+                        "metadata": photo_metadata,
+                    },
+                )
+                updated_photo = await SocialImportJobStore.get_photo_with_items(
+                    self.db,
+                    job_id=job_id,
+                    photo=updated_photo,
+                    user_id=self.user_id,
+                )
 
-            event_type = (
-                "photo_buffered_ready"
-                if target_status == SocialImportPhotoStatus.BUFFERED_READY
-                else "photo_ready_for_review"
-            )
-            await self._publish_event(
-                job_id,
-                event_type,
-                {"job_id": job_id, "photo": updated_photo},
-            )
+                event_type = (
+                    "photo_buffered_ready"
+                    if target_status == SocialImportPhotoStatus.BUFFERED_READY
+                    else "photo_ready_for_review"
+                )
+                await self._publish_event(
+                    job_id,
+                    event_type,
+                    {"job_id": job_id, "photo": updated_photo},
+                )
             await self._sync_job_counters(job_id)
             # A4-01: real progress resets the capacity backoff budget so a
             # later outage starts fresh instead of inheriting old attempts.
@@ -1402,34 +1412,41 @@ class SocialImportPipelineService:
                 },
             )
             await self._sync_job_counters(job_id)
+        finally:
+            if unsaved_paths:
+                await StorageService.cleanup_temp_images(self.db, unsaved_paths)
+
+    async def _require_reviewable(self, job_id: str, photo_id: str, action: str) -> None:
+        """Raise unless the user may still approve or reject the photo.
+
+        Reviewing a photo that is still processing would be overwritten by its
+        result, and rejecting an approved one would discard saved items. A
+        cancelled import has no images left to save.
+        """
+        photo = await SocialImportJobStore.get_photo(
+            self.db,
+            job_id=job_id,
+            user_id=self.user_id,
+            photo_id=photo_id,
+        )
+        if not photo:
+            raise SocialImportPhotoNotFoundError(photo_id)
+        if photo.get("status") not in {
+            SocialImportPhotoStatus.AWAITING_REVIEW.value,
+            SocialImportPhotoStatus.BUFFERED_READY.value,
+        }:
+            raise SocialImportPhotoStateError(
+                f"Only photos awaiting review can be {action}"
+            )
+        job = await SocialImportJobStore.get_job(
+            self.db, job_id=job_id, user_id=self.user_id
+        )
+        if job and job.get("status") == SocialImportJobStatus.CANCELLED.value:
+            raise SocialImportPhotoStateError("This import was cancelled")
 
     async def approve_photo(self, job_id: str, photo_id: str) -> Dict[str, Any]:
-        lock = self._job_lock(job_id)
-        async with lock:
-            photo = await SocialImportJobStore.get_photo(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-                photo_id=photo_id,
-            )
-            if not photo:
-                # A4-07: photo-scoped body — a bad photo id must not read as
-                # "job not found".
-                raise SocialImportPhotoNotFoundError(photo_id)
-
-            # A4-01: approve is only valid for photos still awaiting review —
-            # mirror reject's guard. Approving a photo still `processing`
-            # would save 0 items, flip APPROVED, and then the running
-            # `_process_single_photo` overwrites the status back to
-            # awaiting_review/buffered_ready (reverted approval) or FAILED.
-            if photo.get("status") not in {
-                SocialImportPhotoStatus.AWAITING_REVIEW.value,
-                SocialImportPhotoStatus.BUFFERED_READY.value,
-            }:
-                raise SocialImportPhotoStateError(
-                    "Only photos awaiting review can be approved"
-                )
-
+        async with self._job_lock(job_id):
+            await self._require_reviewable(job_id, photo_id, "approved")
             items = await SocialImportJobStore.list_items_for_photo(
                 self.db,
                 job_id=job_id,
@@ -1516,30 +1533,8 @@ class SocialImportPipelineService:
         return {"saved_count": saved_count, "saved_items": saved_items}
 
     async def reject_photo(self, job_id: str, photo_id: str) -> Dict[str, Any]:
-        lock = self._job_lock(job_id)
-        async with lock:
-            photo = await SocialImportJobStore.get_photo(
-                self.db,
-                job_id=job_id,
-                user_id=self.user_id,
-                photo_id=photo_id,
-            )
-            if not photo:
-                raise SocialImportPhotoNotFoundError(photo_id)
-
-            # A4-09: reject is only valid for photos still awaiting review.
-            # Rejecting an APPROVED photo would flip its saved items to
-            # DISCARDED and desync the wardrobe state (the items live in
-            # `items`, not here). Rejecting an already-rejected photo is a
-            # no-op the client should not issue.
-            if photo.get("status") not in {
-                SocialImportPhotoStatus.AWAITING_REVIEW.value,
-                SocialImportPhotoStatus.BUFFERED_READY.value,
-            }:
-                raise SocialImportPhotoStateError(
-                    "Only photos awaiting review can be rejected"
-                )
-
+        async with self._job_lock(job_id):
+            await self._require_reviewable(job_id, photo_id, "rejected")
             items = await SocialImportJobStore.list_items_for_photo(
                 self.db,
                 job_id=job_id,
@@ -1603,29 +1598,31 @@ class SocialImportPipelineService:
         )
 
     async def cancel_job(self, job_id: str) -> bool:
-        lock = self._job_lock(job_id)
-        async with lock:
-            # Terminal jobs are immutable. The write only matches a row whose
-            # status is not completed, cancelled, or failed. No row back means
-            # the job is terminal or missing. A missing job raises; a terminal
-            # job returns False and nothing is written, cleaned up, or published.
-            cancelled = await SocialImportJobStore.set_job_status(
+        """Cancel a live job; False when it had already finished.
+
+        Nothing waits before the status write and the task cancel, so provider
+        work stops at once. Cleanup then takes the lock: a review that was
+        already saving items finishes first and keeps its images.
+        """
+        cancelled = await SocialImportJobStore.set_job_status(
+            self.db,
+            job_id=job_id,
+            user_id=self.user_id,
+            status=SocialImportJobStatus.CANCELLED,
+            completed=True,
+            exclude_statuses=TERMINAL_JOB_STATUSES,
+        )
+        if cancelled is None:
+            job = await SocialImportJobStore.get_job(
                 self.db,
                 job_id=job_id,
                 user_id=self.user_id,
-                status=SocialImportJobStatus.CANCELLED,
-                completed=True,
-                exclude_statuses=TERMINAL_JOB_STATUSES,
             )
-            if cancelled is None:
-                job = await SocialImportJobStore.get_job(
-                    self.db,
-                    job_id=job_id,
-                    user_id=self.user_id,
-                )
-                if not job:
-                    raise SocialImportJobNotFoundError(job_id)
-                return False
+            if not job:
+                raise SocialImportJobNotFoundError(job_id)
+            return False
+        await self.cancel_scheduled_job(job_id)
+        async with self._job_lock(job_id):
             await self._cleanup_unsaved_temp_assets(job_id)
             await SocialImportJobStore.delete_job_artifacts(
                 self.db,
@@ -1637,7 +1634,6 @@ class SocialImportPipelineService:
                 "job_cancelled",
                 {"job_id": job_id},
             )
-        await self.cancel_scheduled_job(job_id)
         return True
 
     async def accept_auth(
@@ -1647,9 +1643,7 @@ class SocialImportPipelineService:
         payload: Dict[str, Any],
     ) -> None:
         """Accept OAuth or scraper authentication and resume the job."""
-        resume_job = False
-        lock = self._job_lock(job_id)
-        async with lock:
+        async with self._job_lock(job_id):
             job = await SocialImportJobStore.get_job(
                 self.db,
                 job_id=job_id,
@@ -1659,12 +1653,7 @@ class SocialImportPipelineService:
                 raise SocialImportJobNotFoundError(job_id)
 
             job_status = job.get("status")
-            terminal_statuses = {
-                SocialImportJobStatus.COMPLETED.value,
-                SocialImportJobStatus.CANCELLED.value,
-                SocialImportJobStatus.FAILED.value,
-            }
-            if job_status in terminal_statuses:
+            if job_status in _TERMINAL_JOB_VALUES:
                 raise SocialImportError(
                     "Cannot accept authentication for a job in terminal state"
                 )
@@ -1704,6 +1693,8 @@ class SocialImportPipelineService:
                 )
 
             if job_status != SocialImportJobStatus.AWAITING_AUTH.value:
+                # A discovery that is still running picks the session up
+                # before it would ask for one (see _signed_in_again).
                 await self._publish_event(
                     job_id,
                     "auth_accepted",
@@ -1734,14 +1725,23 @@ class SocialImportPipelineService:
             if not updated:
                 raise SocialImportJobNotFoundError(job_id)
 
-            resume_job = True
             await self._publish_event(
                 job_id,
                 "auth_accepted",
                 {"job_id": job_id, "auth_type": auth_type},
             )
-        if resume_job:  # pragma: no cover - unconditionally True here; all earlier paths return or raise
-            await self.schedule_job(self, job_id)
+        await self.schedule_job(self, job_id)
+
+    async def _signed_in_again(
+        self, job_id: str, used_session: Optional[Dict[str, Any]]
+    ) -> bool:
+        """Whether the user submitted other credentials than ``used_session``."""
+        current = await SocialAuthService.get_active_session(
+            self.db, job_id=job_id, user_id=self.user_id
+        )
+        return current is not None and current.get("encrypted_session_blob") != (
+            used_session or {}
+        ).get("encrypted_session_blob")
 
     async def _recover_stale_job_if_needed(self, job: Dict[str, Any]) -> bool:
         """Recover a job left in `processing`/`discovering` by a dead process.
@@ -1773,70 +1773,85 @@ class SocialImportPipelineService:
             return False
 
         job_id = job["id"]
-        # Claim the job first. A refused write means the job went terminal, so
-        # no photo is requeued and nothing is rescheduled.
-        claim_status = (
-            SocialImportJobStatus.PROCESSING.value
-            if job.get("discovery_completed")
-            else SocialImportJobStatus.CREATED.value
-        )
-        claimed = await SocialImportJobStore.update_job(
-            self.db,
-            job_id=job_id,
-            user_id=self.user_id,
-            updates={"status": claim_status},
-            exclude_statuses=TERMINAL_JOB_STATUSES,
-        )
-        if claimed is None:
-            return False
-        # Requeue photos stuck in `processing` so the next run claims them
-        # again instead of treating them as an in-flight slot forever.
-        stuck_photos = await SocialImportJobStore.list_photos(
-            self.db,
-            job_id=job_id,
-            user_id=self.user_id,
-            statuses=[SocialImportPhotoStatus.PROCESSING],
-        )
-        for photo in stuck_photos:
-            await SocialImportJobStore.update_photo(
+        async with self._job_lock(job_id):
+            # A live run owns its photos, however slow its provider call is.
+            if self._has_live_run(job_id) or await self._waits_for_review(job):
+                return False
+            # Claim the job first. A refused write means the job went terminal, so
+            # no photo is requeued and nothing is rescheduled.
+            claim_status = (
+                SocialImportJobStatus.PROCESSING.value
+                if job.get("discovery_completed")
+                else SocialImportJobStatus.CREATED.value
+            )
+            claimed = await SocialImportJobStore.update_job(
                 self.db,
                 job_id=job_id,
                 user_id=self.user_id,
-                photo_id=photo["id"],
-                updates={
-                    "status": SocialImportPhotoStatus.QUEUED.value,
-                    "error_message": "Interrupted by a service restart; queued for retry",
-                    "processing_started_at": None,
-                },
+                updates={"status": claim_status},
+                exclude_statuses=TERMINAL_JOB_STATUSES,
             )
-        if stuck_photos:
-            logger.info(
-                "Recovered photos stuck in processing",
+            if claimed is None:
+                return False
+            # Requeue photos stuck in `processing` so the next run claims them
+            # again instead of treating them as an in-flight slot forever.
+            stuck_photos = await SocialImportJobStore.list_photos(
+                self.db,
                 job_id=job_id,
                 user_id=self.user_id,
-                count=len(stuck_photos),
+                statuses=[SocialImportPhotoStatus.PROCESSING],
             )
+            for photo in stuck_photos:
+                await SocialImportJobStore.update_photo(
+                    self.db,
+                    job_id=job_id,
+                    user_id=self.user_id,
+                    photo_id=photo["id"],
+                    updates={
+                        "status": SocialImportPhotoStatus.QUEUED.value,
+                        "error_message": "Interrupted by a service restart; queued for retry",
+                        "processing_started_at": None,
+                    },
+                )
+            if stuck_photos:
+                logger.info(
+                    "Recovered photos stuck in processing",
+                    job_id=job_id,
+                    user_id=self.user_id,
+                    count=len(stuck_photos),
+                )
 
-        await self._publish_event(
-            job_id,
-            "job_updated",
-            {
-                "job_id": job_id,
-                "status": SocialImportJobStatus.CREATED.value
-                if not job.get("discovery_completed")
-                else SocialImportJobStatus.PROCESSING.value,
-                "message": "Import was interrupted; resuming from where it stopped",
-            },
+            await self._publish_event(
+                job_id,
+                "job_updated",
+                {
+                    "job_id": job_id,
+                    "status": SocialImportJobStatus.CREATED.value
+                    if not job.get("discovery_completed")
+                    else SocialImportJobStatus.PROCESSING.value,
+                    "message": "Import was interrupted; resuming from where it stopped",
+                },
+            )
+            logger.warning(
+                "Recovering stale social import job",
+                job_id=job_id,
+                user_id=self.user_id,
+                status=status,
+                stuck_photos=len(stuck_photos),
+            )
+            await self.schedule_job(self, job_id)
+            return True
+
+    async def _waits_for_review(self, job: Dict[str, Any]) -> bool:
+        """Whether only the user can move the job on: a photo awaits review and
+        nothing behind it could be prepared meanwhile."""
+        scope = {"job_id": job["id"], "user_id": self.user_id}
+        slots = await SocialImportJobStore.get_slots(self.db, **scope)
+        if not slots["awaiting"] or slots["processing"]:
+            return False
+        return bool(slots["buffered"]) or not await SocialImportJobStore.list_photos(
+            self.db, **scope, statuses=[SocialImportPhotoStatus.QUEUED], limit=1
         )
-        logger.warning(
-            "Recovering stale social import job",
-            job_id=job_id,
-            user_id=self.user_id,
-            status=status,
-            stuck_photos=len(stuck_photos),
-        )
-        await self.schedule_job(self, job_id)
-        return True
 
     async def get_status(self, job_id: str) -> Dict[str, Any]:
         job = await SocialImportJobStore.get_job(

@@ -7,6 +7,11 @@ fakes from silently diverging between the two files (they already drifted
 once before this module existed).
 """
 
+import asyncio
+import base64
+import copy
+import itertools
+import threading
 from types import SimpleNamespace
 
 from app.models.social_import import (
@@ -21,6 +26,8 @@ from app.services.social_import_job_store import SocialImportJobStore
 from app.services.social_import_pipeline_service import SocialImportPipelineService
 from app.services.social_scraper_service import SocialScraperService
 from app.services.storage_service import StorageService
+
+from tests.utils.fake_db import FakeBuilder, FakeDB
 
 
 def make_job(**overrides):
@@ -166,3 +173,193 @@ def patch_process_collaborators(monkeypatch, *, reserve=True, gen_reserve=True, 
     monkeypatch.setattr(StorageService, "upload_source_image", staticmethod(fake_upload_source))
     monkeypatch.setattr(StorageService, "upload_temp_generated_image", staticmethod(fake_upload_temp))
     return fake_extraction, fake_generation
+
+
+# ---------------------------------------------------------------------------
+# Real store + real event service over an in-memory database
+# ---------------------------------------------------------------------------
+
+
+class _SocialBuilder(FakeBuilder):
+    """FakeBuilder plus what Postgres does for the social tables: generated
+    ids, upserts that keep the row's id, and results that are copies."""
+
+    def execute(self):
+        with self._db.guard:
+            if self._mode == "insert":
+                payload = self._payload if isinstance(self._payload, list) else [self._payload]
+                self._payload = [self._with_id(row) for row in payload]
+            return copy.deepcopy(super().execute())
+
+    def _with_id(self, row):
+        if self._on_conflict:
+            keys = self._on_conflict.split(",")
+            for existing in self._db._rows_for(self._table):
+                if all(existing.get(key) == row.get(key) for key in keys):
+                    return {**existing, **row}
+        return {"id": next(self._db.ids), **row}
+
+
+class SocialDB(FakeDB):
+    def __init__(self, rows=None):
+        super().__init__(rows=rows)
+        self.guard = threading.Lock()
+        self.ids = itertools.count(1)
+
+    def table(self, name):
+        return _SocialBuilder(self, name)
+
+
+class SocialWorld:
+    """One import job with fake providers, storage and quota around the real
+    pipeline, store and event service.
+
+    ``extracting`` maps a source URL to a gate the extraction call waits on;
+    ``extracted``/``generated`` record every provider call.
+    """
+
+    def __init__(self, monkeypatch, *, photos=3, items_per_photo=1, job=None, statuses=None):
+        self.db = SocialDB(
+            {
+                "social_import_jobs": [make_job(discovery_completed=True, **(job or {}))],
+                "social_import_photos": [
+                    make_photo(
+                        id=f"photo-{n}",
+                        ordinal=n,
+                        source_photo_url=f"https://ig/{n}.jpg",
+                        status=(statuses or {}).get(n, SocialImportPhotoStatus.QUEUED.value),
+                        metadata={},
+                    )
+                    for n in range(1, photos + 1)
+                ],
+            }
+        )
+        self.items_per_photo = items_per_photo
+        self.gates = {}
+        self.extracted = []
+        self.generated = []
+        self.extraction_error = None
+        self.generation_error = None
+        self.temp = set()
+        self.saved = []
+        self.quota = {}
+        self._install(monkeypatch)
+
+    def service(self):
+        service = SocialImportPipelineService(user_id="user-1", db=self.db)
+        service.CAPACITY_RETRY_DELAYS_SECONDS = (0,)
+        return service
+
+    def rows(self, table):
+        return self.db._rows_for(f"social_import_{table}")
+
+    @property
+    def job(self):
+        return self.rows("jobs")[0]
+
+    def photo(self, n):
+        return next(p for p in self.rows("photos") if p["id"] == f"photo-{n}")
+
+    def events(self, *types):
+        names = [e["event_type"] for e in self.rows("events")]
+        return [n for n in names if n in types] if types else names
+
+    def add_items(self, n, count=1, status="generated"):
+        for i in range(count):
+            path = f"temp/seed-{n}-{i}"
+            self.temp.add(path)
+            self.rows("items").append(
+                {
+                    "id": f"item-{n}-{i}", "job_id": "job-1", "photo_id": f"photo-{n}",
+                    "user_id": "user-1", "temp_id": f"seed-{n}-{i}", "category": "tops",
+                    "generated_storage_path": path, "status": status, "metadata": {},
+                }
+            )
+
+    async def until(self, condition):
+        async def _poll():
+            while not condition():
+                await asyncio.sleep(0.001)
+
+        await asyncio.wait_for(_poll(), 5)
+
+    async def drained(self):
+        """Wait until no run is live for the job."""
+        await self.until(lambda: "job-1" not in SocialImportPipelineService._tasks)
+
+    def _install(self, monkeypatch):
+        world = self
+
+        async def reserve(user_id, operation_type, db, count=1):
+            op = getattr(operation_type, "value", operation_type)
+            world.quota[op] = world.quota.get(op, 0) + count
+            return True
+
+        async def release(user_id, operation_type, db, count=1):
+            op = getattr(operation_type, "value", operation_type)
+            world.quota[op] = world.quota.get(op, 0) - count
+
+        async def fetch(url):
+            return base64.b64encode(url.encode()).decode()
+
+        class Extraction:
+            async def extract_multiple_items(self, image_base64):
+                url = base64.b64decode(image_base64).decode()
+                world.extracted.append(url)
+                gate = world.gates.get(url)
+                if gate is not None:
+                    await gate.wait()
+                if world.extraction_error is not None:
+                    raise world.extraction_error
+                n = url.rsplit("/", 1)[-1]
+                return {
+                    "items": [
+                        {"temp_id": f"{n}-{i}", "category": "tops"}
+                        for i in range(world.items_per_photo)
+                    ]
+                }
+
+        class Generation:
+            async def generate_product_image(self, **kwargs):
+                world.generated.append(kwargs)
+                await asyncio.sleep(0)
+                if world.generation_error is not None:
+                    raise world.generation_error
+                return SimpleNamespace(image_base64="aGVsbG8=")
+
+        async def upload_source(db, user_id, file_data, extension):
+            return {"image_url": "https://src/1.jpg", "storage_path": "sources/1.jpg"}
+
+        async def upload_temp(db, user_id, file_data, source):
+            path = f"temp/{next(world.db.ids)}"
+            await asyncio.sleep(0)
+            world.temp.add(path)
+            return {"image_url": f"https://{path}", "thumbnail_url": None, "storage_path": path}
+
+        async def cleanup_temp(db, paths):
+            await asyncio.sleep(0)
+            world.temp.difference_update(paths)
+
+        async def promote(db, user_id, temp_storage_path, filename_hint):
+            await asyncio.sleep(0)
+            world.temp.remove(temp_storage_path)
+            world.saved.append(temp_storage_path)
+            return {"image_url": "https://i", "thumbnail_url": "https://t", "storage_path": "items/x"}
+
+        async def embed(item):
+            return None
+
+        monkeypatch.setattr(AISettingsService, "reserve_usage", staticmethod(reserve))
+        monkeypatch.setattr(AISettingsService, "release_usage", staticmethod(release))
+        monkeypatch.setattr(SocialScraperService, "fetch_photo_as_base64", staticmethod(fetch))
+        monkeypatch.setattr(pipeline_mod, "get_item_extraction_agent", _async_value(Extraction()))
+        monkeypatch.setattr(pipeline_mod, "get_image_generation_agent", _async_value(Generation()))
+        monkeypatch.setattr(
+            pipeline_mod, "resolve_product_reference_image",
+            lambda image, bbox, confidence, siblings: (None, "none"),
+        )
+        monkeypatch.setattr(pipeline_mod.AIService, "generate_item_embedding", staticmethod(embed))
+        monkeypatch.setattr(StorageService, "upload_source_image", staticmethod(upload_source))
+        monkeypatch.setattr(StorageService, "upload_temp_generated_image", staticmethod(upload_temp))
+        monkeypatch.setattr(StorageService, "cleanup_temp_images", staticmethod(cleanup_temp))
+        monkeypatch.setattr(StorageService, "promote_temp_image_to_item", staticmethod(promote))

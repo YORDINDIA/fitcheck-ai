@@ -242,6 +242,7 @@ async def test_approve_photo_continues_when_one_item_save_fails(monkeypatch):
         return "saved-item-2"
 
     monkeypatch.setattr(SocialImportJobStore, "get_photo", staticmethod(fake_get_photo))
+    monkeypatch.setattr(SocialImportJobStore, "get_job", staticmethod(fake_noop))
     monkeypatch.setattr(
         SocialImportJobStore,
         "list_items_for_photo",

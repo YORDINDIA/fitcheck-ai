@@ -496,6 +496,7 @@ async def test_approve_photo_handles_item_save_returning_none(monkeypatch):
     patch_store(
         monkeypatch,
         get_photo=fake_get_photo,
+        get_job=_async_value(make_job()),
         list_items_for_photo=fake_list_items_for_photo,
         update_photo=fake_noop,
     )

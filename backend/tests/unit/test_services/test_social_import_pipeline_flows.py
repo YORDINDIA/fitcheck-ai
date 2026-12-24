@@ -136,19 +136,28 @@ async def test_cancel_scheduled_job_noop_when_absent():
 
 
 @pytest.mark.asyncio
-async def test_cleanup_all_finished_tasks_removes_done_entries(monkeypatch):
+async def test_cleanup_removes_a_finished_run_but_not_a_newer_one(monkeypatch):
+    gate = asyncio.Event()
+
     async def fake_run(self, job_id):
-        return None
+        if job_id == "job-b":
+            await gate.wait()
 
     monkeypatch.setattr(SocialImportPipelineService, "run", fake_run)
     service = make_service()
     await SocialImportPipelineService.schedule_job(service, "job-a")
     await SocialImportPipelineService.schedule_job(service, "job-b")
     await asyncio.sleep(0)
-    await asyncio.gather(*SocialImportPipelineService._tasks.values())
 
-    SocialImportPipelineService._cleanup_all_finished_tasks()
+    for job_id in ("job-a", "job-b"):
+        await SocialImportPipelineService._cleanup_job_resources(job_id)
     assert "job-a" not in SocialImportPipelineService._tasks
+    # Still running, and not the caller: the entry belongs to that run.
+    assert "job-b" in SocialImportPipelineService._tasks
+
+    gate.set()
+    await SocialImportPipelineService._tasks["job-b"]
+    await SocialImportPipelineService._cleanup_job_resources("job-b")
     assert "job-b" not in SocialImportPipelineService._tasks
 
 
@@ -1331,6 +1340,7 @@ async def test_run_queue_promotes_buffered_photo(monkeypatch):
                 "processing": None,
             }
         ),
+        claim_next_queued_photo=_async_value(None),
         update_photo=fake_update_photo,
         get_photo_with_items=fake_get_photo_with_items,
     )
@@ -2251,6 +2261,7 @@ async def test_approve_photo_skips_terminal_items(monkeypatch):
     patch_store(
         monkeypatch,
         get_photo=fake_get_photo,
+        get_job=_async_value(make_job()),
         list_items_for_photo=fake_list_items,
         update_item=fake_update_item,
         update_photo=_async_value(make_photo()),
@@ -2299,6 +2310,7 @@ async def test_approve_photo_happy_path(monkeypatch):
     patch_store(
         monkeypatch,
         get_photo=fake_get_photo,
+        get_job=_async_value(make_job()),
         list_items_for_photo=fake_list_items,
         update_item=fake_update_item,
         update_photo=fake_update_photo,
@@ -2357,6 +2369,7 @@ async def test_reject_photo_happy_path(monkeypatch):
     patch_store(
         monkeypatch,
         get_photo=fake_get_photo,
+        get_job=_async_value(make_job()),
         list_items_for_photo=fake_list_items,
         set_items_status_for_photo=fake_set_items,
         update_photo=fake_update_photo,
