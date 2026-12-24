@@ -907,9 +907,10 @@ class SocialImportPipelineService:
             result["generation_error"] = generation_error
         return result
 
-    # Sentinel stored in photo.metadata when a photo was extracted but paused
-    # before generation (plan limit or provider capacity). The retry reuses
-    # the stored extraction instead of burning a second extraction slot; the
+    # Stored in photo.metadata from the extraction until the photo is delivered.
+    # A run that takes the photo up again (plan limit, provider capacity,
+    # restart) reuses it instead of burning a second extraction slot, and knows
+    # by the temp ids which items are already made; the
     # source-image reference rides along so re-generation keeps the product
     # reference image (social_import_items has no source-image columns).
     _PENDING_EXTRACTION_KEY = "pending_extraction"
@@ -923,7 +924,7 @@ class SocialImportPipelineService:
         source_image_url: Optional[str],
         source_image_storage_path: Optional[str],
     ) -> None:
-        """Persist the extraction result of a photo paused before generation."""
+        """Persist what was extracted from a photo and still has to be made."""
         photo = await SocialImportJobStore.get_photo(
             self.db,
             job_id=job_id,
@@ -995,6 +996,21 @@ class SocialImportPipelineService:
 
         # Generated images no item row refers to yet.
         unsaved_paths: List[str] = []
+        extraction_stored = False
+
+        async def store_items(items: List[Dict[str, Any]]) -> None:
+            # Rows that are stored despite a cancel keep their images.
+            await _finish_despite_cancel(
+                SocialImportJobStore.upsert_photo_items(
+                    self.db,
+                    job_id=job_id,
+                    photo_id=photo_id,
+                    user_id=self.user_id,
+                    items=items,
+                ),
+                lambda _: unsaved_paths.clear(),
+            )
+
         await self._publish_event(
             job_id,
             "photo_processing_started",
@@ -1007,16 +1023,23 @@ class SocialImportPipelineService:
 
         try:
             # ---- extraction phase ----
-            # A4-03: a photo paused before generation carries its extraction
-            # result in metadata; reuse it so the retry does not re-extract
-            # (and does not reserve a second extraction slot).
+            # A4-03: a photo whose processing was interrupted carries its
+            # extraction result in metadata; reuse it so the retry does not
+            # re-extract (and does not reserve a second extraction slot).
             photo_metadata = dict(photo.get("metadata") or {})
             pending = photo_metadata.get(self._PENDING_EXTRACTION_KEY)
-            raw_items: Optional[List[Dict[str, Any]]] = None
             source_image_url: Optional[str] = None
             source_image_storage_path: Optional[str] = None
             if isinstance(pending, dict) and pending.get("items"):
-                raw_items = [dict(item) for item in pending["items"]]
+                stored = await SocialImportJobStore.list_items_for_photo(
+                    self.db, job_id=job_id, photo_id=photo_id, user_id=self.user_id
+                )
+                made = {i["temp_id"] for i in stored if i.get("generated_storage_path")}
+                raw_items: List[Dict[str, Any]] = [
+                    dict(item) for item in pending["items"] if item.get("temp_id") not in made
+                ]
+                # Of the whole photo: the ones already made are in it as well.
+                item_count = len({i.get("temp_id") for i in (*stored, *pending["items"])})
                 source_image_url = pending.get("source_image_url")
                 source_image_storage_path = pending.get("source_image_storage_path")
                 logger.info(
@@ -1051,6 +1074,7 @@ class SocialImportPipelineService:
                         image_base64=image_base64
                     )
                 raw_items = extraction_result.get("items") or []
+                item_count = len(raw_items)
                 if not raw_items:
                     await SocialImportJobStore.update_photo(
                         self.db,
@@ -1096,22 +1120,39 @@ class SocialImportPipelineService:
                         },
                     )
 
-            if raw_items is None:
-                raw_items = []
-
             # Attach the source-image reference to items that lack one (both
             # the fresh and the reused-extraction paths).
             for item in raw_items:
+                item["temp_id"] = item.get("temp_id") or f"item-{uuid.uuid4().hex[:8]}"
                 if not item.get("source_image_url"):
                     item["source_image_url"] = source_image_url
                     item["source_image_storage_path"] = source_image_storage_path
 
+            if OperationType.EXTRACTION in reserved_on:
+                try:
+                    await self._store_pending_extraction(
+                        job_id=job_id,
+                        photo_id=photo_id,
+                        items=raw_items,
+                        source_image_url=source_image_url,
+                        source_image_storage_path=source_image_storage_path,
+                    )
+                    extraction_stored = True
+                except Exception as store_error:
+                    # Only an interruption would need it.
+                    logger.warning(
+                        "Could not store the extraction of a social import photo",
+                        job_id=job_id,
+                        photo_id=photo_id,
+                        error=str(store_error)[:300],
+                    )
+
             # ---- generation quota reservation ----
             # A4-03: reserve generation BEFORE any generation work. When the
-            # user's plan limit is reached the extraction slot is released and
-            # the extraction result is stored, so the paused photo does not
-            # re-extract (and double-burn slots) after the daily reset.
-            if not await self._check_rate_limit_with_pause(
+            # user's plan limit is reached the extraction slot is released; the
+            # stored extraction keeps the paused photo from re-extracting (and
+            # double-burning slots) after the daily reset.
+            if raw_items and not await self._check_rate_limit_with_pause(
                 job_id,
                 OperationType.GENERATION,
                 count=len(raw_items),
@@ -1121,13 +1162,6 @@ class SocialImportPipelineService:
             ):
                 if OperationType.EXTRACTION in reserved_on:
                     unused[OperationType.EXTRACTION] = 1
-                await self._store_pending_extraction(
-                    job_id=job_id,
-                    photo_id=photo_id,
-                    items=raw_items,
-                    source_image_url=source_image_url,
-                    source_image_storage_path=source_image_storage_path,
-                )
                 await SocialImportJobStore.update_photo(
                     self.db,
                     job_id=job_id,
@@ -1155,12 +1189,7 @@ class SocialImportPipelineService:
                 if self._capacity_exhausted:
                     capacity_hit = True
                     break
-                temp_id = item.get("temp_id") or f"item-{uuid.uuid4().hex[:8]}"
-                # Write the fallback back so the capacity-pause remainder
-                # filter can exclude this item by the same id it was persisted
-                # under (a missing extraction temp_id would otherwise requeue
-                # an already-generated item and bill it twice).
-                item["temp_id"] = temp_id
+                temp_id = item["temp_id"]
                 item_description = (
                     item.get("detailed_description")
                     or f"{(item.get('colors') or [''])[0]} {item.get('sub_category') or item.get('category') or 'clothing'}".strip()
@@ -1189,7 +1218,7 @@ class SocialImportPipelineService:
                     reference_image_base64,
                     item.get("bounding_box"),
                     float(item.get("confidence") or 0.0),
-                    len(raw_items),
+                    item_count,
                 )
                 logger.info(
                     "Resolved product-image reference strategy",
@@ -1198,7 +1227,7 @@ class SocialImportPipelineService:
                         "photo_id": photo_id,
                         "temp_id": temp_id,
                         "strategy": reference_strategy,
-                        "sibling_count": len(raw_items),
+                        "sibling_count": item_count,
                         "confidence": item.get("confidence"),
                         "has_bounding_box": item.get("bounding_box") is not None,
                     },
@@ -1302,14 +1331,7 @@ class SocialImportPipelineService:
                     if item.get("status") == SocialImportItemStatus.GENERATED.value
                 }
                 if processed_items:
-                    await SocialImportJobStore.upsert_photo_items(
-                        self.db,
-                        job_id=job_id,
-                        photo_id=photo_id,
-                        user_id=self.user_id,
-                        items=processed_items,
-                    )
-                    unsaved_paths.clear()
+                    await store_items(processed_items)
                 remainder = [
                     item
                     for item in raw_items
@@ -1335,14 +1357,7 @@ class SocialImportPipelineService:
 
             # Under the lock so a review cannot free or fill the slot in between.
             async with self._job_lock(job_id):
-                await SocialImportJobStore.upsert_photo_items(
-                    self.db,
-                    job_id=job_id,
-                    photo_id=photo_id,
-                    user_id=self.user_id,
-                    items=processed_items,
-                )
-                unsaved_paths.clear()
+                await store_items(processed_items)
 
                 slots = await SocialImportJobStore.get_slots(
                     self.db, job_id=job_id, user_id=self.user_id
@@ -1401,8 +1416,8 @@ class SocialImportPipelineService:
             # the event so the UI can say "try again shortly" - never an
             # upgrade. A4-01: do NOT mark the photo FAILED - requeue it so the
             # capped-backoff retry processes it, and release the extraction
-            # reservation (this attempt's results are lost, so each retry
-            # cycle must not double-burn the daily extraction budget).
+            # reservation when its result is not stored (the retry then extracts
+            # again and must not double-burn the daily extraction budget).
             if error_kind == "upstream_quota":
                 self._capacity_exhausted = True
                 await self._publish_event(
@@ -1417,7 +1432,7 @@ class SocialImportPipelineService:
                         "retry_after_seconds": retry_after,
                     },
                 )
-                if OperationType.EXTRACTION in reserved_on:
+                if OperationType.EXTRACTION in reserved_on and not extraction_stored:
                     unused[OperationType.EXTRACTION] = 1
                 await SocialImportJobStore.update_photo(
                     self.db,

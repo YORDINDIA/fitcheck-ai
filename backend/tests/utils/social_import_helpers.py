@@ -355,7 +355,8 @@ class SocialWorld:
                 n = url.rsplit("/", 1)[-1]
                 return {
                     "items": [
-                        {"temp_id": f"{n}-{i}", "category": "tops"}
+                        # Random in the real agent: no two extractions agree.
+                        {"temp_id": f"{n}-{i}-{next(world.db.ids)}", "category": "tops"}
                         for i in range(world.items_per_photo)
                     ]
                 }

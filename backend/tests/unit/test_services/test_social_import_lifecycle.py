@@ -19,6 +19,7 @@ from app.core.concurrency import EXTRACTION_SEMAPHORE
 from app.core.exceptions import AIServiceError, SocialImportError, SocialImportPhotoStateError
 from app.models.social_import import SocialImportItemStatus
 from app.services import social_import_pipeline_service as pipeline_mod
+from app.services.ai_settings_service import AISettingsService
 from app.services.social_auth_service import SocialAuthService
 from app.services.social_import_event_service import SocialImportEventService
 from app.services.social_import_job_store import SocialImportJobStore
@@ -394,6 +395,58 @@ async def test_no_refund_after_the_counter_rolled_over(monkeypatch):
 
     assert world.photo(1)["status"] == "queued"
     assert world.quota == {"extraction": 1, "generation": 2}
+
+
+@pytest.mark.parametrize("first", [["ok", "ok", "capacity"], ["ok", "error", "capacity"]])
+async def test_a_resumed_photo_makes_the_missing_items_as_part_of_the_whole(monkeypatch, first):
+    """With one item left, the generator must still not get the uncropped photo
+    of three garments. A failed item is made again as well."""
+    world = SocialWorld(monkeypatch, photos=1, items_per_photo=3)
+    siblings, todo = [], [*first, "ok", "ok"]
+    generator = await pipeline_mod.get_image_generation_agent()
+    generate = generator.generate_product_image
+
+    async def scripted(**kwargs):
+        outcome = todo.pop(0)
+        if outcome != "ok":
+            raise capacity_error() if outcome == "capacity" else RuntimeError("bad prompt")
+        return await generate(**kwargs)
+
+    def reference(image, bbox, confidence, count):
+        siblings.append(count)
+        return None, "none"
+
+    generator.generate_product_image = scripted
+    monkeypatch.setattr(pipeline_mod, "resolve_product_reference_image", reference)
+    await _process(world)
+    await _process(world)
+
+    assert siblings == [3] * (3 + 3 - first.count("ok"))
+    assert [i["status"] for i in world.rows("items")] == ["generated"] * 3
+    assert world.photo(1)["status"] == "awaiting_review"
+    assert world.quota == {"extraction": 1, "generation": 3}
+
+
+async def test_a_photo_with_every_item_made_is_delivered_without_quota(monkeypatch):
+    """The run stopped between storing the items and delivering the photo."""
+    world = SocialWorld(monkeypatch, photos=1)
+    world.add_items(1, count=2)
+    world.photo(1)["metadata"] = {
+        "pending_extraction": {"items": [{"temp_id": f"seed-1-{i}"} for i in range(2)]}
+    }
+    world.limits = {"extraction": 0, "generation": 0}
+    reserved = []
+    real_reserve = AISettingsService.reserve_usage
+
+    async def reserve(**kwargs):
+        reserved.append(kwargs)
+        return await real_reserve(**kwargs)
+
+    monkeypatch.setattr(AISettingsService, "reserve_usage", staticmethod(reserve))
+    await _process(world)
+    assert reserved == [] and world.generated == []
+    assert world.photo(1)["status"] == "awaiting_review"
+    assert len(world.rows("items")) == 2
 
 
 @given(outcomes=st.lists(st.sampled_from(["ok", "error", "capacity"]), min_size=1, max_size=5))

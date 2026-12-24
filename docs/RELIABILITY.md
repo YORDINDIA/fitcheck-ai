@@ -184,6 +184,9 @@ Stripe, browser-E2E, mobile integration, or production-load behavior.
   the cancel leaves the images to the approval, which cleans up when it ends. Reject answers 409 during a save. A
   mark older than 10 minutes is ignored, and a cancel that met one cleans up again after that time (a timer in the
   process: a restart in between loses it, and the images then stay until account deletion).
+- What was extracted from an import photo is stored in the photo row (`metadata.pending_extraction`) until the photo
+  is delivered. A run that takes up an interrupted photo makes only the items that have no image yet, so a restart
+  neither repeats the extraction nor adds items twice.
 - An import paused by the daily limit resumes on a status read only when the remaining quota covers the next
   photo with all its items; otherwise each read would resume and pause it again.
 - A delivered import photo stays delivered: errors after that are logged, and `failed` is written only while the

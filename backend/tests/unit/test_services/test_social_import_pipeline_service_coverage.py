@@ -429,7 +429,10 @@ async def test_run_queue_claim_empty_while_awaiting_syncs_and_returns(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_process_single_photo_outer_upstream_quota_marks_capacity(monkeypatch):
+@pytest.mark.parametrize("extraction_stored", [True, False])
+async def test_process_single_photo_outer_upstream_quota_marks_capacity(
+    monkeypatch, extraction_stored
+):
     events = patch_event(monkeypatch)
     updated = []
     released = []
@@ -448,8 +451,14 @@ async def test_process_single_photo_outer_upstream_quota_marks_capacity(monkeypa
     async def fake_release(user_id, operation_type, db, count=1):
         released.append(operation_type)
 
+    async def fake_get_photo(db, *, job_id, user_id, photo_id):
+        if not extraction_stored:
+            raise ConnectionError("db down")
+        return make_photo()
+
     patch_store(
         monkeypatch,
+        get_photo=fake_get_photo,
         upsert_photo_items=fake_upsert_photo_items,
         update_photo=fake_update_photo,
     )
@@ -460,12 +469,13 @@ async def test_process_single_photo_outer_upstream_quota_marks_capacity(monkeypa
 
     # The quota error marks capacity; A4-01: the photo is requeued, NOT
     # failed, so the capped-backoff retry reprocesses it. The extraction
-    # reservation made this attempt is returned to the daily budget.
+    # reservation is returned to the daily budget when the retry has to extract
+    # again.
     assert service._capacity_exhausted is True
     cap_events = [e for e in events if e["event_type"] == "capacity_exhausted"]
     assert cap_events and cap_events[0]["payload"]["error_kind"] == "upstream_quota"
     assert updated[-1]["status"] == SocialImportPhotoStatus.QUEUED.value
-    assert released == [OperationType.EXTRACTION]
+    assert released == ([] if extraction_stored else [OperationType.EXTRACTION])
 
 
 # ---------------------------------------------------------------------------

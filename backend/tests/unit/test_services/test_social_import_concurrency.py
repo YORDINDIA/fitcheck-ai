@@ -18,13 +18,14 @@ from hypothesis import strategies as st
 
 from app.core.exceptions import SocialImportPhotoStateError
 from app.models.social_import import SocialImportJobStatus, SocialImportPhotoStatus
+from app.services import social_import_pipeline_service as pipeline_mod
 from app.services.social_auth_service import SocialAuthService
 from app.services.social_import_job_store import TERMINAL_JOB_STATUSES, SocialImportJobStore
 from app.services.social_import_pipeline_service import SocialImportPipelineService
 from app.services.social_scraper_service import SocialScraperService
 from app.services.storage_service import StorageService
 
-from tests.utils.social_import_helpers import SocialWorld, make_discovery_result
+from tests.utils.social_import_helpers import SocialWorld, _noop_async, make_discovery_result
 
 pytestmark = pytest.mark.asyncio
 
@@ -280,6 +281,130 @@ async def test_a_handed_back_import_restarts_on_the_next_status_read(world, serv
     assert world.photo(1)["status"] == _REVIEW
     assert len(world.extracted) == len(set(world.extracted)) >= 2
     assert len(world.rows("items")) == len(world.extracted)
+
+
+@pytest.mark.parametrize("ending", ["shutdown", "crash"])
+@pytest.mark.parametrize("step", ["get_image_generation_agent", "get_slots"])
+async def test_a_photo_is_extracted_and_its_items_made_once(monkeypatch, step, ending):
+    """A run that stops after the extraction, up to just before the delivery."""
+    world = SocialWorld(monkeypatch, photos=1, items_per_photo=2)
+    reached = asyncio.Event()
+
+    async def park(*args, **kwargs):
+        reached.set()
+        await asyncio.Event().wait()
+
+    with monkeypatch.context() as patch:
+        if step == "get_slots":
+            real_slots = SocialImportJobStore.get_slots
+
+            async def park_after_the_items(db, **scope):
+                return await (park() if world.rows("items") else real_slots(db, **scope))
+
+            patch.setattr(SocialImportJobStore, step, staticmethod(park_after_the_items))
+        else:
+            patch.setattr(pipeline_mod, step, park)
+        if ending == "crash":
+            patch.setattr(SocialImportPipelineService, "_hand_back", _noop_async)
+        service = world.service()
+        await service.schedule_job(service, "job-1")
+        await in_time(reached.wait())
+        run = SocialImportPipelineService._tasks.pop("job-1")
+        run.cancel()
+        await asyncio.wait({run})
+    if ending == "crash":
+        assert world.photo(1)["status"] == _ACTIVE
+        world.photo(1)["processing_started_at"] = "2026-01-01T00:00:00+00:00"
+    # Temp ids are random: a second extraction would add the items again.
+    service = world.service()
+    await service.schedule_job(service, "job-1")
+    await world.drained()
+
+    assert world.photo(1)["status"] == _REVIEW
+    assert "pending_extraction" not in world.photo(1)["metadata"]
+    assert len(world.extracted) == 1 and len(world.generated) == 2
+    assert len(world.rows("items")) == len(world.temp) == 2
+    assert world.quota == {"extraction": 1, "generation": 2}
+
+
+async def test_items_stored_while_the_run_is_stopped_keep_their_images(world, monkeypatch):
+    """The insert goes on in its worker thread; its rows are used by the next run."""
+    storing = asyncio.Event()
+    real_upsert = SocialImportJobStore.upsert_photo_items
+
+    async def slow_upsert(db, **kwargs):
+        async def write():
+            await asyncio.sleep(0.05)
+            return await real_upsert(db, **kwargs)
+
+        storing.set()
+        return await asyncio.shield(asyncio.ensure_future(write()))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SocialImportJobStore, "upsert_photo_items", staticmethod(slow_upsert))
+        service = world.service()
+        await service.schedule_job(service, "job-1")
+        await in_time(storing.wait())
+        run = SocialImportPipelineService._tasks.pop("job-1")
+        run.cancel()
+        await asyncio.wait({run})
+        await asyncio.sleep(0.1)
+    await world.service().get_status("job-1")
+    await world.drained()
+    paths = {i["generated_storage_path"] for i in world.rows("items")}
+    assert world.photo(1)["status"] == _REVIEW
+    assert len(paths) == 2 and paths == world.temp
+
+
+async def _run_with_stops(stops, items):
+    """Shut the run down after so many loop turns each, then let one finish.
+    Returns whether every stop came before the run had ended by itself."""
+    with pytest.MonkeyPatch.context() as patch:
+
+        async def inline(fn, *args, **kwargs):
+            await asyncio.sleep(0)
+            return fn(*args, **kwargs)
+
+        # No real threads: a stop must land at the same step on every run.
+        patch.setattr(asyncio, "to_thread", inline)
+        patch.setattr(pipeline_mod, "run_image_op", inline)
+        world = SocialWorld(patch, photos=1, items_per_photo=items)
+        all_stopped = True
+        for turns in stops:
+            service = world.service()
+            await service.schedule_job(service, "job-1")
+            run = SocialImportPipelineService._tasks["job-1"]
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            run.cancel()
+            await asyncio.wait({run})
+            all_stopped = all_stopped and run.cancelled()
+        service = world.service()
+        await service.schedule_job(service, "job-1")
+        await world.drained()
+
+        assert world.photo(1)["status"] == _REVIEW
+        assert len(world.rows("items")) == items
+        assert world.temp == {i["generated_storage_path"] for i in world.rows("items")}
+        # Every provider call is charged once, and nothing else is.
+        assert world.quota == {
+            "extraction": len(world.extracted), "generation": len(world.generated)
+        }
+        return all_stopped
+
+
+async def test_a_run_stopped_at_any_point_delivers_each_item_once():
+    """Exhaustive: one stop after every number of loop turns."""
+    turns = 0
+    while await _run_with_stops([turns], items=2):
+        turns += 1
+    assert turns > 50
+
+
+@given(stops=st.lists(st.integers(0, 150), min_size=2, max_size=4), items=st.integers(1, 3))
+@settings(max_examples=60, deadline=None)
+async def test_a_run_stopped_several_times_delivers_each_item_once(stops, items):
+    await _run_with_stops(stops, items)
 
 
 async def test_a_status_read_does_not_cut_the_capacity_backoff_short(world):

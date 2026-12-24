@@ -1879,7 +1879,7 @@ async def test_capacity_pause_persists_generated_items_and_retries_only_remainde
 
     pending_updates = [u for u in updated if "pending_extraction" in u.get("metadata", {})]
     assert pending_updates
-    stored = pending_updates[0]["metadata"]["pending_extraction"]
+    stored = pending_updates[-1]["metadata"]["pending_extraction"]
     assert [i["temp_id"] for i in stored["items"]] == ["t2"], (
         "the requeue must contain only the unattempted remainder"
     )
@@ -1948,7 +1948,7 @@ async def test_capacity_pause_assigns_fallback_temp_id_before_remainder(monkeypa
     assert generated_id
     pending_updates = [u for u in updated if "pending_extraction" in u.get("metadata", {})]
     assert pending_updates
-    remainder_ids = [i["temp_id"] for i in pending_updates[0]["metadata"]["pending_extraction"]["items"]]
+    remainder_ids = [i["temp_id"] for i in pending_updates[-1]["metadata"]["pending_extraction"]["items"]]
     assert generated_id not in remainder_ids
     assert released == [(OperationType.GENERATION, 1)]
 
