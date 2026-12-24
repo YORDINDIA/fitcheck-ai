@@ -5,6 +5,7 @@ Catalog of design and decision documents. Verification status helps agents know 
 | Doc | Status | Last reviewed | Notes |
 |-----|--------|---------------|-------|
 | [core-beliefs.md](./core-beliefs.md) | verified | 2026-07-22 | Agent-first operating principles |
+| [state-machines.md](./state-machines.md) | verified | 2026-12-24 | 30 state machines: writers, illegal moves, crashes |
 | [ARCHITECTURE.md](../../ARCHITECTURE.md) | verified | 2026-07-22 | Layers and dependency edges |
 | [../PRODUCT_SENSE.md](../PRODUCT_SENSE.md) | verified | 2026-07-22 | Who we build for |
 | [../DESIGN.md](../DESIGN.md) | draft | 2026-08-08 | UI direction; token source of truth is `frontend/DESIGN.md` |
