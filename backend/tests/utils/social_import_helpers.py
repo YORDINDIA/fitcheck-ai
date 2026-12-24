@@ -267,6 +267,7 @@ class SocialWorld:
         self.quota = {}
         self.limits = {}
         self.sources = set()
+        monkeypatch.setattr(SocialImportPipelineService, "UNMARK_RETRY_DELAY_SECONDS", 0)
         self._install(monkeypatch)
 
     def service(self):

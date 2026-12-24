@@ -7,6 +7,8 @@ providers, storage and quota are fakes.
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from collections import Counter
 from datetime import timedelta
 from weakref import WeakValueDictionary
@@ -15,7 +17,8 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from app.core.exceptions import SocialImportPhotoStateError
+from app.core.exceptions import ServiceError, SocialImportPhotoStateError, StorageServiceError
+from app.services import social_import_pipeline_service as pipeline_mod
 from app.services import storage_service as storage_module
 from app.services.social_import_job_store import SocialImportJobStore, is_being_saved
 from app.services.social_import_pipeline_service import SocialImportPipelineService
@@ -82,7 +85,7 @@ def _check(world):
 
 async def _broken_approval(world):
     _break(world, "social_import_items", "update")
-    with pytest.raises(ConnectionError):
+    with pytest.raises(ServiceError):
         await world.service().approve_photo("job-1", "photo-1")
     assert len(_wardrobe(world)) == 1
     assert world.photo(1)["status"] == "awaiting_review"
@@ -114,36 +117,182 @@ async def test_approving_again_after_a_failed_mark_does_not_save_twice(monkeypat
     assert len(world.saved) == 1  # not copied again
 
 
-async def test_a_failed_image_row_leaves_no_wardrobe_item(monkeypatch):
-    world = _review(monkeypatch)
-    _break(world, "item_images", "insert")
+def _break_copy(monkeypatch, times=1):
+    left = [times]
+    real_copy = StorageService.copy_temp_image_to_item
+
+    async def failing(**kwargs):
+        if left[0]:
+            left[0] -= 1
+            raise StorageServiceError("503 slow down")
+        return await real_copy(**kwargs)
+
+    monkeypatch.setattr(StorageService, "copy_temp_image_to_item", staticmethod(failing))
+
+
+_SAVE_STEPS = [
+    "copy",
+    ("items", "insert"),
+    ("item_images", "insert"),
+    ("social_import_items", "update"),
+]
+
+
+def _break_step(world, monkeypatch, step, times=1):
+    if step == "copy":
+        _break_copy(monkeypatch, times)
+    else:
+        _break(world, *step, times=times)
+
+
+@pytest.mark.parametrize("status", ["generated", "edited"])
+@pytest.mark.parametrize("step", _SAVE_STEPS)
+async def test_an_item_that_could_not_be_saved_can_be_saved_later(monkeypatch, step, status):
+    world = _review(monkeypatch, items=3)
+    for item in world.rows("items"):
+        item.update(status=status, name=item["id"])
+    _break_step(world, monkeypatch, step)
+
+    with pytest.raises(ServiceError, match="1 of 3 items could not be saved") as error:
+        await world.service().approve_photo("job-1", "photo-1")
+    assert error.value.status_code == 503  # the web app retries it by itself
+
+    assert [i["status"] for i in world.rows("items")] == [status, "saved", "saved"]
+    assert world.rows("items")[0]["generation_error"].startswith("Save failed: ")
+    assert world.photo(1)["status"] == "awaiting_review"
+    assert not is_being_saved(world.photo(1))
+    assert world.job["status"] == "processing"
+    assert world.temp == {"temp/seed-1-0"} and world.sources == {world.source}
+
     result = await world.service().approve_photo("job-1", "photo-1")
     await world.drained()
-    assert result["saved_count"] == 0
+
+    # The answer names every item of the photo: the first one was an error.
+    ids = {i["id"] for i in world.rows("items")}
+    assert result["saved_count"] == 3 and {i["id"] for i in result["saved_items"]} == ids
+    assert {i["id"] for i in _wardrobe(world)} == ids and len(_wardrobe(world)) == 3
+    assert len(world.db._rows_for("item_images")) == 3
+    assert {i["generation_error"] for i in world.rows("items")} == {None}
+    assert world.job["status"] == "completed"
+    assert world.temp == set() and world.sources == {world.source}
+
+
+@pytest.mark.parametrize("step", _SAVE_STEPS)
+async def test_when_no_item_can_be_saved_nothing_is_lost(monkeypatch, step):
+    world = _review(monkeypatch, items=2)
+    world.photo(1)["metadata"]["saving_since"] = "2026-01-01T00:00:00+00:00"  # dead
+    # Each item fails, and so does the note about it.
+    _break_step(world, monkeypatch, step, times=4 if step == _SAVE_STEPS[-1] else 2)
+    with pytest.raises(ServiceError, match="2 of 2 items"):
+        await world.service().approve_photo("job-1", "photo-1")
+    assert world.photo(1)["status"] == "awaiting_review"
+    assert "saving_since" not in world.photo(1)["metadata"]
+    assert len(world.temp) == 2 and world.sources == {world.source}
+    assert (await world.service().approve_photo("job-1", "photo-1"))["saved_count"] == 2
+    assert len(_wardrobe(world)) == 2
+
+
+async def test_a_photo_with_an_item_that_never_saves_can_be_rejected(monkeypatch):
+    world = _review(monkeypatch, items=2)
+    world.temp.discard("temp/seed-1-0")
+    for _ in range(2):
+        with pytest.raises(ServiceError):
+            await world.service().approve_photo("job-1", "photo-1")
+    await world.service().reject_photo("job-1", "photo-1")
+    await world.drained()
+    assert [i["status"] for i in world.rows("items")] == ["discarded", "saved"]
+    assert [i["id"] for i in _wardrobe(world)] == ["item-1-1"]
+    assert world.sources == {world.source} and world.temp == set()
+    assert world.job["status"] == "completed"
+
+
+async def test_an_item_deleted_between_two_approvals_does_not_come_back(monkeypatch):
+    world = _review(monkeypatch, items=2)
+    _break_copy(monkeypatch)
+    with pytest.raises(ServiceError):
+        await world.service().approve_photo("job-1", "photo-1")
+    _wardrobe(world).clear()
+    world.rows("items")[1]["saved_item_id"] = None  # ON DELETE SET NULL
+    result = await world.service().approve_photo("job-1", "photo-1")
+    assert [i["id"] for i in result["saved_items"]] == ["item-1-0"]
+    assert [i["id"] for i in _wardrobe(world)] == ["item-1-0"]
+
+
+async def test_a_second_approval_at_once_is_refused(monkeypatch):
+    """On another server. It leaves the mark alone, so a reject cannot delete the
+    files being saved; when the first one fails too, no mark stays behind."""
+    world = _review(monkeypatch)
+    approval, go = await _parked_approval(world, monkeypatch)
+    other = OtherServer(user_id="user-1", db=world.db)
+    with monkeypatch.context() as patch:
+        _break_copy(patch)
+        for review in (other.approve_photo, other.reject_photo):
+            with pytest.raises(SocialImportPhotoStateError, match="already being saved. .* in a few minutes"):
+                await review("job-1", "photo-1")
+    _break(world, "item_images", "insert")
+    go.set()
+    with pytest.raises(ServiceError):
+        await approval
+    assert not is_being_saved(world.photo(1))
+    assert await other.reject_photo("job-1", "photo-1") == {"rejected": True}
+    await asyncio.gather(*OtherServer._tasks.values())
+
+
+@pytest.mark.parametrize("first_fails", [True, False])
+async def test_an_approval_that_took_too_long_leaves_the_next_ones_mark(monkeypatch, first_fails):
+    """After 10 minutes another server may save the photo as well."""
+    world = _review(monkeypatch)
+    expired = (utcnow() - timedelta(seconds=610)).isoformat()
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline_mod, "utcnow_iso", lambda: expired)
+        first, go_first = await _parked_approval(world, patch)
+    other = OtherServer(user_id="user-1", db=world.db)
+    second, go_second = await _parked_approval(world, monkeypatch, other)
+    if first_fails:
+        _break(world, "social_import_items", "update", times=2)
+    go_first.set()
+    await asyncio.wait({first})
+    assert world.photo(1)["status"] == "awaiting_review"
+    assert is_being_saved(world.photo(1))
+    go_second.set()
+    assert (await second)["saved_count"] == 1
+    await world.drained()
+    assert world.photo(1)["status"] == "approved"
+    assert len(_wardrobe(world)) == 1 and world.sources == {world.source}
+
+
+@pytest.mark.parametrize("table, after", [("item_images", False), ("items", True)])
+async def test_a_half_written_item_is_not_left_in_the_wardrobe(monkeypatch, table, after):
+    world = _review(monkeypatch)
+    _break(world, table, "insert", after=after)
+    with pytest.raises(ServiceError):
+        await world.service().approve_photo("job-1", "photo-1")
     assert _wardrobe(world) == []
-    assert world.rows("items")[0]["status"] == "failed"
 
 
-async def test_a_failed_image_row_that_cannot_be_undone_keeps_the_source(monkeypatch):
+async def test_a_failed_image_row_that_cannot_be_undone_is_completed_later(monkeypatch):
     world = _review(monkeypatch)
     _break(world, "item_images", "insert")
     _break(world, "items", "delete")
-    await world.service().approve_photo("job-1", "photo-1")
-    await world.drained()
-    assert world.job["status"] == "completed"
+    with pytest.raises(ServiceError):
+        await world.service().approve_photo("job-1", "photo-1")
     assert len(_wardrobe(world)) == 1
     assert world.sources == {world.source}
+    await world.service().approve_photo("job-1", "photo-1")
+    assert len(_wardrobe(world)) == len(world.db._rows_for("item_images")) == 1
 
 
-@pytest.mark.parametrize("table", ["items", "item_images"])
+@pytest.mark.parametrize("table", ["item_images", "social_import_items"])
 async def test_a_lost_answer_is_not_a_failed_save(monkeypatch, table):
     world = _review(monkeypatch)
-    _break(world, table, "insert", after=True)
-    await world.service().approve_photo("job-1", "photo-1")
+    mode = "insert" if table == "item_images" else "update"
+    _break(world, table, mode, after=True)
+    result = await world.service().approve_photo("job-1", "photo-1")
     await world.drained()
-    saved = world.rows("items")[0]["status"] == "saved"
-    assert saved == bool(_wardrobe(world)) == bool(world.db._rows_for("item_images"))
-    assert saved is (table == "item_images")
+    assert result["saved_count"] == 1
+    assert len(_wardrobe(world)) == len(world.db._rows_for("item_images")) == 1
+    assert world.rows("items")[0]["status"] == "saved"
+    assert world.temp == set()
 
 
 async def test_sources_stay_when_the_wardrobe_cannot_be_read(monkeypatch):
@@ -158,7 +307,7 @@ async def test_sources_stay_when_the_wardrobe_cannot_be_read(monkeypatch):
     assert world.temp == set()
 
 
-async def _parked_approval(world, monkeypatch):
+async def _parked_approval(world, monkeypatch, server=None):
     """An approval that waits between reading the image and storing the item."""
     copying, go = asyncio.Event(), asyncio.Event()
     real_copy = StorageService.copy_temp_image_to_item
@@ -170,7 +319,9 @@ async def _parked_approval(world, monkeypatch):
         return promoted
 
     monkeypatch.setattr(StorageService, "copy_temp_image_to_item", staticmethod(slow_copy))
-    approval = asyncio.create_task(world.service().approve_photo("job-1", "photo-1"))
+    approval = asyncio.create_task(
+        (server or world.service()).approve_photo("job-1", "photo-1")
+    )
     await asyncio.wait_for(copying.wait(), 2)
     return approval, go
 
@@ -182,7 +333,9 @@ async def test_a_cancel_on_another_server_waits_for_the_approval(monkeypatch):
     assert world.sources == {world.source}
     _break(world, "item_images", "insert")  # an image nobody else will delete now
     go.set()
-    assert (await approval)["saved_count"] == 2
+    with pytest.raises(ServiceError):
+        await approval
+    assert len(_wardrobe(world)) == 2
     await world.drained()
     assert world.job["status"] == "cancelled"
     assert world.sources == {world.source} and world.temp == set()
@@ -211,10 +364,10 @@ async def test_an_approval_that_starts_too_late_saves_nothing(monkeypatch, other
     service = world.service()
     begin = service._begin_saving
 
-    async def late(job_id, photo):
+    async def late(job_id, photo, marked):
         args = (job_id,) if other == "cancel_job" else (job_id, photo["id"])
         await getattr(OtherServer(user_id="user-1", db=world.db), other)(*args)
-        await begin(job_id, photo)
+        await begin(job_id, photo, marked)
 
     monkeypatch.setattr(service, "_begin_saving", late)
     with pytest.raises(SocialImportPhotoStateError):
@@ -233,7 +386,7 @@ async def test_a_reject_that_loses_the_race_deletes_nothing(monkeypatch):
 
     async def then_marked(job_id, photo_id, action):
         photo = await require(job_id, photo_id, action)
-        await world.service()._begin_saving(job_id, photo)
+        world.photo(1)["metadata"]["saving_since"] = utcnow().isoformat()
         return photo
 
     monkeypatch.setattr(other, "_require_reviewable", then_marked)
@@ -241,6 +394,7 @@ async def test_a_reject_that_loses_the_race_deletes_nothing(monkeypatch):
         await other.reject_photo("job-1", "photo-1")
     assert world.sources == {world.source} and len(world.temp) == 1
     assert world.rows("items")[0]["status"] == "generated"
+    assert world.photo(1)["status"] == "awaiting_review"
 
 
 async def test_a_reject_after_the_approval_changes_nothing(monkeypatch):
@@ -262,7 +416,8 @@ async def test_a_reject_after_the_approval_changes_nothing(monkeypatch):
 
 
 async def test_a_slower_approval_does_not_unmark_a_saved_item(monkeypatch):
-    """Another server saves the item and deletes its image before the copy here."""
+    """Another server saves the item and deletes its image before the copy here,
+    which took more than 10 minutes."""
     world = _review(monkeypatch)
     real_copy = StorageService.copy_temp_image_to_item
     copies = []
@@ -270,6 +425,7 @@ async def test_a_slower_approval_does_not_unmark_a_saved_item(monkeypatch):
     async def copy_after_the_other(**kwargs):
         copies.append(1)
         if len(copies) == 1:
+            world.photo(1)["metadata"]["saving_since"] = "2026-01-01T00:00:00+00:00"
             other = OtherServer(user_id="user-1", db=world.db)
             assert (await other.approve_photo("job-1", "photo-1"))["saved_count"] == 1
         return await real_copy(**kwargs)
@@ -306,6 +462,50 @@ async def test_a_mark_whose_answer_was_lost_does_not_stay(monkeypatch, ending):
     await getattr(world.service(), ending)(*args)
     await world.drained()
     assert world.sources == world.temp == set()
+
+
+async def test_a_failed_unmark_is_repeated(monkeypatch):
+    """One short outage: the copy fails and so do the first writes after it. The
+    answer says to approve again, so that must work."""
+    world = _review(monkeypatch)
+
+    async def outage(**kwargs):
+        _break(world, "social_import_photos", "update", times=2)
+        raise StorageServiceError("503 slow down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(StorageService, "copy_temp_image_to_item", staticmethod(outage))
+        with pytest.raises(ServiceError, match="approve the photo again"):
+            await world.service().approve_photo("job-1", "photo-1")
+    assert (await world.service().approve_photo("job-1", "photo-1"))["saved_count"] == 1
+
+
+async def test_a_mark_that_lands_after_a_cancel_does_not_stay(monkeypatch):
+    """Cancelling the request does not stop the write in its worker thread."""
+    world = _review(monkeypatch)
+    writing, real_table = threading.Event(), world.db.table
+
+    def slow_first_update(name):
+        builder = real_table(name)
+        execute = builder.execute
+
+        def slow():
+            if builder._mode == "update" and not writing.is_set():
+                writing.set()
+                time.sleep(0.1)
+            return execute()
+
+        builder.execute = slow
+        return builder
+
+    world.db.table = slow_first_update
+    approval = asyncio.create_task(world.service().approve_photo("job-1", "photo-1"))
+    await world.until(writing.is_set)
+    approval.cancel()
+    await asyncio.wait({approval})
+    await asyncio.sleep(0.2)
+    assert approval.cancelled()
+    assert "saving_since" not in world.photo(1)["metadata"]
 
 
 @pytest.mark.parametrize("cancels", [1, 2])
@@ -391,7 +591,7 @@ async def test_no_wardrobe_item_ever_loses_its_source(monkeypatch, broken, steps
             args = ("job-1",) if name == "cancel_job" else ("job-1", "photo-1")
             try:
                 await getattr(servers[second], name)(*args)
-            except (SocialImportPhotoStateError, ConnectionError, RuntimeError):
+            except (ServiceError, SocialImportPhotoStateError, ConnectionError, RuntimeError):
                 pass
             _check(world)
 
@@ -405,6 +605,14 @@ async def test_no_wardrobe_item_ever_loses_its_source(monkeypatch, broken, steps
         _check(world)
         saved = {i["id"] for i in world.rows("items") if i["status"] == "saved"}
         assert saved <= {item["id"] for item in _wardrobe(world)}
+
+        # Whatever failed: a photo still up for review can be saved in full.
+        if world.photo(1)["status"] == "awaiting_review" and world.job["status"] != "cancelled":
+            world.db.table = type(world.db).table.__get__(world.db)
+            assert (await world.service().approve_photo("job-1", "photo-1"))["saved_count"] == 2
+            await world.drained()
+            _check(world)
+            assert len(_wardrobe(world)) == 2 and world.temp == set()
 
 
 async def test_a_photo_being_saved_is_not_listed(monkeypatch):

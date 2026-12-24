@@ -2275,20 +2275,21 @@ async def test_approve_photo_happy_path(monkeypatch):
     async def fake_get_photo(db, *, job_id, user_id, photo_id):
         return make_photo(status=SocialImportPhotoStatus.AWAITING_REVIEW.value)
 
+    row = {
+        "id": "i1",
+        "status": SocialImportItemStatus.GENERATED.value,
+        "generated_storage_path": "gen/1",
+    }
+
     async def fake_list_items(db, *, job_id, photo_id, user_id):
-        return [
-            {
-                "id": "i1",
-                "status": SocialImportItemStatus.GENERATED.value,
-                "generated_storage_path": "gen/1",
-            }
-        ]
+        return [dict(row)]
 
     async def fake_update_item(db, *, job_id, photo_id, item_id, user_id, updates):
         update_item_calls.append((item_id, dict(updates)))
-        return {"id": item_id, **updates}
+        row.update(updates)
+        return dict(row)
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None, only_mark_of=None):
         return {"id": photo_id, **updates}
 
     async def fake_save(social_item):
@@ -2320,7 +2321,16 @@ async def test_approve_photo_happy_path(monkeypatch):
     result = await service.approve_photo("job-1", "photo-1")
 
     assert result == {"saved_count": 1, "saved_items": [{"id": "saved-item-1", "category": None}]}
-    assert update_item_calls == [("i1", {"status": SocialImportItemStatus.SAVED.value, "saved_item_id": "saved-item-1"})]
+    assert update_item_calls == [
+        (
+            "i1",
+            {
+                "status": SocialImportItemStatus.SAVED.value,
+                "saved_item_id": "saved-item-1",
+                "generation_error": None,
+            },
+        )
+    ]
     assert cleaned == ["gen/1"]
     approved_events = [e for e in events if e["event_type"] == "photo_approved"]
     assert approved_events and approved_events[0]["payload"]["saved_count"] == 1

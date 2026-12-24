@@ -369,7 +369,7 @@ class FakeBuilder:
         for row in rows:
             keep = True
             for op, col, value in self._filters:
-                row_value = resolve_dotted(row, col)
+                row_value = resolve_dotted(row, col.replace("->>", "."))
                 if op == "eq" and row_value != value:
                     keep = False
                 elif op == "neq" and row_value == value:

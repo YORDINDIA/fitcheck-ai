@@ -176,6 +176,9 @@ Stripe, browser-E2E, mobile integration, or production-load behavior.
   left, no photo is in `processing` and no capacity retry is pending. An interrupted discovery waits the 10 minutes.
 - An approval can fail at any write and be repeated: the wardrobe item takes the id of the import item, rows that
   exist are not overwritten, and the generated image is copied and deleted only after `saved` is written.
+  Items that could not be saved stay up for review with their photo, the others are saved, and approve answers 503
+  with how many failed. The web app repeats a 503 twice by itself. A successful answer lists all saved items of the
+  photo, also those of an earlier attempt.
 - While it saves, an approval marks the photo (`metadata.saving_since`) and then reads the job status; a cancel
   writes the status and then reads the marks. So of two instances one always sees the other: the approval stops, or
   the cancel leaves the images to the approval, which cleans up when it ends. Reject answers 409 during a save. A

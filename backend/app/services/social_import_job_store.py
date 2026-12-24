@@ -49,7 +49,8 @@ _UNPROCESSED = (
 )
 
 # Photo metadata: when an approval began to save its items. Other instances do
-# not share the job lock, so this tells them to leave the images alone.
+# not share the job lock, so this tells them to leave the images alone. Only the
+# approval that wrote a mark takes it off; the time is precise enough to tell.
 SAVING_SINCE_KEY = "saving_since"
 # An older mark was left by an approval that died.
 SAVING_TIMEOUT_SECONDS = 600
@@ -354,8 +355,10 @@ class SocialImportJobStore:
         photo_id: str,
         updates: Dict[str, Any],
         only_statuses: Optional[Iterable[SocialImportPhotoStatus]] = None,
+        only_mark_of: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Update one photo; None when it is missing or not in ``only_statuses``."""
+        """Update one photo; None when it is missing, not in ``only_statuses`` or
+        its saving mark is no longer the one in the row ``only_mark_of``."""
         payload = dict(updates)
         payload["updated_at"] = _utc_now_iso()
         query = (
@@ -367,6 +370,10 @@ class SocialImportJobStore:
         )
         if only_statuses is not None:
             query = query.in_("status", [status.value for status in only_statuses])
+        if only_mark_of is not None:
+            mark = (only_mark_of.get("metadata") or {}).get(SAVING_SINCE_KEY)
+            column = f"metadata->>{SAVING_SINCE_KEY}"
+            query = query.eq(column, mark) if mark else query.is_(column, "null")
         result = await asyncio.to_thread(query.execute)
         rows = result.data or []
         return rows[0] if rows else None

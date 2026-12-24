@@ -19,6 +19,7 @@ from app.agents.item_extraction_agent import get_item_extraction_agent
 from app.core.concurrency import EXTRACTION_SEMAPHORE
 from app.core.config import settings
 from app.core.exceptions import (
+    ServiceError,
     SocialImportAuthRequiredError,
     SocialImportError,
     SocialImportJobNotFoundError,
@@ -62,6 +63,7 @@ _REVIEWABLE_PHOTO_STATUSES = (
     SocialImportPhotoStatus.BUFFERED_READY,
 )
 _UNSAVED_ITEM_STATUSES = (SocialImportItemStatus.GENERATED, SocialImportItemStatus.EDITED)
+_BEING_SAVED = "This photo is already being saved. Please try again in a few minutes."
 _TERMINAL_JOB_VALUES = {status.value for status in TERMINAL_JOB_STATUSES}
 
 
@@ -124,6 +126,8 @@ class SocialImportPipelineService:
     STALE_JOB_THRESHOLD_SECONDS = 600
     # How long a cancel waits for the run to finish the write it is in.
     CANCEL_WAIT_SECONDS = 15
+    # A mark that stays blocks reviews of its photo for SAVING_TIMEOUT_SECONDS.
+    UNMARK_RETRY_DELAY_SECONDS = 0.2
 
     def __init__(self, *, user_id: str, db):
         self.user_id = user_id
@@ -1506,21 +1510,35 @@ class SocialImportPipelineService:
             )
         if await self._is_cancelled(job_id):
             raise SocialImportPhotoStateError("This import was cancelled")
+        if is_being_saved(photo):
+            raise SocialImportPhotoStateError(_BEING_SAVED)
         return photo
 
     async def approve_photo(self, job_id: str, photo_id: str) -> Dict[str, Any]:
         async with self._job_lock(job_id):
             photo = await self._require_reviewable(job_id, photo_id, "approved")
+            unmarked = dict(photo.get("metadata") or {})
+            unmarked.pop(SAVING_SINCE_KEY, None)
+            marked = {**photo, "metadata": {**unmarked, SAVING_SINCE_KEY: utcnow_iso()}}
             try:
-                await self._begin_saving(job_id, photo)
+                await self._begin_saving(job_id, photo, marked)
                 saved_items = await self._save_items(job_id, photo_id)
-                await self._end_saving(
-                    job_id, photo, status=SocialImportPhotoStatus.APPROVED
-                )
+                approved = {
+                    "status": SocialImportPhotoStatus.APPROVED.value,
+                    "reviewed_at": utcnow_iso(),
+                    "metadata": unmarked,
+                }
+                await self._write_review(job_id, marked, approved)
             except BaseException:
                 # Also when the mark failed: it may be stored, its answer lost.
                 await self._best_effort(
-                    "end the approval", job_id, self._end_saving(job_id, photo)
+                    "end the approval",
+                    job_id,
+                    with_retry(
+                        lambda: self._write_review(job_id, marked, {"metadata": unmarked}),
+                        max_retries=3,
+                        initial_delay=self.UNMARK_RETRY_DELAY_SECONDS,
+                    ),
                 )
                 raise
             finally:
@@ -1545,50 +1563,37 @@ class SocialImportPipelineService:
         await self.schedule_job(self, job_id)
         return {"saved_count": len(saved_items), "saved_items": saved_items}
 
-    async def _begin_saving(self, job_id: str, photo: Dict[str, Any]) -> None:
+    async def _begin_saving(
+        self, job_id: str, photo: Dict[str, Any], marked: Dict[str, Any]
+    ) -> None:
         """Mark the photo as being saved, unless the import was cancelled.
 
         Mark first, then read the job; a cancel writes the job first, then reads
         the marks. So at least one of the two sees the other.
         """
-        marked = await SocialImportJobStore.update_photo(
-            self.db,
-            job_id=job_id,
-            user_id=self.user_id,
-            photo_id=photo["id"],
-            updates={
-                "metadata": {**(photo.get("metadata") or {}), SAVING_SINCE_KEY: utcnow_iso()}
-            },
-            only_statuses=_REVIEWABLE_PHOTO_STATUSES,
-        )
-        if marked is None:
-            raise SocialImportPhotoStateError("Only photos awaiting review can be approved")
+        # Not left to land after the mark was taken off again.
+        if not await _finish_despite_cancel(
+            self._write_review(job_id, photo, {"metadata": marked["metadata"]})
+        ):
+            raise SocialImportPhotoStateError(_BEING_SAVED)
         if await self._is_cancelled(job_id):
             raise SocialImportPhotoStateError("This import was cancelled")
 
-    async def _end_saving(
-        self,
-        job_id: str,
-        photo: Dict[str, Any],
-        status: Optional[SocialImportPhotoStatus] = None,
-    ) -> None:
-        """Take the mark of _begin_saving off, with the approval if it succeeded."""
-        updates: Dict[str, Any] = {
-            "metadata": {
-                key: value
-                for key, value in (photo.get("metadata") or {}).items()
-                if key != SAVING_SINCE_KEY
-            }
-        }
-        if status is not None:
-            updates.update(status=status.value, reviewed_at=utcnow_iso())
-        await SocialImportJobStore.update_photo(
+    async def _write_review(
+        self, job_id: str, photo: Dict[str, Any], updates: Dict[str, Any]
+    ) -> bool:
+        """Update a photo that is up for review, unless an approval has marked
+        it since ``photo`` was read or has replaced the mark in there."""
+        written = await SocialImportJobStore.update_photo(
             self.db,
             job_id=job_id,
             user_id=self.user_id,
             photo_id=photo["id"],
             updates=updates,
+            only_statuses=_REVIEWABLE_PHOTO_STATUSES,
+            only_mark_of=photo,
         )
+        return written is not None
 
     async def _is_cancelled(self, job_id: str) -> bool:
         job = await SocialImportJobStore.get_job(
@@ -1601,78 +1606,81 @@ class SocialImportPipelineService:
             await self._clean_up_ended_job(job_id)
 
     async def _save_items(self, job_id: str, photo_id: str) -> List[Dict[str, Any]]:
-        """Put the photo's items that are up for review into the wardrobe."""
-        items = await SocialImportJobStore.list_items_for_photo(
-            self.db,
-            job_id=job_id,
-            photo_id=photo_id,
-            user_id=self.user_id,
-        )
-        saved_items: List[Dict[str, Any]] = []
-        for item in items:
-            if item.get("status") not in {s.value for s in _UNSAVED_ITEM_STATUSES}:
+        """Put the photo's items that are up for review into the wardrobe.
+
+        Returns all its saved items, also those of an earlier attempt. Raises
+        when some could not be saved: they stay up for review with the photo.
+        """
+        scope = {"job_id": job_id, "photo_id": photo_id, "user_id": self.user_id}
+        unsaved = {s.value for s in _UNSAVED_ITEM_STATUSES}
+        for item in await SocialImportJobStore.list_items_for_photo(self.db, **scope):
+            if item.get("status") not in unsaved:
                 continue
-            row = {
-                "job_id": job_id,
-                "photo_id": photo_id,
-                "item_id": item["id"],
-                "user_id": self.user_id,
-            }
+            row = {**scope, "item_id": item["id"]}
             try:
                 saved_item_id = await self._save_item_from_social_item(item)
+                if saved_item_id:
+                    await SocialImportJobStore.update_item(
+                        self.db,
+                        **row,
+                        updates={
+                            "status": SocialImportItemStatus.SAVED.value,
+                            "saved_item_id": saved_item_id,
+                            "generation_error": None,
+                        },
+                    )
             except Exception as save_error:
                 logger.warning(
                     "Failed to save approved social import item",
                     error=str(save_error),
                     **row,
                 )
-                await SocialImportJobStore.update_item(
-                    self.db,
-                    **row,
-                    updates={
-                        "status": SocialImportItemStatus.FAILED.value,
-                        "generation_error": f"Save failed: {save_error}",
-                    },
-                    # Not if an approval on another instance has saved it.
-                    only_statuses=_UNSAVED_ITEM_STATUSES,
+                await self._best_effort(
+                    "note the failed save",
+                    job_id,
+                    SocialImportJobStore.update_item(
+                        self.db,
+                        **row,
+                        updates={"generation_error": f"Save failed: {save_error}"},
+                        only_statuses=_UNSAVED_ITEM_STATUSES,
+                    ),
                 )
-                continue
-            if not saved_item_id:
-                continue
-            await SocialImportJobStore.update_item(
-                self.db,
-                **row,
-                updates={
-                    "status": SocialImportItemStatus.SAVED.value,
-                    "saved_item_id": saved_item_id,
-                },
+
+        # The rows decide, not the errors: an answer may have been lost, or an
+        # approval on another instance may have saved the item meanwhile.
+        items = await SocialImportJobStore.list_items_for_photo(self.db, **scope)
+        saved = [i for i in items if i["status"] == SocialImportItemStatus.SAVED.value]
+        failed = [
+            i for i in items if i["status"] in unsaved and i.get("generated_storage_path")
+        ]
+        # Only now: until SAVED is written, a new approval needs the image.
+        await StorageService.cleanup_temp_images(
+            self.db,
+            [i["generated_storage_path"] for i in saved if i.get("generated_storage_path")],
+        )
+        if failed:
+            raise ServiceError(
+                f"{len(failed)} of {len(failed) + len(saved)} items could not be saved. "
+                "Please approve the photo again, or reject it to leave them out.",
+                "social_import",
             )
-            saved_items.append({"id": saved_item_id, "category": item.get("category")})
-            # Only now: until SAVED is written, a new approval needs it.
-            await StorageService.cleanup_temp_images(
-                self.db, [item["generated_storage_path"]]
-            )
-        return saved_items
+        return [
+            {"id": i["saved_item_id"], "category": i.get("category")}
+            for i in saved
+            if i.get("saved_item_id")
+        ]
 
     async def reject_photo(self, job_id: str, photo_id: str) -> Dict[str, Any]:
         async with self._job_lock(job_id):
             photo = await self._require_reviewable(job_id, photo_id, "rejected")
-            if not is_being_saved(photo):
-                photo = await SocialImportJobStore.update_photo(
-                    self.db,
-                    job_id=job_id,
-                    user_id=self.user_id,
-                    photo_id=photo_id,
-                    updates={
-                        "status": SocialImportPhotoStatus.REJECTED.value,
-                        "reviewed_at": utcnow_iso(),
-                    },
-                    only_statuses=_REVIEWABLE_PHOTO_STATUSES,
-                )
             # Rejected first, files second: an approval on another instance has
             # either left its mark in the row by now or will find it rejected.
-            if photo is None or is_being_saved(photo):
-                raise SocialImportPhotoStateError("This photo is already being saved")
+            rejected = {
+                "status": SocialImportPhotoStatus.REJECTED.value,
+                "reviewed_at": utcnow_iso(),
+            }
+            if not await self._write_review(job_id, photo, rejected):
+                raise SocialImportPhotoStateError(_BEING_SAVED)
             items = await SocialImportJobStore.list_items_for_photo(
                 self.db,
                 job_id=job_id,
