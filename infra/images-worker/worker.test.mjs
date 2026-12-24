@@ -367,6 +367,103 @@ describe('key authorization', () => {
 });
 
 // ==========================================================================
+// 2b. properties — seeded, so that a failure repeats
+// ==========================================================================
+function seededPick(seed) {
+  // mulberry32
+  let state = seed;
+  const below = (n) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+  return { below, from: (values) => values[below(values.length)] };
+}
+
+/** The text with one character dropped, doubled, replaced or changed in case. */
+function altered(text, pick) {
+  const at = pick.below(text.length);
+  const [head, char, tail] = [text.slice(0, at), text[at], text.slice(at + 1)];
+  const flipped = char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase();
+  const result = head + pick.from(['', char + char, char === '0' ? '1' : '0', flipped]) + tail;
+  return result === text ? `${text}0` : result;
+}
+
+describe('authorization properties', () => {
+  // Every key exists, so only the authorization decides the status.
+  const everything = () => {
+    const env = makeEnv();
+    env.IMAGES_BUCKET.get = async () => r2Object();
+    return env;
+  };
+
+  it('only the owner segment decides who may read a users/ key', async () => {
+    const pick = seededPick(20261224);
+    const seen = { 200: 0, 404: 0 };
+    for (let i = 0; i < 400; i += 1) {
+      const hex = () => Array.from({ length: 32 }, () => pick.below(16).toString(16)).join('');
+      const user = hex().replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+      const owner = pick.from([
+        user,
+        user,
+        OTHER_USER,
+        altered(user, pick),
+        `${user}${hex()}`,
+        `${OTHER_USER}/${user}`,
+        ` ${user}`,
+        'users',
+      ]);
+      // The reader's id in any other place must not help, nor another id hurt.
+      const planted = pick.from([user, OTHER_USER, owner.replace('/', '-')]);
+      const rest = pick.from([
+        `${pick.from(['items', 'outfits', 'avatars', 'sources', 'feedback'])}/${hex()}.jpg`,
+        `items/${hex()}_thumb.webp`,
+        `${pick.from(['tmp', 'generated'])}/${planted}/${hex()}.png`,
+        `avatars/${planted.trim()}.webp`,
+      ]);
+      const key = `users/${encodeURIComponent(owner)}/${rest.split('/').map(encodeURIComponent).join('/')}`;
+      const res = await call(key, { token: await mintToken({ sub: user }), env: everything() });
+      assert.equal(res.status, owner === user ? 200 : 404, `case ${i}: ${user} reads ${key}`);
+      seen[res.status] += 1;
+    }
+    assert.ok(seen[200] > 50 && seen[404] > 50, JSON.stringify(seen));
+  });
+
+  it('a token with any required claim dropped or altered opens nothing', async () => {
+    const pick = seededPick(4242);
+    const now = Math.floor(Date.now() / 1000);
+    const good = {
+      sub: USER,
+      iss: `${SUPABASE_URL}/auth/v1`,
+      aud: 'authenticated',
+      exp: now + 3600,
+    };
+    for (let i = 0; i < 400; i += 1) {
+      const claim = pick.from(Object.keys(good));
+      const value = good[claim];
+      const bad = pick.from([
+        undefined,
+        null,
+        '',
+        true,
+        [value],
+        { value },
+        claim === 'exp' ? now - 61 - pick.below(1e9) : altered(value, pick),
+        claim === 'exp' ? String(value) : pick.below(1e9),
+      ]);
+      // Claims the Worker does not require must not make up for the bad one.
+      const extra = pick.from([{}, { nbf: now - 10 }, { role: 'service_role', email: USER }]);
+      const token = (claims) => mintToken({ ...good, ...extra, ...claims });
+      const name = `case ${i}: ${claim} = ${JSON.stringify(bad)}`;
+      assert.equal((await call(KEY, { token: await token({}), env: everything() })).status, 200, name);
+      const res = await call(KEY, { token: await token({ [claim]: bad }), env: everything() });
+      assert.equal(res.status, 404, name);
+    }
+  });
+});
+
+// ==========================================================================
 // 3. cache-control — do not override a deliberate short TTL
 // ==========================================================================
 describe('cache-control', () => {
