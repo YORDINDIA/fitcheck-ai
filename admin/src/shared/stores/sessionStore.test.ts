@@ -542,6 +542,22 @@ describe('sessionStore while a refresh is in flight', () => {
   )
 })
 
+it('a database outage behind a request keeps the session', async () => {
+  setTokens({ access_token: 'a', refresh_token: 'r' })
+  useSessionStore.setState({ status: 'authed' })
+  server.use(
+    http.get('*/api/v1/admin/audit', () =>
+      HttpResponse.json(
+        { error: 'User profile lookup failed', code: 'AUTH_PROFILE_LOOKUP_ERROR', details: {} },
+        { status: 503 },
+      ),
+    ),
+  )
+  await expect(apiGet('/api/v1/admin/audit')).rejects.toMatchObject({ status: 503 })
+  expect(useSessionStore.getState().status).toBe('authed')
+  expect(getTokens()?.refresh_token).toBe('r')
+})
+
 describe('sessionStore when another tab changes the stored session', () => {
   const pair = (sub: string, issue: number, refresh: string) => ({
     access_token: jwt(sub, issue),

@@ -12,7 +12,7 @@ from supabase import Client
 from app.db.connection import get_db, SupabaseDB
 from app.core.middleware import apply_user_language
 from app.core.security import verify_token, TokenData
-from app.core.exceptions import AuthenticationError, PermissionDeniedError
+from app.core.exceptions import AuthenticationError, PermissionDeniedError, ServiceError
 from app.core import user_profile_cache
 from app.utils.datetime_util import utcnow_iso
 from app.utils.db import maybe_single_data
@@ -137,6 +137,11 @@ async def _select_user_row(db: Client, *, columns: str, user_id: str, operation:
             )
 
 
+def _auth_user_is_gone(error: Exception) -> bool:
+    """Whether Supabase Auth answered that the account does not exist."""
+    return getattr(error, "code", None) == "user_not_found" or getattr(error, "status", None) == 404
+
+
 async def _provision_profile(token_data: TokenData, db: Client) -> Dict[str, Any]:
     """Create a first-login profile while the cache single-flight lock is held."""
     logger.info("Auto-creating profile for OAuth user %s", token_data.sub)
@@ -198,8 +203,9 @@ async def get_current_user(
         User data dict
 
     Raises:
-        AuthenticationError: If user profile could not be loaded or created,
-            or the account is suspended (is_active is False).
+        AuthenticationError: If the account no longer exists or is suspended
+            (is_active is False).
+        ServiceError: If the database gave no answer about the profile.
     """
     try:
         # supabase-py's Client is synchronous; this blocks the event loop for
@@ -252,7 +258,12 @@ async def get_current_user(
                     token_data.sub,
                     error,
                 )
-                raise AuthenticationError(
+                if _auth_user_is_gone(error):
+                    raise AuthenticationError(
+                        "User account no longer exists",
+                        error_code="AUTH_PROFILE_NOT_FOUND",
+                    ) from error
+                raise ServiceError(
                     message="User profile could not be loaded or created",
                     error_code="AUTH_PROFILE_ERROR",
                 ) from error
@@ -261,16 +272,19 @@ async def get_current_user(
             token_data.sub,
             _load_or_provision_profile,
         )
-    except AuthenticationError:
+    except (AuthenticationError, ServiceError):
         raise
     except Exception as error:
+        # A 401 makes the apps sign the person out; a database that did not
+        # answer says nothing about the token, so this is a 503.
+        #
         # With maybe_single, a raised error is NEVER a missing profile (the
         # id lookup is on the PK, so PGRST116/multi-row is impossible) —
         # timeouts, permissions and other database errors must not be
         # misclassified as a missing profile. `_is_missing_profile_error` is
         # kept for legacy error surfaces that still raise PGRST116.
         logger.warning("Failed to load user profile for %s: %s", token_data.sub, error)
-        raise AuthenticationError(
+        raise ServiceError(
             message="User profile lookup failed",
             error_code="AUTH_PROFILE_LOOKUP_ERROR",
         ) from error

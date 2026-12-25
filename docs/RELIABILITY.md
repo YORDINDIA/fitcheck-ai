@@ -1,7 +1,7 @@
 # Reliability
 
 Status: verified  
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 The [user-story ledger](./product-specs/user-story-ledger.md) is the source of
 truth for verification status. Current tests are primarily unit/service/widget
@@ -101,6 +101,8 @@ Stripe, browser-E2E, mobile integration, or production-load behavior.
 
 ## Client expectations
 
+- A 401 means the session was refused and makes the apps sign the person out. When the database gives no answer about
+  the profile, `get_current_user` answers a 503 (`AUTH_PROFILE_LOOKUP_ERROR`, `AUTH_PROFILE_ERROR`) instead.
 - Web: token refresh queue on 401; background job UI (`jobUiStore`) for multi-step AI.
 - Duplicate checks: use `checkDuplicatesQueued` (3-slot concurrency queue) during batch save—not unbounded parallel embedding calls. Per-card one-shot keys live in `ExtractedItemCard`, not the queue itself.
 - Empty wardrobe: server short-circuits `POST /items/check-duplicates` without embedding/Pinecone.

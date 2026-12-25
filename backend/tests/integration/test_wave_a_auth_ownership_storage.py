@@ -8,7 +8,7 @@ import pytest
 from app.api.v1 import items as items_module
 from app.api.v1 import outfits as outfits_module
 from app.api.v1 import users as users_module
-from app.core.exceptions import AuthenticationError, DatabaseError, UnsupportedMediaTypeError
+from app.core.exceptions import DatabaseError, ServiceError, UnsupportedMediaTypeError
 from app.services.storage_service import StorageService
 
 from tests.utils.fake_db import FakeDB
@@ -481,10 +481,12 @@ async def test_profile_lookup_failure_does_not_trigger_auto_provisioning():
     from app.api.v1.deps import get_current_user
     from app.core.security import TokenData
 
-    with pytest.raises(AuthenticationError) as exc_info:
+    # 503, not 401: every app signs the person out on a 401.
+    with pytest.raises(ServiceError) as exc_info:
         await get_current_user(db=db, token_data=TokenData(sub=USER_ID))
 
-    assert getattr(exc_info.value, "error_code", None) == "AUTH_PROFILE_LOOKUP_ERROR"
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.error_code == "AUTH_PROFILE_LOOKUP_ERROR"
     assert db.auth.admin.get_user_by_id.called is False
 
 
