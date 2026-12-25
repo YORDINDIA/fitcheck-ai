@@ -97,3 +97,29 @@ it('saves a regenerated photo with its own storage path', async () => {
     { image_url: 'new.png', thumbnail_url: 'new.png', storage_path: 'new/path', is_primary: true },
   ])
 })
+
+it.each(['arrives', 'fails'])('an item deleted while its new photo is made stays deleted when the photo %s', async (how) => {
+  let finish!: () => void
+  vi.mocked(generateProductImage).mockImplementation(
+    () =>
+      new Promise((resolve, reject) => {
+        finish = () =>
+          how === 'arrives'
+            ? resolve({ image_url: 'new.png', storage_path: 'new/path' } as never)
+            : reject(new Error('busy'))
+      }),
+  )
+  review(['shirt', 'shoe'])
+  open()
+  fireEvent.click(screen.getAllByRole('button', { name: /regenerate/i })[0])
+  await waitFor(() => expect(generateProductImage).toHaveBeenCalled())
+  fireEvent.click(screen.getAllByRole('button', { name: 'Delete item' })[0])
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  expect(screen.getAllByRole('button', { name: /regenerate/i })).toHaveLength(1)
+
+  await act(async () => finish())
+  expect(screen.getAllByRole('button', { name: /regenerate/i })).toHaveLength(1)
+  await act(async () => save())
+  await waitFor(() => expect(onUploadComplete).toHaveBeenCalled())
+  expect(vi.mocked(createItem).mock.calls.map(([body]) => body.name)).toEqual(['shoe'])
+})

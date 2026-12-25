@@ -392,18 +392,19 @@ it('no order of job events, replays included, takes back what the user has', () 
           }
         }
         for (const name of steps) {
+          const wasDeleted = item().status === 'deleted'
           if (name === 'replay') history.forEach(check)
           else if (name === 'delete') act(() => hook.current.deleteItem('t1'))
-          else if (item().status === 'deleted' && name.startsWith('regenerate')) continue
           else if (name === 'regenerate') {
             act(() => hook.current.updateItem('t1', { ...mine, status: 'generated', generationError: undefined }))
-            isMine = true
+            isMine = isMine || item().status !== 'deleted'
           } else if (name === 'regenerateFails') {
             act(() => hook.current.updateItem('t1', { status: 'failed', generationError: 'busy' }))
           } else {
             check(name)
             history.push(name)
           }
+          if (wasDeleted) expect(item().status).toBe('deleted')
         }
       }),
     )

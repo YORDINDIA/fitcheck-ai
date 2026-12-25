@@ -1247,13 +1247,14 @@ export function useBatchExtraction(): UseBatchExtractionReturn {
   }, [disconnect]);
 
   /**
-   * Update a detected item
+   * Update a detected item. A deleted one stays as it is: an answer the user no
+   * longer waits for, such as a regenerated photo, must not bring it back.
    */
   const updateItem = useCallback((tempId: string, updates: Partial<DetectedItem>) => {
     useBatchExtractionStore.setState((prev) => ({
       ...prev,
       allDetectedItems: prev.allDetectedItems.map((item) =>
-        item.tempId === tempId ? { ...item, ...updates } : item
+        item.tempId === tempId && item.status !== 'deleted' ? { ...item, ...updates } : item
       ),
     }));
   }, []);
