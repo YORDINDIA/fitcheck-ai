@@ -27,7 +27,7 @@ vi.mock('@/stores/upgradePromptStore', () => ({
   useUpgradePromptStore: { getState: () => ({ open: mocks.openUpgradePrompt }) },
 }))
 
-import { cancelSocialImportJob, startSocialImportJob } from '@/api/socialImport'
+import { approveSocialImportPhoto, cancelSocialImportJob, startSocialImportJob } from '@/api/socialImport'
 import { useSocialImportQueue } from '../useSocialImportQueue'
 
 const JOB_KEY = 'fitcheck.socialImport.activeJobId'
@@ -246,4 +246,23 @@ describe('useSocialImportQueue', () => {
     expect(result.current.state.status).toBe('created')
     expect(window.localStorage.getItem(JOB_KEY)).toBe('job-2')
   })
+})
+
+it('a failed approval shows which items it did save', async () => {
+  const review = (status: string) =>
+    makeJob('processing', {
+      awaiting_review_photo: { id: 'p1', ordinal: 1, items: [{ id: 'i1', status }] },
+    } as unknown as Partial<SocialImportJobData>)
+  localStorage.setItem(JOB_KEY, 'job-1')
+  mocks.getSocialImportStatus.mockResolvedValueOnce(review('generated'))
+  const hook = renderHook(() => useSocialImportQueue())
+  await waitFor(() => expect(hook.result.current.state.awaitingPhotoId).toBe('p1'))
+
+  mocks.getSocialImportStatus.mockResolvedValue(review('saved'))
+  vi.mocked(approveSocialImportPhoto).mockRejectedValueOnce(new Error('1 item could not be saved'))
+  await act(async () => {
+    await expect(hook.result.current.approveAwaiting()).rejects.toThrow('could not be saved')
+  })
+
+  expect(hook.result.current.state.job?.awaiting_review_photo?.items[0].status).toBe('saved')
 })

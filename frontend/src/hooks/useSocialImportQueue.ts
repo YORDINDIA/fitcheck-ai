@@ -410,7 +410,11 @@ export function useSocialImportQueue(): UseSocialImportQueue {
 
   const approveAwaiting = useCallback(async () => {
     if (!state.jobId || !state.awaitingPhotoId) return []
-    const savedItems = await approveSocialImportPhoto(state.jobId, state.awaitingPhotoId)
+    const savedItems = await approveSocialImportPhoto(state.jobId, state.awaitingPhotoId).catch(async (error) => {
+      // Some items may be saved already; the review must show them as final.
+      await refreshStatus().catch(() => {})
+      throw error
+    })
     // Status refresh is best-effort: the approval itself already succeeded
     // server-side, so a transient refresh failure must not lose the saved
     // items (BatchExtractionFlow auto-creates an outfit from them).

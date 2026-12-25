@@ -141,6 +141,20 @@ describe('SocialImportQueueReview', () => {
     expect(onItemUpdate).toHaveBeenLastCalledWith('p1', 'i1', { name: 'Shirt' })
   })
 
+  it('an edit of an item that an earlier approval saved neither blocks Approve nor stays on screen', async () => {
+    onItemUpdate.mockRejectedValue(new Error('This item can no longer be edited'))
+    type(field('Shirt'), 'Linen shirt')
+    await act(async () => press(/approve/i))
+    expect(onApprove).not.toHaveBeenCalled()
+
+    show({ ...photo, items: [{ ...photo.items[0], status: 'saved' }] })
+    expect(field('Shirt')).toBeDisabled()
+    onItemUpdate.mockClear()
+    await act(async () => press(/approve/i))
+    expect(onItemUpdate).not.toHaveBeenCalled()
+    expect(onApprove).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves an edit that failed on an earlier photo behind', async () => {
     onItemUpdate.mockRejectedValue(new Error('offline'))
     type(field('Shirt'), 'Linen shirt')

@@ -79,8 +79,12 @@ export function SocialImportQueueReview({
     send()
   }
 
+  // An item an earlier approval saved is final: its edit can never succeed, so it must not hold up Approve.
+  const openItems = awaitingPhoto.items.filter((item) => item.status !== 'saved')
   const failedHere = () =>
-    [...failedEdits.current].filter(([key]) => key.startsWith(`${awaitingPhoto.id}:`)).map(([, send]) => send)
+    [...failedEdits.current]
+      .filter(([key]) => openItems.some((item) => key.startsWith(`${awaitingPhoto.id}:${item.id}:`)))
+      .map(([, send]) => send)
 
   /** The click that blurs a field comes before that field's edit is saved. */
   const decide = async (action: () => Promise<void>, needsEdits: boolean) => {
@@ -113,31 +117,34 @@ export function SocialImportQueueReview({
           <PinGrid className="columns-1 sm:columns-2 md:columns-2 lg:columns-2 xl:columns-2 2xl:columns-2">
             {awaitingPhoto.items.map((item) => (
               <div key={item.id} className="rounded-md border border-border bg-background p-3">
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Input
-                    defaultValue={item.name || ''}
-                    placeholder={t('extract.itemName')}
-                    onBlur={(e) => saveField(item, 'name', e.target.value)}
-                  />
-                  <Input
-                    defaultValue={item.category}
-                    placeholder={t('filters.category')}
-                    onBlur={(e) => saveField(item, 'category', e.target.value)}
-                  />
-                </div>
+                {/* A new key shows what was saved instead of an edit that came too late. */}
+                <fieldset key={String(item.status === 'saved')} disabled={item.status === 'saved'} className="min-w-0">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Input
+                      defaultValue={item.name || ''}
+                      placeholder={t('extract.itemName')}
+                      onBlur={(e) => saveField(item, 'name', e.target.value)}
+                    />
+                    <Input
+                      defaultValue={item.category}
+                      placeholder={t('filters.category')}
+                      onBlur={(e) => saveField(item, 'category', e.target.value)}
+                    />
+                  </div>
 
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                  <Input
-                    defaultValue={(item.colors || []).join(', ')}
-                    placeholder={t('extract.colorsCommaSeparated')}
-                    onBlur={(e) => saveField(item, 'colors', e.target.value)}
-                  />
-                  <Input
-                    defaultValue={item.material || ''}
-                    placeholder={t('extract.material')}
-                    onBlur={(e) => saveField(item, 'material', e.target.value)}
-                  />
-                </div>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <Input
+                      defaultValue={(item.colors || []).join(', ')}
+                      placeholder={t('extract.colorsCommaSeparated')}
+                      onBlur={(e) => saveField(item, 'colors', e.target.value)}
+                    />
+                    <Input
+                      defaultValue={item.material || ''}
+                      placeholder={t('extract.material')}
+                      onBlur={(e) => saveField(item, 'material', e.target.value)}
+                    />
+                  </div>
+                </fieldset>
 
                 {item.generated_image_url ? (
                   <img loading="lazy" decoding="async"
