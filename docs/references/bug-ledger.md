@@ -1,6 +1,6 @@
 # Bug ledger
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 One row per class of bug this project has fixed, with the rule that prevents it
 and the test that holds the rule. Add a row when a fix belongs to no class here;
@@ -58,7 +58,7 @@ that belong to no single service.
 |---|---|---|---|---|---|
 | 18 | Query without the user | A3-02, A9-01, egress RCA, 043 | Service role skips row policies, so each query names the user | `test_migration_policy_scoping.py`; code review for queries | X |
 | 19 | One user's session on a shared client | knot 2 | A login never touches a shared object | `test_interleaved_users_only_ever_send_their_own_token` | P |
-| 20 | Stale answer or cache after logout, switch or change | F1-01 to F1-11, A9-04, 342299e | Data carries its user and its generation; a late answer is dropped | web: `requestCache.test.ts` model, `authStore.tokens.test.ts`, `photoshootStore.runs.test.ts`, `useBatchExtraction.test.ts` | P |
+| 20 | Stale answer or cache after logout, switch or change | F1-01 to F1-11, A9-04, 342299e, new (database outage answered 401) | Data carries its user and its generation; a late answer is dropped | web: `requestCache.test.ts` model, `authStore.tokens.test.ts`, `photoshootStore.runs.test.ts`, `useBatchExtraction.test.ts`, `test_missing_profile_provision_crash_is_an_outage_not_a_refusal` | P |
 | 21 | Admin role and backend disagree | A8-01 to A8-03 | The backend decides; every admin route is swept | `test_non_admin_is_forbidden_on_every_admin_route`, `test_admin_reaches_every_admin_route` | E |
 | 22 | Internal address fetched, path traversal | A3-04, A5-01, new (`127.1`, `127。0。0。1`, IPv4 inside IPv6) | One rule says which addresses are public. Read the host as the HTTP client does, on each hop | `test_no_spelling_of_an_internal_address_is_fetched`, `test_no_internal_ipv6_address_is_fetched`, `test_the_checked_address_is_the_one_connected_to_for_every_host_spelling`, `test_an_import_only_ever_connects_to_an_address_it_checked`, `test_an_accepted_redirect_stays_below_the_allowed_root`, `test_path_params_cannot_change_the_route` | P |
 | 23 | Caller chooses its rate-limit identity or a sign-in target | B-04, OAuth popup | Trust only the hop our proxy added; compare whole hosts | `test_a_caller_cannot_choose_the_address_it_is_limited_by`, `test_sign_in_results_are_posted_to_our_own_pages_only` | P |
@@ -69,7 +69,7 @@ that belong to no single service.
 
 | # | Class | First seen | Rule | Test | Kind |
 |---|---|---|---|---|---|
-| 26 | Finished job changes again; cancel loses a race | 2557daf, PR 27 | Terminal is final in memory and in the row | `test_exhaustive_transition_table`, `test_exhaustive_job_transitions`; web and mobile transition tables | E |
+| 26 | Finished job changes again; cancel loses a race | 2557daf, PR 27, new (a deleted item came back with its regenerated photo; an edit of a saved import item blocked Approve) | Terminal is final in memory and in the row | `test_exhaustive_transition_table`, `test_exhaustive_job_transitions`; web and mobile transition tables, "no order of job events, replays included, takes back what the user has" | E |
 | 27 | Created twice on retry | F1-07, A9-06, 047 | The client names the request; the database keeps one | `test_create_item_race_collapses_onto_client_request_id_winner` and siblings; web batch save: `BatchExtractionFlow.save.test.tsx` | X, P |
 | 28 | Memory grows with slow readers or old jobs | 512 MB plan, A5-08 | Each queue, history and registry is bounded; live work is never evicted | `test_sse_slow_consumer.py`, `test_a_live_job_is_never_evicted` | X |
 | 29 | Lock dropped while in use | new (`KeyedLock`) | A lock lives as long as someone holds or awaits it | `test_one_key_admits_one_task_and_no_lock_is_left_behind` | P |

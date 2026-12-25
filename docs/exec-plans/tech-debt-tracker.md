@@ -1,6 +1,6 @@
 # Tech debt tracker
 
-Last updated: 2026-11-25 (TD-030–TD-157)
+Last updated: 2026-12-25 (TD-030–TD-163)
 
 | ID | Item | Severity | Domain | Notes |
 |----|------|----------|--------|-------|
@@ -171,6 +171,12 @@ Last updated: 2026-11-25 (TD-030–TD-157)
 | TD-155 | Route stays `/wardrobe` while the UI says Closet | low | web, mobile | The closet rename changed copy only. `UI_UX_IMPROVEMENTS.md` section 6 kept the route and deferred any `/closet` route or redirect. No `/closet` route exists in `frontend/src`. Decide whether the copy change needs a redirect. Found in UI_UX_IMPROVEMENTS.md section 6, which is removed on 2026-11-25 (U-04). |
 | TD-156 | Two scripts fetch without a timeout | medium | scripts | `scripts/asc/asc.mjs:185` (inside a 4-attempt retry loop) and `scripts/creative/fonts.mjs:66` and `:71` call `fetch` with no timeout or abort signal. A stalled connection hangs the release tooling. Add `AbortSignal.timeout(...)` to each call. Found 2026-11-25 (whole-project audit, R-07). |
 | TD-157 | `widgets` build can delete earlier widget outputs | low | widgets | `widgets/vite.config.ts:23` sets `emptyOutDir` only for `listWidgets()[0]`, which follows `readdirSync` order. If that widget's pass does not run first, the outputs of earlier passes in `backend/app/mcp/static/` are deleted. The bug is latent today. Clear the folder once in the npm script before the loop. Found 2026-11-25 (whole-project audit, R-09). |
+| TD-158 | Some rules hold only inside one server process | high | backend | Default body profile, outfit wear count, item favourite, calendar connection, two Google Play or Stripe events for one user, and quota held by a job that dies. During a deploy two processes run. Each needs a unique index, a lock or an atomic function, so a migration. Traces: `docs/references/invariants.md` (December 2026 untangle) |
+| TD-159 | Finished photoshoot and extraction jobs are never deleted, and a row protects its images | medium | backend | Storage grows slowly. The owner decides how long to keep them; then delete old rows, and the cleanup takes the files (December 2026 untangle) |
+| TD-160 | Seven scripts change production data when run without options | medium | backend | Listed in `docs/references/bug-ledger.md` under Scope audit. Make a dry run the default, or keep the runbooks as they are: owner decision (December 2026 untangle) |
+| TD-161 | Translations were never read by native speakers | medium | i18n | Malayalam looks worst. `ca` and `ms` are almost untranslated on the web. The filter texts added in December 2026 are unreviewed too |
+| TD-162 | The backend test database double accepts some things production refuses | low | backend | `is_(col, False)` is read as a NULL test, unknown operators inside `or_` count as false, RPC parameters are not checked for JSON, and columns that were not selected are still returned. No app code depends on one today (review 2026-12-25) |
+| TD-163 | Three edit paths lose or repeat work | low | backend, mobile | `PATCH` of an import item drops `null`, so a cleared name comes back (`backend/app/api/v1/social_import.py`). The mobile outfit form sends new photos again when a later one fails (`outfit_edit_page.dart`). A failed download of the sign-in keys answers 401, not 503 (`backend/app/core/security.py`). Found by reading, 2026-12-25 |
 
 ## Process
 

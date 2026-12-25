@@ -1,6 +1,6 @@
 # Implicit invariants
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 What the code relies on without saying so, and how sure we are of each. Written
 from the December 2026 untangle; symbols, not line numbers, because lines move.
@@ -80,6 +80,7 @@ Python tests are named without a path. Migrations are given by number.
 |---|---|---|
 | A login never changes a client that others use | TESTED | Each auth call has its own client without a stored session. `test_interleaved_users_only_ever_send_their_own_token` |
 | A rejected token ends the web session, an outage does not | TESTED | `authStore.tokens.test.ts`, property over any order of refresh, reload and logout |
+| Only a refused session answers 401 | TESTED | `get_current_user` answers 503 when the database gives no answer. Was a COUNTEREXAMPLE: a failed profile read answered 401, and the web app and the admin console signed the person out. `test_profile_lookup_failure_does_not_trigger_auto_provisioning`, `test_auth_answering_user_not_found_is_a_refusal` |
 | Two tabs do not use one refresh token twice | ARGUED | `navigator.locks` around the refresh, then a second look at the stored pair. A browser without locks falls back to that look only |
 | An MCP code works once | ARGUED | `consume_mcp_oauth_authorization_code` (058) locks and marks it |
 | A replayed MCP refresh token ends its family | ARGUED | `rotate_mcp_oauth_refresh_token` (058) holds the row lock until the new token is stored |
