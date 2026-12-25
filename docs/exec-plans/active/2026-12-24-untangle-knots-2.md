@@ -1,6 +1,6 @@
 # Plan: untangle the knots, round 2
 
-Status: active  
+Status: done on the branch, waiting for the owner to review and merge  
 Started: 2026-12-24  
 Owner: agent runs it, the owner decides the items under Owner decisions
 
@@ -21,7 +21,7 @@ Remove the couplings that the November pass (`untangle-knots.md`) left behind. M
 - [x] Each bug has a test that failed before its fix.
 - [x] Tests and build pass for every app a commit touches.
 - [x] State machines, invariants, and the bug ledger are documented with their evidence.
-- [ ] A clean clone passes the full check set.
+- [x] A clean clone passes the full check set.
 
 ## Context / links
 
@@ -60,6 +60,7 @@ Line numbers are from `672769e`, before any change.
 | 2026-12-24 | Two urgent fixes went to `main` on the owner's word: item and outfit deletion took the files of the whole closet (`b21e00d`), and updates with `null` erased data (`5d5138b`). This branch is rebased on both. |
 | 2026-12-25 | Each knot was tested on its own commit, then the later commits in groups. No knot was rolled back. |
 | 2026-12-25 | The last independent review found one major problem, already in `main`: a database outage answered 401 and signed people out. Fixed, with two smaller ones: a deleted item came back with its regenerated photo, and an edit of a saved import item blocked Approve. |
+| 2026-12-25 | A clean clone with fresh installs passes the full check set: 5,748 backend tests (95% coverage), 863 web, 381 admin and 743 mobile tests, 16 admin browser journeys, 12 search-engine checks, and every build. |
 
 ## Decision log
 
