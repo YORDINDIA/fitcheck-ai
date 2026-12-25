@@ -18,6 +18,7 @@ Every test receives a brand-new instance via the ``fake_db`` fixture in
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -55,6 +56,14 @@ UNIQUE_KEYS: Dict[str, Tuple[str, ...]] = {
     # 005_waitlist.sql: waitlist_email_unique UNIQUE (email)
     "waitlist": ("email",),
 }
+
+
+def _is_like(value: Any, pattern: str, ignore_case: bool) -> bool:
+    """Match as Postgres does: % is any text, _ one character, a backslash makes
+    the next one literal. PostgREST turns * into %, and has no escape for that."""
+    parts = re.findall(r"\\.|.", pattern.replace("*", "%"), re.DOTALL)
+    regex = "".join({"%": ".*", "_": "."}.get(part, re.escape(part[-1])) for part in parts)
+    return re.fullmatch(regex, str(value), re.DOTALL | (re.IGNORECASE if ignore_case else 0)) is not None
 
 
 def _key_values(row: Dict[str, Any], keys: Tuple[str, ...]) -> Tuple[Any, ...]:
@@ -197,6 +206,7 @@ class FakeBuilder:
         self._mode: Optional[str] = None  # None | "insert" | "update" | "delete"
         self._payload: Optional[Dict[str, Any]] = None
         self._on_conflict: Optional[str] = None
+        self._ignore_duplicates = False
         self._single = False
         self._bare_none = False
         self._limit: Optional[int] = None
@@ -297,16 +307,23 @@ class FakeBuilder:
         self._payload = row
         return self
 
-    def upsert(self, row: Dict[str, Any], on_conflict: Optional[str] = None):
+    def upsert(
+        self,
+        row: Dict[str, Any],
+        on_conflict: Optional[str] = None,
+        ignore_duplicates: bool = False,
+    ):
         """Idempotent write: replace an existing row on the conflicting key.
 
         Real PostgREST upserts on the unique constraint; the fake mirrors it:
         a row already holding the ``on_conflict`` key(s) is REPLACED in place
         (postgrest echoes the written row back either way), and a row with no
         match is appended. When ``on_conflict`` is omitted the table's
-        registry key (``UNIQUE_KEYS``) is used.
+        registry key (``UNIQUE_KEYS``) is used. ``ignore_duplicates`` keeps the
+        existing row (DO NOTHING) and returns nothing for it.
         """
         self._mode = "insert"
+        self._ignore_duplicates = ignore_duplicates
         self._payload = row
         if on_conflict is None:
             on_conflict = ",".join(UNIQUE_KEYS.get(self._table, ()))
@@ -342,20 +359,10 @@ class FakeBuilder:
                     keep = False
                 elif op == "lt" and str(row_value or "") >= str(value):
                     keep = False
-                elif op == "ilike":
-                    pattern = str(value).strip("%")
-                    if pattern == str(value):
-                        if str(row_value or "").lower() != str(value).lower():
-                            keep = False
-                    elif pattern.lower() not in str(row_value or "").lower():
-                        keep = False
-                elif op == "like":
-                    pattern = str(value).strip("%")
-                    if pattern == str(value):
-                        if str(row_value or "") != str(value):
-                            keep = False
-                    elif pattern not in str(row_value or ""):
-                        keep = False
+                elif op in ("ilike", "like", "not_ilike", "not_like") and row_value is None:
+                    keep = False  # NULL [NOT] LIKE anything is NULL
+                elif op in ("ilike", "like") and not _is_like(row_value, value, op == "ilike"):
+                    keep = False
                 elif op == "in" and str(row_value or "") not in [str(v) for v in value]:
                     keep = False
                 elif op == "is":
@@ -376,20 +383,8 @@ class FakeBuilder:
                     keep = False
                 elif op == "not_neq" and row_value != value:
                     keep = False
-                elif op == "not_ilike":
-                    pattern = str(value).strip("%")
-                    if pattern == str(value):
-                        if str(row_value or "").lower() == str(value).lower():
-                            keep = False
-                    elif pattern.lower() in str(row_value or "").lower():
-                        keep = False
-                elif op == "not_like":
-                    pattern = str(value).strip("%")
-                    if pattern == str(value):
-                        if str(row_value or "") == str(value):
-                            keep = False
-                    elif pattern in str(row_value or ""):
-                        keep = False
+                elif op in ("not_ilike", "not_like") and _is_like(row_value, value, op == "not_ilike"):
+                    keep = False
                 elif op == "or":
                     if not any(evaluate_predicate(row, p) for p in _split_predicates(value)):
                         keep = False
@@ -421,9 +416,12 @@ class FakeBuilder:
                     replaced = False
                     for idx, existing in enumerate(rows):
                         if all(existing.get(k) == row.get(k) for k in conflict_keys):
-                            rows[idx] = row
+                            if not self._ignore_duplicates:
+                                rows[idx] = row
                             replaced = True
                             break
+                    if replaced and self._ignore_duplicates:
+                        continue
                     if not replaced:
                         rows.append(row)
                 else:

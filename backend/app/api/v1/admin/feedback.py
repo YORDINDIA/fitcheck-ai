@@ -54,6 +54,8 @@ async def update_admin_feedback(
 ) -> Dict[str, Any]:
     """Update a ticket's status and/or internal notes. Audit: feedback.updated."""
     data = body.model_dump(exclude_unset=True)
+    if body.status is None:
+        data.pop("status", None)  # NOT NULL, and a ticket always has one
     result = await update_feedback(db, ticket_id, data)
     await record_audit(
         db,

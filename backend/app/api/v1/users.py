@@ -608,7 +608,6 @@ _PREFERENCES_DEFAULTS = {
     "color_temperature": None,
     "style_personality": None,
     "data_points_collected": 0,
-    "last_updated": None,  # Set by _get_or_create_record
 }
 
 
@@ -808,9 +807,10 @@ async def update_body_profile(
     """Update an existing body profile."""
     try:
         profile_id_str = str(profile_id)
-        row = await user_service.update_body_profile_row(
-            db, user_id=user_id, profile_id_str=profile_id_str, update_data=update_data
-        )
+        async with PER_USER_LOCK(user_id):
+            row = await user_service.update_body_profile_row(
+                db, user_id=user_id, profile_id_str=profile_id_str, update_data=update_data
+            )
 
         profile = BodyProfile.model_validate(row)
         return {"data": profile.model_dump(mode="json"), "message": "Updated"}
@@ -830,7 +830,8 @@ async def delete_body_profile(
     """Delete a body profile."""
     try:
         profile_id_str = str(profile_id)
-        await user_service.delete_body_profile_row(db, user_id=user_id, profile_id_str=profile_id_str)
+        async with PER_USER_LOCK(user_id):
+            await user_service.delete_body_profile_row(db, user_id=user_id, profile_id_str=profile_id_str)
 
         return None
 
@@ -846,7 +847,7 @@ async def get_body_profile(
     db: Client = Depends(get_db),
 ):
     try:
-        row = await user_service.fetch_latest_body_profile(db, user_id=user_id)
+        row = await user_service.fetch_default_body_profile(db, user_id=user_id)
         if not row:
             raise BodyProfileNotFoundError()
 
@@ -866,7 +867,8 @@ async def upsert_body_profile(
     db: Client = Depends(get_db),
 ):
     try:
-        row, created = await user_service.upsert_body_profile_row(db, user_id=user_id, update_data=update_data)
+        async with PER_USER_LOCK(user_id):
+            row, created = await user_service.upsert_body_profile_row(db, user_id=user_id, update_data=update_data)
         profile = BodyProfile.model_validate(row)
         return {"data": profile.model_dump(mode="json"), "message": "Created" if created else "Updated"}
 

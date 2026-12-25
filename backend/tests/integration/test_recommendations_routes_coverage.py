@@ -30,7 +30,6 @@ from app.api.v1.recommendations import (
     _extract_missing_users_column,
     _get_auth_birth_profile,
     _get_user_birth_profile,
-    _normalize_item_images_local,
     _prepare_item_for_response,
     _score_match,
 )
@@ -1343,8 +1342,7 @@ def test_score_match_no_color_overlap_and_no_neutral():
     assert reasons == []
 
 
-def test_normalize_and_prepare_helpers_pass_non_dicts_through():
-    assert _normalize_item_images_local("not-a-dict") == "not-a-dict"
+def test_prepare_helper_passes_non_dicts_through():
     assert _prepare_item_for_response(None) is None
 
 

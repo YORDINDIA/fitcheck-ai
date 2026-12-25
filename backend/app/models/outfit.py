@@ -133,6 +133,11 @@ class OutfitUpdate(BaseModel):
         return v
 
 
+# The mobile outfit form shows the tags and sends null for none. It sends
+# ``item_ids: null`` with every edit too, but does not show the items.
+OUTFIT_NULL_RESETS = ("tags",)
+
+
 class OutfitResponse(OutfitBase):
     """Model for outfit response with all fields.
 

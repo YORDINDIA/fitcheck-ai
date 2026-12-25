@@ -901,7 +901,7 @@ async def test_delete_body_profile_generic_error_raises_database_error():
 @pytest.mark.asyncio
 async def test_get_body_profile_generic_error_raises_database_error():
     db = Mock()
-    db.table.return_value.select.return_value.eq.return_value.order.return_value.order.return_value.limit.return_value.maybe_single.return_value.execute.side_effect = ValueError("boom")
+    db.table.return_value.select.return_value.eq.return_value.order.return_value.execute.side_effect = ValueError("boom")
 
     with pytest.raises(DatabaseError, match="Failed to fetch body profile"):
         await users_module.get_body_profile(user_id=USER_ID, db=db)
@@ -920,7 +920,7 @@ async def test_get_body_profile_raises_when_missing():
 @pytest.mark.asyncio
 async def test_upsert_body_profile_raises_when_insert_echoes_no_row():
     db = Mock()
-    db.table.return_value.select.return_value.eq.return_value.order.return_value.order.return_value.limit.return_value.maybe_single.return_value.execute.return_value = SimpleNamespace(data=None)
+    db.table.return_value.select.return_value.eq.return_value.order.return_value.execute.return_value = SimpleNamespace(data=[])
     db.table.return_value.insert.return_value.execute.return_value = SimpleNamespace(data=[])
 
     with pytest.raises(DatabaseError, match="Failed to create body profile"):
@@ -940,8 +940,8 @@ async def test_upsert_body_profile_update_makes_default_and_links_user():
     db = FakeDB(
         rows={
             "body_profiles": [
+                body_profile_row(user_id=USER_ID, id="other", is_default=False, created_at="2025-01-01T00:00:00+00:00"),
                 body_profile_row(user_id=USER_ID, id=PROFILE_ID, is_default=False),
-                body_profile_row(user_id=USER_ID, id="other", is_default=True),
             ],
             "users": [user_row(id=USER_ID)],
         }
@@ -959,8 +959,8 @@ async def test_upsert_body_profile_update_makes_default_and_links_user():
 @pytest.mark.asyncio
 async def test_upsert_body_profile_raises_when_update_echoes_no_row():
     db = Mock()
-    db.table.return_value.select.return_value.eq.return_value.order.return_value.order.return_value.limit.return_value.maybe_single.return_value.execute.return_value = SimpleNamespace(data=body_profile_row())
-    db.table.return_value.update.return_value.eq.return_value.execute.return_value = SimpleNamespace(data=[])
+    db.table.return_value.select.return_value.eq.return_value.order.return_value.execute.return_value = SimpleNamespace(data=[body_profile_row()])
+    db.table.return_value.update.return_value.eq.return_value.eq.return_value.execute.return_value = SimpleNamespace(data=[])
 
     with pytest.raises(DatabaseError, match="Failed to update body profile"):
         await users_module.upsert_body_profile(
@@ -971,7 +971,7 @@ async def test_upsert_body_profile_raises_when_update_echoes_no_row():
 @pytest.mark.asyncio
 async def test_upsert_body_profile_generic_error_raises_database_error():
     db = Mock()
-    db.table.return_value.select.return_value.eq.return_value.order.return_value.order.return_value.limit.return_value.maybe_single.return_value.execute.side_effect = ValueError("boom")
+    db.table.return_value.select.return_value.eq.return_value.order.return_value.execute.side_effect = ValueError("boom")
 
     with pytest.raises(DatabaseError, match="Failed to save body profile"):
         await users_module.upsert_body_profile(
@@ -983,7 +983,7 @@ async def test_upsert_body_profile_generic_error_raises_database_error():
 async def test_list_body_profiles_raises_body_profile_not_found():
     """A BodyProfileNotFoundError surfaced from the query is re-raised as-is."""
     db = Mock()
-    db.table.return_value.select.return_value.eq.return_value.order.return_value.order.return_value.execute.side_effect = (
+    db.table.return_value.select.return_value.eq.return_value.order.return_value.execute.side_effect = (
         BodyProfileNotFoundError(profile_id=PROFILE_ID)
     )
 
@@ -994,7 +994,7 @@ async def test_list_body_profiles_raises_body_profile_not_found():
 @pytest.mark.asyncio
 async def test_list_body_profiles_generic_error_raises_database_error():
     db = Mock()
-    db.table.return_value.select.return_value.eq.return_value.order.return_value.order.return_value.execute.side_effect = ValueError("boom")
+    db.table.return_value.select.return_value.eq.return_value.order.return_value.execute.side_effect = ValueError("boom")
 
     with pytest.raises(DatabaseError, match="Failed to fetch body profiles"):
         await users_module.list_body_profiles(user_id=USER_ID, db=db)

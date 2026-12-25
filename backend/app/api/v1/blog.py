@@ -14,6 +14,7 @@ from app.api.v1.deps import get_db, require_permission
 from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from app.core.logging_config import get_context_logger
 from app.models.blog import (
+    BlogPostBase,
     BlogPost,
     BlogPostCreate,
     BlogPostListParams,
@@ -21,6 +22,7 @@ from app.models.blog import (
     BlogPostSummary,
     BlogPostUpdate,
 )
+from app.models.common import fill_nulls, sent_fields
 from app.services import blog_service
 from app.services.audit_service import record_audit
 from app.utils import maybe_single_data
@@ -135,7 +137,7 @@ async def list_posts(
         total = result.count if hasattr(result, "count") else 0
 
         # Convert to response models
-        posts = [BlogPostSummary(**post) for post in (result.data or [])]
+        posts = [BlogPostSummary(**fill_nulls(BlogPost, post)) for post in (result.data or [])]
 
         # Calculate pagination metadata
         total_pages = (total + params.page_size - 1) // params.page_size if total > 0 else 1
@@ -186,7 +188,7 @@ async def get_post(
                 resource_id=slug,
             )
 
-        post = BlogPost(**result.data)
+        post = BlogPost(**fill_nulls(BlogPost, result.data))
 
         # Success path only — a NotFound 404 must not carry the cache header
         # (see list_posts).
@@ -269,7 +271,7 @@ async def create_post(
         if not result.data:
             raise Exception("Failed to create blog post")
 
-        created_post = BlogPost(**result.data[0])
+        created_post = BlogPost(**fill_nulls(BlogPost, result.data[0]))
 
         logger.info(f"Admin {user.get('id')} created blog post: {post_data.slug}")
         await record_audit(
@@ -335,7 +337,7 @@ async def update_post(
 
         # Build update data - only fields the client actually sent, so a PATCH
         # that omits a field doesn't get conflated with explicitly clearing it.
-        update_data = post_data.model_dump(exclude_unset=True)
+        update_data = sent_fields(post_data, BlogPostBase, null_resets=("keywords",))
 
         if not update_data:
             raise ValidationError(
@@ -349,7 +351,7 @@ async def update_post(
         if not result.data:
             raise Exception("Failed to update blog post")
 
-        updated_post = BlogPost(**result.data[0])
+        updated_post = BlogPost(**fill_nulls(BlogPost, result.data[0]))
 
         logger.info(f"Admin {user.get('id')} updated blog post: {slug}")
         await record_audit(
@@ -488,7 +490,7 @@ async def list_all_posts(
         total = count_result.count if hasattr(count_result, "count") else 0
 
         # Convert to response models (use full BlogPost for admin)
-        posts = [BlogPost(**post) for post in (result.data or [])]
+        posts = [BlogPost(**fill_nulls(BlogPost, post)) for post in (result.data or [])]
 
         # Calculate pagination
         total_pages = (total + page_size - 1) // page_size if total > 0 else 1

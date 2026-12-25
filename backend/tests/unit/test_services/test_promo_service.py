@@ -15,6 +15,7 @@ import pytest
 
 from app.core.config import settings
 from app.core.exceptions import ServiceError
+from tests.utils.fake_db import FakeDB
 from app.services.promo_service import PromoService
 
 NOW = datetime.now(timezone.utc)
@@ -274,3 +275,15 @@ async def test_redeem_promo_retries_once_on_dead_connection(monkeypatch):
 
     assert response.success is True
     assert response.plan_type == "pro_monthly"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["*", "laun*", "l*30", "******"])
+async def test_a_star_never_finds_a_code(code):
+    # PostgREST reads * as a wildcard, and this check is public: guesses would reveal codes.
+    db = FakeDB({"promo_codes": [{"id": "1", "code": "launch", "active": True, "plan_type": "pro_monthly", "months": 1}]})
+
+    result = await PromoService.validate_promo(code, db)
+
+    assert (result.valid, result.message) == (False, "Invalid promo code")
+    assert "launch" not in result.share_url

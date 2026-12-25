@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.core.exceptions import ValidationError
+from app.models.common import sent_fields
 
 
 GiftDuration = Literal[1, 3, 12]
@@ -191,7 +192,7 @@ class GiftUpdate(BaseModel):
 
     @model_validator(mode="after")
     def require_change(self):
-        if not self.model_fields_set:
+        if not sent_fields(self, GiftPersonalization):
             raise ValueError("At least one field is required")
         if "occasion" in self.model_fields_set and "occasion_greeting" in self.model_fields_set:
             # The service resolves omitted companion fields from the stored
@@ -202,7 +203,7 @@ class GiftUpdate(BaseModel):
 
 def presentation_payload(voucher: dict[str, Any], request: GiftUpdate) -> dict[str, Any]:
     """Resolve nullable occasion changes against the unclaimed voucher."""
-    payload = request.model_dump(exclude_unset=True)
+    payload = sent_fields(request, GiftPersonalization)
     if "occasion" not in payload and "occasion_greeting" not in payload:
         return payload
 

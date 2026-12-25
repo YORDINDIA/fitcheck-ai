@@ -6,7 +6,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List, Dict, Any
 from uuid import UUID
 from datetime import datetime, date, time as dt_time
-from app.utils.datetime_util import utc_today
+from app.utils.datetime_util import utc_today, utcnow
 
 
 # ============================================================================
@@ -181,7 +181,8 @@ class UserPreferencesUpdate(BaseModel):
 class UserPreferences(UserPreferencesBase):
     """Complete user preferences model."""
     user_id: UUID
-    last_updated: datetime
+    # NULL in rows that the first read created before 2026-12-24.
+    last_updated: datetime = Field(default_factory=utcnow)
 
     class Config:
         from_attributes = True

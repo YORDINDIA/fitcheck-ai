@@ -33,7 +33,8 @@ from app.core.exceptions import (
 )
 from app.core.logging_config import get_context_logger
 from app.core.storage_keys import is_owned_storage_key, is_preview_key, key_from_path
-from app.models.item import ItemCreate
+from app.models.common import fill_nulls
+from app.models.item import ItemCreate, ItemResponse
 from app.models.subscription import OperationType
 from app.services.ai_service import AIService
 from app.services.ai_settings_service import AISettingsService
@@ -79,16 +80,15 @@ async def release_embedding_reservation(
 
 
 def normalize_item_images(item: Dict[str, Any]) -> Dict[str, Any]:
-    """Normalize nested images field to the public API contract.
+    """Turn an item row into the public API contract.
 
     Supabase returns related images under `item_images`; the frontend/docs use `images`.
+    An old row can hold NULL in a list column, which clients read as a list.
     """
     if not isinstance(item, dict):
         return item
-    images = item.pop("item_images", None)
-    if images is None:
-        images = item.get("images")
-    item["images"] = images or []
+    item = fill_nulls(ItemResponse, item)
+    item["images"] = item.pop("item_images", None) or item.get("images") or []
     return item
 
 

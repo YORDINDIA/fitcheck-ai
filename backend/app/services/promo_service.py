@@ -67,8 +67,9 @@ class PromoService:
             # (same incident class as the referral reads, 2026-08-03).
             # The ilike stays case-insensitive, but the code's wildcard
             # characters (% _ \) are escaped so a crafted code cannot match
-            # every row (enumeration on this PUBLIC endpoint, A1-02).
-            result = await execute_with_reconnect(
+            # every row (enumeration on this PUBLIC endpoint, A1-02). ``*`` is
+            # a wildcard for PostgREST with no escape; no code contains one.
+            result = None if "*" in normalized else await execute_with_reconnect(
                 lambda d: d.table("promo_codes")
                 .select("*")
                 .ilike("code", escape_ilike_literal(normalized))

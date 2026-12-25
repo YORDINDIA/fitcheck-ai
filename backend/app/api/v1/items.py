@@ -40,6 +40,7 @@ from app.models.item import (
     VALID_CATEGORIES,
     VALID_CONDITIONS,
     normalize_tag_list,
+    sent_item_fields,
 )
 from app.services import item_service
 from app.services.ai_service import AIService
@@ -507,7 +508,7 @@ async def update_item(
         if not existing or not existing.data:
             raise ItemNotFoundError(item_id=item_id_str)
 
-        update_dict = update.model_dump(exclude_unset=True)
+        update_dict = sent_item_fields(update)
         if not update_dict:
             return await get_item(item_id=item_id, user_id=user_id, db=db)
 
@@ -1193,8 +1194,8 @@ async def update_item_categories(
         if not existing or not existing.data:
             raise ItemNotFoundError(item_id=item_id_str)
 
-        update = request.model_dump(exclude_unset=True)
-        if "category" in update and update["category"] is not None:
+        update = sent_item_fields(request)
+        if "category" in update:
             # Match ItemCreate/ItemUpdate validation (A2-06): an off-list
             # category persists and the item then disappears from
             # category-filtered lists while staying in unfiltered ones.
@@ -1205,13 +1206,11 @@ async def update_item_categories(
                     details={"valid_categories": VALID_CATEGORIES},
                 )
             update["category"] = category
-        if "sub_category" in update and update["sub_category"] is not None:
-            update["sub_category"] = update["sub_category"]
         # Tag lists go through the same normalization as ItemCreate/ItemUpdate:
         # raw mixed-case values evade the case-sensitive jsonb_contains
         # filters used by list_items (A2-06).
         for list_field in ("colors", "materials", "seasonal_tags", "occasion_tags"):
-            if list_field in update and update[list_field] is not None:
+            if list_field in update:
                 update[list_field] = normalize_tag_list(update[list_field])
 
         update["updated_at"] = utcnow_iso()
