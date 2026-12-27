@@ -209,8 +209,6 @@
   "common.termsOfService": "Käyttöehdot",
   "common.unsavedChanges": "Tallentamattomia muutoksia – napsauta Tallenna asetukset.",
   "dashboard.addFirstPhotos": "Lisää ensimmäiset kuvat",
-  "dashboard.aiTools": "AI-työkalut",
-  "dashboard.createOutfit": "Luo asu",
   "dashboard.emptySubtitle": "Aloita lisäämällä muutama kuva vaatteistasi. AI tunnistaa vaatteet, jotta voit koota asuja.",
   "dashboard.howItWorks": "Näin se toimii",
   "dashboard.loadErrorBody": "Palvelimeen ei saatu yhteyttä. Tarkista yhteys ja yritä uudelleen.",
@@ -331,7 +329,6 @@
   "filters.listView": "Listaus",
   "filters.name": "Nimi",
   "filters.quickFilters": "Pikasuodattimet",
-  "filters.removeCategory": "Poista luokkasuodatin",
   "filters.removeColor": "Poista värisuodatin",
   "filters.removeCondition": "Poista kunnonsuodatin",
   "filters.removeFavorites": "Poista suositusvalinta",
@@ -675,7 +672,7 @@
   "subscription.checkoutCancelled": "Kassapaikki peruttu",
   "subscription.checkoutFailed": "Kassapaikka epäonnistui",
   "subscription.copyLink": "Kopioi linkki",
-  "subscription.currentPlan": "Muu",
+  "subscription.currentPlan": "Nykyinen tilaus",
   "subscription.enterPromoCode": "Syötä kuponkikoodi",
   "subscription.enterPromoCodePlaceholder": "Kuponkikoodi",
   "subscription.error": "Virhe",
@@ -842,5 +839,7 @@
   "welcome.styles": "Tyylit",
   "welcome.whatDoYouWearMost": "Mitä pukemme tykästämme?",
   "welcome.whoAreWeStyling": "Keitä muotoilemme?",
-  "welcome.whoDescription": "Määrittää mallin sovitukseen ja valokuvauksiin. Voit muuttaa sitä profiilissasi."
+  "welcome.whoDescription": "Määrittää mallin sovitukseen ja valokuvauksiin. Voit muuttaa sitä profiilissasi.",
+  "filters.allColors": "Kaikki värit",
+  "filters.allUseCases": "Kaikki käyttötarkoitukset"
 }

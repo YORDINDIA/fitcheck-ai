@@ -76,7 +76,7 @@ class ExtractionProcessingView extends ConsumerWidget {
 
   static (String, String) phaseCopy(String phase) => switch (phase) {
     'upload' => ('Uploading your photo', 'This takes a few seconds.'),
-    'connected' => ('Uploading your photo', 'Connected. Starting the scan.'),
+    'connected' => ('Looking at your photo', 'Starting the scan.'),
     'analyzing' => ('Looking at your photo', 'Finding each piece you wear.'),
     'extracting' => ('Pieces found', 'Getting the details of each one.'),
     'generating' => ('Making studio photos', 'A clean photo of each piece.'),
@@ -128,22 +128,24 @@ class ExtractionProcessingView extends ConsumerWidget {
         ),
         if (phase == 'generating') _PieceStatusList(session: session),
         const SizedBox(height: AppConstants.spacing24),
-        // Leaving never stops the scan: the registry owns the job and the
-        // shade notifies when it finishes. Back does the same; this button
-        // makes the capability discoverable.
-        Center(
-          child: TextButton.icon(
-            onPressed: () {
-              Navigator.pop(context);
-              ErrorHandler.showInfo(
-                context.l10n.batchStillWorkingMessage,
-                title: context.l10n.batchRunningInBackgroundTitle,
-              );
-            },
-            icon: const Icon(Icons.notifications_active_rounded, size: 20),
-            label: Text(context.l10n.batchSendToBackgroundAction),
+        // Leaving never stops a started scan: the registry owns the job and
+        // the shade notifies when it finishes. Back does the same; this button
+        // makes the capability discoverable. Leaving during the upload does
+        // stop it, so the offer waits until the server has the photo.
+        if (phase != 'upload')
+          Center(
+            child: TextButton.icon(
+              onPressed: () {
+                Navigator.pop(context);
+                ErrorHandler.showInfo(
+                  context.l10n.batchStillWorkingMessage,
+                  title: context.l10n.batchRunningInBackgroundTitle,
+                );
+              },
+              icon: const Icon(Icons.notifications_active_rounded, size: 20),
+              label: Text(context.l10n.batchSendToBackgroundAction),
+            ),
           ),
-        ),
         Center(
           child: TextButton(
             onPressed: ref.read(provider.notifier).cancelExtraction,
@@ -513,7 +515,8 @@ class _PieceCard extends StatelessWidget {
       lift: included ? 1 : 0.4,
       color: included ? tokens.stock.card : tokens.stock.sunk,
       onTap: onToggle,
-      semanticLabel: '$name, ${included ? 'included' : 'skipped'}',
+      semanticLabel: name,
+      selected: included,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -569,7 +572,7 @@ class _PieceCard extends StatelessWidget {
                   child: Checkbox(
                     value: included,
                     onChanged: (_) => onToggle(),
-                    semanticLabel: included ? 'Skip $name' : 'Include $name',
+                    semanticLabel: name,
                   ),
                 ),
               ],

@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 
-from app.utils.datetime_util import utcnow_iso
-from typing import Any, Dict, Iterable, List, Optional
+from datetime import datetime
+
+from app.utils.datetime_util import parse_utc_datetime, utcnow, utcnow_iso
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from app.models.social_import import (
     SocialImportItemStatus,
@@ -25,6 +28,9 @@ logger = logging.getLogger(__name__)
 EVENTS_PER_JOB_MAX = 200
 REPLAY_EVENTS_MAX = 200
 
+# Hosted PostgREST returns at most this many rows per response.
+_PAGE_SIZE = 1000
+
 # Statuses a job never leaves. Writes that must not overwrite a finished job
 # (for example cancel) pass this as exclude_statuses.
 TERMINAL_JOB_STATUSES = (
@@ -33,9 +39,45 @@ TERMINAL_JOB_STATUSES = (
     SocialImportJobStatus.FAILED,
 )
 
+_REVIEWABLE = (
+    SocialImportPhotoStatus.AWAITING_REVIEW.value,
+    SocialImportPhotoStatus.BUFFERED_READY.value,
+)
+_UNPROCESSED = (
+    SocialImportPhotoStatus.QUEUED.value,
+    SocialImportPhotoStatus.PROCESSING.value,
+)
+
+# Photo metadata: when an approval began to save its items. Other instances do
+# not share the job lock, so this tells them to leave the images alone. Only the
+# approval that wrote a mark takes it off; the time is precise enough to tell.
+SAVING_SINCE_KEY = "saving_since"
+# An older mark was left by an approval that died.
+SAVING_TIMEOUT_SECONDS = 600
+
+
+def is_being_saved(photo: Dict[str, Any]) -> bool:
+    since = parse_utc_datetime((photo.get("metadata") or {}).get(SAVING_SINCE_KEY))
+    return (
+        since is not None
+        and (utcnow() - since).total_seconds() < SAVING_TIMEOUT_SECONDS
+    )
+
 
 def _utc_now_iso() -> str:
     return utcnow_iso()
+
+
+async def _fetch_all(query: Callable[[], Any]) -> List[Dict[str, Any]]:
+    """Every row of ``query``, a page at a time, in the order of the ids."""
+    rows: List[Dict[str, Any]] = []
+    while True:
+        page = await asyncio.to_thread(
+            query().order("id").range(len(rows), len(rows) + _PAGE_SIZE - 1).execute
+        )
+        rows.extend(page.data or [])
+        if len(page.data or []) < _PAGE_SIZE:
+            return rows
 
 
 class SocialImportJobStore:
@@ -228,7 +270,7 @@ class SocialImportJobStore:
         try:
             count_result = await asyncio.to_thread(
                 db.table("social_import_photos")
-                .select("id", count="exact")
+                .select("id", count="exact", head=True)
                 .eq("job_id", job_id)
                 .eq("user_id", user_id)
                 .execute
@@ -312,17 +354,27 @@ class SocialImportJobStore:
         user_id: str,
         photo_id: str,
         updates: Dict[str, Any],
+        only_statuses: Optional[Iterable[SocialImportPhotoStatus]] = None,
+        only_mark_of: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
+        """Update one photo; None when it is missing, not in ``only_statuses`` or
+        its saving mark is no longer the one in the row ``only_mark_of``."""
         payload = dict(updates)
         payload["updated_at"] = _utc_now_iso()
-        result = await asyncio.to_thread(
+        query = (
             db.table("social_import_photos")
             .update(payload)
             .eq("id", photo_id)
             .eq("job_id", job_id)
             .eq("user_id", user_id)
-            .execute
         )
+        if only_statuses is not None:
+            query = query.in_("status", [status.value for status in only_statuses])
+        if only_mark_of is not None:
+            mark = (only_mark_of.get("metadata") or {}).get(SAVING_SINCE_KEY)
+            column = f"metadata->>{SAVING_SINCE_KEY}"
+            query = query.eq(column, mark) if mark else query.is_(column, "null")
+        result = await asyncio.to_thread(query.execute)
         rows = result.data or []
         return rows[0] if rows else None
 
@@ -363,6 +415,33 @@ class SocialImportJobStore:
         return rows[0] if rows else None
 
     @staticmethod
+    async def take_over_photo(
+        db, *, photo: Dict[str, Any], user_id: str, started_before: datetime
+    ) -> Optional[Dict[str, Any]]:
+        """Claim a photo left in processing before ``started_before``, else None.
+
+        The start time is compared in the update too, so only one taker wins.
+        """
+        started = photo.get("processing_started_at")
+        if started and (parse_utc_datetime(started) or started_before) > started_before:
+            return None
+        query = (
+            db.table("social_import_photos")
+            .update({"processing_started_at": _utc_now_iso(), "updated_at": _utc_now_iso()})
+            .eq("id", photo["id"])
+            .eq("job_id", photo["job_id"])
+            .eq("user_id", user_id)
+            .eq("status", SocialImportPhotoStatus.PROCESSING.value)
+        )
+        if started:
+            query = query.eq("processing_started_at", started)
+        else:
+            query = query.is_("processing_started_at", "null")
+        result = await asyncio.to_thread(query.execute)
+        rows = result.data or []
+        return rows[0] if rows else None
+
+    @staticmethod
     async def get_slots(
         db,
         *,
@@ -392,12 +471,13 @@ class SocialImportJobStore:
         job_id: str,
         user_id: str,
     ) -> Dict[str, int]:
-        rows = await SocialImportJobStore.list_photos(db, job_id=job_id, user_id=user_id)
-        counts: Dict[str, int] = {}
-        for row in rows:
-            status = row.get("status") or "unknown"
-            counts[status] = counts.get(status, 0) + 1
-        return counts
+        rows = await _fetch_all(
+            lambda: db.table("social_import_photos")
+            .select("status")
+            .eq("job_id", job_id)
+            .eq("user_id", user_id)
+        )
+        return dict(Counter(row.get("status") or "unknown" for row in rows))
 
     @staticmethod
     async def upsert_photo_items(
@@ -414,6 +494,12 @@ class SocialImportJobStore:
         rows: List[Dict[str, Any]] = []
         now_iso = _utc_now_iso()
         for item in items:
+            # The table has no source photo columns.
+            source = {
+                key: item[key]
+                for key in ("source_image_url", "source_image_storage_path")
+                if item.get(key)
+            }
             rows.append(
                 {
                     "job_id": job_id,
@@ -435,7 +521,7 @@ class SocialImportJobStore:
                     "generated_storage_path": item.get("generated_storage_path"),
                     "generation_error": item.get("generation_error"),
                     "status": item.get("status") or SocialImportItemStatus.GENERATED.value,
-                    "metadata": item.get("metadata") or {},
+                    "metadata": {**(item.get("metadata") or {}), **source},
                     "created_at": now_iso,
                     "updated_at": now_iso,
                 }
@@ -467,6 +553,79 @@ class SocialImportJobStore:
         return result.data or []
 
     @staticmethod
+    async def list_unsaved_image_paths(
+        db, *, job_id: str, user_id: str, keep_reviewable: bool = False
+    ) -> Tuple[List[str], List[str]]:
+        """Storage paths the job no longer needs: generated images and source photos.
+
+        Skips photos an approval is saving right now and, with
+        ``keep_reviewable``, those still up for review. Whether a wardrobe item
+        uses a source photo is for the caller to check, after this read.
+        """
+        photos = await _fetch_all(
+            lambda: db.table("social_import_photos")
+            .select("id, status, metadata")
+            .eq("job_id", job_id)
+            .eq("user_id", user_id)
+        )
+        items = await _fetch_all(
+            lambda: db.table("social_import_items")
+            .select("photo_id, status, generated_storage_path")
+            .eq("job_id", job_id)
+            .eq("user_id", user_id)
+        )
+        kept = {
+            p["id"]
+            for p in photos
+            if is_being_saved(p) or (keep_reviewable and p["status"] in _REVIEWABLE)
+        }
+        generated = [
+            item.get("generated_storage_path")
+            for item in items
+            if item["status"] != SocialImportItemStatus.SAVED.value
+            and item["photo_id"] not in kept
+        ]
+        sources = [
+            (photo.get("metadata") or {}).get("source_image_storage_path")
+            for photo in photos
+            if photo["id"] not in kept
+        ]
+        return [p for p in generated if p], [p for p in sources if p]
+
+    @staticmethod
+    async def list_needed_sources(db, *, user_id: str) -> List[str]:
+        """Storage paths of source photos that the user's imports may still save.
+
+        Those of every unfinished photo; of a failed import only those up for
+        review, because nothing else of it goes on.
+        """
+        jobs = await _fetch_all(
+            lambda: db.table("social_import_jobs")
+            .select("id, status")
+            .eq("user_id", user_id)
+            .not_.in_(
+                "status",
+                [SocialImportJobStatus.COMPLETED.value, SocialImportJobStatus.CANCELLED.value],
+            )
+        )
+        if not jobs:
+            return []
+        failed = {j["id"] for j in jobs if j["status"] == SocialImportJobStatus.FAILED.value}
+        photos = await _fetch_all(
+            lambda: db.table("social_import_photos")
+            .select("job_id, status, metadata")
+            .eq("user_id", user_id)
+            .in_("job_id", [j["id"] for j in jobs])
+            .in_("status", [*_REVIEWABLE, *_UNPROCESSED])
+        )
+        sources = [
+            (photo.get("metadata") or {}).get("source_image_storage_path")
+            for photo in photos
+            if photo["job_id"] not in failed or photo["status"] in _REVIEWABLE
+        ]
+        return [path for path in sources if path]
+
+    @staticmethod
     async def update_item(
         db,
         *,
@@ -475,36 +634,42 @@ class SocialImportJobStore:
         item_id: str,
         user_id: str,
         updates: Dict[str, Any],
+        only_statuses: Optional[Iterable[SocialImportItemStatus]] = None,
     ) -> Optional[Dict[str, Any]]:
+        """Update one item; None when it is missing or not in ``only_statuses``."""
         payload = dict(updates)
         payload["updated_at"] = _utc_now_iso()
-        result = await asyncio.to_thread(
+        query = (
             db.table("social_import_items")
             .update(payload)
             .eq("id", item_id)
             .eq("job_id", job_id)
             .eq("photo_id", photo_id)
             .eq("user_id", user_id)
-            .execute
         )
+        if only_statuses is not None:
+            query = query.in_("status", [status.value for status in only_statuses])
+        result = await asyncio.to_thread(query.execute)
         rows = result.data or []
         return rows[0] if rows else None
 
     @staticmethod
-    async def set_items_status_for_photo(
-        db,
-        *,
-        job_id: str,
-        photo_id: str,
-        user_id: str,
-        status: SocialImportItemStatus,
+    async def discard_items_for_photo(
+        db, *, job_id: str, photo_id: str, user_id: str
     ) -> None:
+        """Discard the photo's items, except those already in the wardrobe."""
         await asyncio.to_thread(
             db.table("social_import_items")
-            .update({"status": status.value, "updated_at": _utc_now_iso()})
+            .update(
+                {
+                    "status": SocialImportItemStatus.DISCARDED.value,
+                    "updated_at": _utc_now_iso(),
+                }
+            )
             .eq("job_id", job_id)
             .eq("photo_id", photo_id)
             .eq("user_id", user_id)
+            .neq("status", SocialImportItemStatus.SAVED.value)
             .execute
         )
 

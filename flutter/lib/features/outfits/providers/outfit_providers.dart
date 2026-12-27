@@ -289,9 +289,9 @@ class OutfitsNotifier extends PagedNotifier<OutfitModel> {
   }
 
   /// Saves edits. Rethrows on failure so the edit page stays open.
-  Future<OutfitModel> save(String id, UpdateOutfitRequest request) async {
+  Future<OutfitModel> save(String id, Map<String, Object?> changes) async {
     try {
-      final updated = await _repository.updateOutfit(id, request);
+      final updated = await _repository.updateOutfit(id, changes);
       replace(updated);
       return updated;
     } catch (e, stack) {

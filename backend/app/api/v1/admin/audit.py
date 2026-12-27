@@ -2,10 +2,12 @@
 Admin audit trail explorer: filtered list + per-entity history.
 """
 
-from typing import Any, Dict, List, Literal, Optional
+import re
+from typing import Annotated, Any, Dict, List, Literal, Optional
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BeforeValidator
 from supabase import Client
 
 from app.api.v1.deps import get_db, require_permission
@@ -15,6 +17,16 @@ from app.services.admin_service import entity_audit_events, list_audit_events
 router = APIRouter()
 
 
+def _end_of_date_only(value: Any) -> Any:
+    """The date picker sends ``YYYY-MM-DD``; include that whole UTC day.
+
+    Checked on the raw string: once parsed, it looks like an explicit midnight.
+    """
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return f"{value}T23:59:59.999999+00:00"
+    return value
+
+
 @router.get("/audit", response_model=PageResponse[AdminAuditEventItem])
 async def list_admin_audit(
     actor_id: Optional[str] = Query(None),
@@ -22,7 +34,7 @@ async def list_admin_audit(
     entity_type: Optional[str] = Query(None, min_length=1, max_length=100),
     entity_id: Optional[str] = Query(None),
     created_from: Optional[datetime] = Query(None, alias="from"),
-    created_to: Optional[datetime] = Query(None, alias="to"),
+    created_to: Optional[Annotated[datetime, BeforeValidator(_end_of_date_only)]] = Query(None, alias="to"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     sort_dir: Literal["asc", "desc"] = Query("desc"),

@@ -7,7 +7,6 @@ Features:
 - Generate outfit visualization
 - Generate product images for individual items
 - Generate flat lay compositions
-- Generate variations
 """
 
 import base64
@@ -49,8 +48,6 @@ from app.utils.image_processing import (
     sniff_image_mime,
     sniff_image_mime_from_magic,
 )
-from app.utils.parallel import parallel_with_retry
-from app.utils.retry import is_retryable_error
 
 logger = get_context_logger(__name__)
 
@@ -179,9 +176,7 @@ class ImageGenerationAgent:
     # Key set on each item dict by
     # app/services/item_reference_service.resolve_outfit_item_references.
     # References ride INSIDE the item dicts rather than in a parallel list so
-    # label/image misalignment is structurally impossible, and the delegating
-    # entry points (generate_flat_lay, generate_variations) inherit the
-    # feature without signature changes.
+    # label/image misalignment is structurally impossible.
     REFERENCE_KEY = "reference_image_base64"
 
     @staticmethod
@@ -350,12 +345,6 @@ class ImageGenerationAgent:
             f'"""{text}"""'
         )
 
-    # Pose tokens whose subject faces away or sideways: for those the framing
-    # clause must not demand a visible face, or the prompt contradicts itself
-    # (the frontend multi-pose presets send "standing back view" and
-    # "standing side profile").
-    _FACE_AWAY_TOKENS = ("back", "profile", "side", "rear")
-
     @staticmethod
     def _pose_framing(pose: str) -> str:
         """Framing clause for the SCENE block, adapted to the requested pose.
@@ -365,6 +354,8 @@ class ImageGenerationAgent:
         camera instructions at once. Both keep the full body in frame - a
         cropped head or missing feet reads as a broken outfit render.
         """
+        # The frontend multi-pose presets send "standing back view" and
+        # "standing side profile".
         if re.search(
             r"\b(?:back|profile|side|rear)\b",
             (pose or "").lower(),
@@ -707,7 +698,7 @@ Composition: ONE single flat lay photograph of these garments arranged together 
 
             # MATTE SITE 1 of 2. Flat lay is the same optical regime as a product
             # shot - no subject, no hair - so the same algorithm and guards apply.
-            # This also covers generate_flat_lay() and any include_model=False
+            # This also covers any include_model=False
             # request.
             reference_images = (
                 ([source_photo_base64] if uses_source_photo else []) + garment_images
@@ -922,102 +913,6 @@ Specs:
             else generated
         )
 
-    async def generate_flat_lay(
-        self,
-        items: List[Dict[str, Any]],
-        style: str = "casual",
-        background: str = "transparent",
-        lighting: str = "soft natural light",
-    ) -> GeneratedImage:
-        """
-        Generate a flat lay composition of items.
-
-        Args:
-            items: List of items to include
-            style: Overall style
-            background: Background description
-            lighting: Lighting description
-
-        Returns:
-            GeneratedImage with the result
-        """
-        return await self.generate_outfit(
-            items=items,
-            style=style,
-            background=background,
-            pose="flat lay",
-            lighting=lighting,
-            include_model=False,
-        )
-
-    async def generate_variations(
-        self,
-        items: List[Dict[str, Any]],
-        styles: Optional[List[str]] = None,
-    ) -> List[GeneratedImage]:
-        """
-        Generate multiple style variations of an outfit in parallel.
-
-        Args:
-            items: List of items
-            styles: List of styles to generate
-
-        Returns:
-            List of GeneratedImage results (only successful ones)
-        """
-        if styles is None:
-            styles = ["casual", "formal", "streetwear"]
-
-        logger.debug(
-            "Generating style variations in parallel",
-            style_count=len(styles),
-            item_count=len(items),
-        )
-
-        # Gate the per-style fan-out through the process-wide
-        # GENERATION_SEMAPHORE (via image_gen_slot, reentrant - the inner
-        # generate_outfit call re-acquires it as a no-op) so variations share
-        # the same concurrency budget as try-on/outfit/product/photoshoot
-        # generation (AI_GENERATION_CONCURRENCY).
-        async def _generate_one_style(style, _):
-            async with image_gen_slot():
-                return await self.generate_outfit(items=items, style=style)
-
-        # Process all styles in parallel with retry. Only retryable
-        # AIServiceError opts into backoff: (AIServiceError, Exception)
-        # collapsed to (Exception,) and retried PERMANENT failures 3x.
-        results = await parallel_with_retry(
-            styles,
-            _generate_one_style,
-            max_retries=3,
-            initial_delay=2.0,  # AI operations need longer delays
-            backoff_factor=2.0,
-            retryable_exceptions=(AIServiceError,),
-            should_retry=is_retryable_error,
-        )
-
-        # Log failures
-        failed = [r for r in results if not r.success]
-        if failed:
-            for r in failed:
-                logger.error(
-                    "Failed to generate variation after retries",
-                    style=styles[r.index],
-                    error=str(r.error),
-                )
-
-        # Return only successful results
-        successful = [r.data for r in results if r.success]
-
-        logger.info(
-            "Completed parallel variation generation",
-            successful=len(successful),
-            failed=len(failed),
-            total=len(styles),
-        )
-
-        return successful
-
     async def _generate_with_references(
         self,
         prompt: str,
@@ -1067,8 +962,8 @@ Specs:
             content.append({"type": "text", "text": prompt})
 
             # Shared process-wide slot (reentrant): a caller that already
-            # holds it (variations -> generate_outfit) passes through as a
-            # no-op; a direct route call takes the slot here.
+            # holds it passes through as a no-op; a direct route call takes
+            # the slot here.
             async with image_gen_slot():
                 response = await self.ai_service.chat(
                     messages=[ChatMessage(role="user", content=content)],
@@ -1119,7 +1014,7 @@ Specs:
         """
         try:
             # Shared process-wide slot (reentrant): a caller that already
-            # holds it (batch/variations) passes through as a no-op.
+            # holds it (batch) passes through as a no-op.
             async with image_gen_slot():
                 response = await self.ai_service.generate_image(
                     prompt, reference_image=reference_image

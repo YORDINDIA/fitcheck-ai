@@ -47,10 +47,6 @@ class TestPromptJsonExtraction:
         out = extract_json_block(text)
         assert '"prompts"' in out
 
-    def test_extract_json_missing_raises(self):
-        with pytest.raises(ValueError, match="did not contain JSON"):
-            extract_json_block("no structured data here")
-
     def test_fallback_prompts_count(self):
         prompts = PhotoshootService._fallback_prompts(
             use_case=PhotoshootUseCase.LINKEDIN,
@@ -365,7 +361,7 @@ class TestPhotoshootJobLifecycle:
         await PhotoshootJobService.broadcast_event(job.job_id, "test_event", {"data": 2})
 
         # Get history
-        history = await PhotoshootJobService.get_event_history(job.job_id)
+        history = job.event_history
 
         assert len(history) == 2
         assert history[0]["data"]["data"] == 1
@@ -389,20 +385,6 @@ class TestPhotoshootUsageTracking:
         pro_limit = PhotoshootService._get_daily_limit(PlanType.PRO_MONTHLY)
 
         assert pro_limit > free_limit
-
-    @pytest.mark.asyncio
-    async def test_usage_increment(self, mock_db):
-        """The compatibility wrapper delegates to the atomic reservation path."""
-        with patch.object(
-            PhotoshootService,
-            "reserve_daily_usage",
-            new_callable=AsyncMock,
-            return_value=(True, Mock()),
-        ) as reserve:
-            await PhotoshootService.increment_usage("user-123", 3, mock_db)
-
-        reserve.assert_awaited_once_with("user-123", 3, mock_db)
-
 
 class TestSceneLabels:
     """Scene labels broadcast in SSE events so clients show what's generating."""
@@ -521,7 +503,7 @@ class TestPhotoshootStreamingEvents:
             service = PhotoshootStreamingService(user_id="user-123", db=Mock())
             await service._generate_images_streaming(job, prompts)
 
-            history = await PhotoshootJobService.get_event_history(job.job_id)
+            history = job.event_history
 
             batch_started = next(e for e in history if e["type"] == "batch_started")
             assert "scene_labels" in batch_started["data"]
@@ -1108,10 +1090,10 @@ class TestDemoPhotoshootJob:
             ),
         ):
             service = PhotoshootStreamingService(user_id="user-123", db=Mock())
-            # The except arm's own job_failed broadcast raises too, so the
-            # failure escapes the pipeline.
-            with pytest.raises(RuntimeError, match="sse down"):
-                await service.run_pipeline(job)
+            # The job has already ended as failed, so the except arm neither
+            # announces it a second time nor lets the error escape.
+            await service.run_pipeline(job)
+        assert job.status == PhotoshootJobStatus.FAILED
 
         # Exactly ONE release (the full reservation, mid-pipeline): the
         # generic except found nothing left to refund.

@@ -1,5 +1,3 @@
-import 'package:flutter/widgets.dart';
-
 import '../../domain/enums/category.dart';
 import '../../domain/enums/condition.dart';
 import '../../domain/enums/season.dart';
@@ -165,11 +163,3 @@ String localizedTaxonomy(AppLocalizations l10n, String value) {
   return value;
 }
 
-/// Convenience for widgets: `context.categoryLabel(item.category)`.
-extension TaxonomyContext on BuildContext {
-  String categoryLabel(Category category) => category.label(l10n);
-  String conditionLabel(Condition condition) => condition.label(l10n);
-  String seasonLabel(Season season) => season.label(l10n);
-  String styleLabel(Style style) => style.label(l10n);
-  String taxonomyLabel(String value) => localizedTaxonomy(l10n, value);
-}

@@ -21,7 +21,7 @@ test.describe('storage', () => {
     await page.getByRole('button', { name: 'Clean temp files' }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('heading', { name: 'Clean temp files' })).toBeVisible()
-    await dialog.getByRole('button', { name: 'Clean 12 files' }).click()
+    await dialog.getByRole('button', { name: 'Clean up to 12 files' }).click()
 
     // Success toast: 12 objects deleted, 3.3 MB freed (formatBytes, 1024-based).
     await expect(page.getByText('Deleted 12 objects and freed 3.3 MB.')).toBeVisible()

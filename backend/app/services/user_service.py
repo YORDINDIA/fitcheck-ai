@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import ValidationError as PydanticValidationError
 
+from app.core.concurrency import PER_USER_LOCK
 from app.core.exceptions import BodyProfileNotFoundError, DatabaseError, ValidationError
 from app.core.logging_config import get_context_logger
 from app.models.common import fill_nulls, sent_fields
@@ -30,6 +31,30 @@ logger = get_context_logger(__name__)
 def _first_row(result_data: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Extract first row from query result."""
     return (result_data or [None])[0] if result_data else None
+
+
+# ============================================================================
+# Supabase Auth metadata (birth fields on projects without those columns)
+# ============================================================================
+
+
+async def fetch_auth_metadata(db: Any, user_id: str) -> Dict[str, Any]:
+    """Read the user's Auth metadata; {} when it is missing or unreadable."""
+    try:
+        response = await asyncio.to_thread(db.auth.admin.get_user_by_id, user_id)
+        return dict(response.user.user_metadata or {})
+    except Exception:
+        return {}
+
+
+async def merge_auth_metadata(db: Any, user_id: str, patch: Dict[str, Any]) -> None:
+    """Merge ``patch`` into the user's Auth metadata.
+
+    Locked per user: two overlapping read-merge-writes would undo each other.
+    """
+    async with PER_USER_LOCK(user_id):
+        merged = {**await fetch_auth_metadata(db, user_id), **patch}
+        await asyncio.to_thread(db.auth.admin.update_user_by_id, user_id, {"user_metadata": merged})
 
 
 # ============================================================================
@@ -100,48 +125,39 @@ def upsert_record(
     created_field: Optional[str] = "created_at",
 ) -> Dict[str, Any]:
     """
-    Upsert a record for user: update if exists, insert if not.
-    Returns validated record data.
+    Write the sent fields to the user's row, creating it with defaults if it is
+    missing. Returns validated record data.
+
+    An existing row is sent only the changed fields: ``defaults`` may name a
+    column whose migration is not applied yet. The defaults never overwrite a
+    row, so two first writes keep both changes. Each step can be repeated, so
+    all of them may reconnect.
     """
     update_dict = sent_fields(update_data, model_class, null_resets=model_class.model_fields)
+    now = utcnow_iso()
+    insert = {**(defaults or {}), "user_id": user_id}
+    if created_field:
+        insert[created_field] = now
     if updated_field:
-        update_dict[updated_field] = utcnow_iso()
+        insert[updated_field] = now
+        update_dict[updated_field] = now
 
-    existing = run_sync_with_reconnect(
-        lambda d: d.table(table).select("user_id").eq("user_id", user_id).execute(),
-        db,
-        extra={"operation": f"upsert_{table}_lookup", "user_id": user_id},
-    )
-
-    if existing.data:
+    def update() -> Optional[Dict[str, Any]]:
         result = run_sync_with_reconnect(
             lambda d: d.table(table).update(update_dict).eq("user_id", user_id).execute(),
             db,
             extra={"operation": f"upsert_{table}_update", "user_id": user_id},
         )
-    else:
-        insert = {
-            "user_id": user_id,
-            **(defaults or {}),
-            **update_dict,
-        }
-        if created_field:
-            insert[created_field] = utcnow_iso()
-        if updated_field:
-            insert[updated_field] = utcnow_iso()
-        # Same reconnect treatment as the update branch: the insert is an
-        # upsert on the user_id PK, so a retry after a lost response
-        # collapses onto the existing row (exact-once) instead of running on
-        # the stale dead client.
-        result = run_sync_with_reconnect(
-            lambda d: d.table(table)
-            .upsert(insert, on_conflict="user_id")
-            .execute(),
-            db,
-            extra={"operation": f"upsert_{table}_insert", "user_id": user_id},
-        )
+        return _first_row(result.data or [])
 
-    row = _first_row(result.data or [])
+    row = update()
+    if not row:
+        run_sync_with_reconnect(
+            lambda d: d.table(table).upsert(insert, on_conflict="user_id", ignore_duplicates=True).execute(),
+            db,
+            extra={"operation": f"upsert_{table}_defaults", "user_id": user_id},
+        )
+        row = update()
     if not row:
         raise DatabaseError(f"Failed to update {table}")
     return _record(model_class, row)
@@ -329,11 +345,6 @@ async def fetch_default_body_profile(db: Any, *, user_id: str) -> Optional[Dict[
     return _first_row(await list_body_profile_rows(db, user_id=user_id))
 
 
-async def count_body_profiles(db: Any, *, user_id: str) -> int:
-    existing_count = await asyncio.to_thread(db.table("body_profiles").select("id", count="exact").eq("user_id", user_id).execute)
-    return getattr(existing_count, "count", len(existing_count.data or []))
-
-
 # Every function below that writes a profile must run under PER_USER_LOCK: the
 # "exactly one default" rule spans several rows and no constraint enforces it.
 
@@ -355,6 +366,15 @@ async def _settle_default(db: Any, *, user_id: str, profile_id: str) -> None:
 
 
 async def create_body_profile_row(db: Any, *, user_id: str, payload: Dict[str, Any], now: str) -> Dict[str, Any]:
+    profiles = await list_body_profile_rows(db, user_id=user_id)
+    payload = {**payload, "is_default": payload.get("is_default") or not profiles}
+    if not payload["is_default"]:
+        # Its flag may be lost, and then the new profile, now the newest, would
+        # count as the default.
+        await asyncio.to_thread(
+            db.table("body_profiles").update({"is_default": True}).eq("id", profiles[0]["id"]).eq("user_id", user_id).execute
+        )
+
     profile_id = str(uuid.uuid4())
     insert = {"id": profile_id, "user_id": user_id, **payload, "created_at": now, "updated_at": now}
     res = await asyncio.to_thread(db.table("body_profiles").insert(insert).execute)
@@ -362,7 +382,7 @@ async def create_body_profile_row(db: Any, *, user_id: str, payload: Dict[str, A
     if not row:
         raise DatabaseError("Failed to create body profile")
 
-    if payload.get("is_default"):
+    if payload["is_default"]:
         await _settle_default(db, user_id=user_id, profile_id=profile_id)
 
     return row

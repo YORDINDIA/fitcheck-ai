@@ -1,9 +1,6 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-
 import { apiGet } from '@/shared/api/client'
 import type { PageResponse_AdminAuditEventItem_ } from '@/shared/api/schemaTypes'
 import type { TableStateParams } from '@/shared/hooks/useTableState'
-import { QUERY_RETRY, QUERY_STALE_TIMES } from '@/shared/lib/constants'
 
 /**
  * Audit trail API (spec §4):
@@ -20,10 +17,17 @@ import { QUERY_RETRY, QUERY_STALE_TIMES } from '@/shared/lib/constants'
 
 export const auditKeys = {
   all: ['audit'] as const,
-  list: (params: TableStateParams) => [...auditKeys.all, 'list', params] as const,
 }
 
 const SERVER_FILTER_KEYS = ['actor_id', 'action', 'entity_type', 'from', 'to'] as const
+
+/**
+ * A date input means the whole (UTC) day, but the backend may read a bare
+ * date as its midnight, so `to` carries the last moment of that day.
+ */
+function endOfDay(to: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(to) ? `${to}T23:59:59.999999Z` : to
+}
 
 export function listAudit(params: TableStateParams): Promise<PageResponse_AdminAuditEventItem_> {
   const search = new URLSearchParams({
@@ -33,17 +37,7 @@ export function listAudit(params: TableStateParams): Promise<PageResponse_AdminA
   if (params.sort_dir) search.set('sort_dir', params.sort_dir)
   for (const key of SERVER_FILTER_KEYS) {
     const value = params.filters[key]
-    if (value) search.set(key, value)
+    if (value) search.set(key, key === 'to' ? endOfDay(value) : value)
   }
   return apiGet<PageResponse_AdminAuditEventItem_>(`/api/v1/admin/audit?${search.toString()}`)
-}
-
-export function useAuditQuery(params: TableStateParams) {
-  return useQuery({
-    queryKey: auditKeys.list(params),
-    queryFn: () => listAudit(params),
-    placeholderData: keepPreviousData,
-    staleTime: QUERY_STALE_TIMES.lists,
-    retry: QUERY_RETRY.get,
-  })
 }

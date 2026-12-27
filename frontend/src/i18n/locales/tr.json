@@ -268,7 +268,6 @@
   "filters.gridView": "Izgara görünümü",
   "filters.listView": "Liste görünümü",
   "filters.active": "Aktif:",
-  "filters.removeCategory": "Kategori filtresini kaldır",
   "filters.removeColor": "Renk filtresini kaldır",
   "filters.removeUseCase": "Kullanım filtresini kaldır",
   "filters.removeCondition": "Durum filtresini kaldır",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI her parçayı kataloglar (stüdyo fotoğrafları arka planda düzenlenir)",
   "dashboard.stepOutfit": "3. Kombinle",
   "dashboard.stepOutfitBody": "parçaları karıştır ve tarzlar yarat",
-  "dashboard.aiTools": "AI araçları",
   "dashboard.quickActions": "Hızlı işlemler",
   "dashboard.recentItems": "Son parçalar",
-  "dashboard.createOutfit": "Kombin oluştur",
   "dashboard.statItems": "Toplam Parça",
   "dashboard.statOutfits": "Oluşturulan Kombin",
   "dashboard.statWears": "Toplam Giyilme",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Bu kombin giyilirken görmek için bir tanesini oluşturun.",
   "outfits.lastWorn": "Son giyiliş",
   "outfits.generationFailed": "Oluşturma başarısız. Tekrar denemek için look'u yeniden deneyin.",
-  "calendar.upcomingEvents": "Yaklaşan Etkinlikler"
+  "calendar.upcomingEvents": "Yaklaşan Etkinlikler",
+  "filters.allColors": "Tüm renkler",
+  "filters.allUseCases": "Tüm kullanım amaçları"
 }

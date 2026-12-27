@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../../core/utils/server_timestamp.dart';
+
 // ignore_for_file: invalid_annotation_target
 // `@JsonKey` on freezed constructor params is the idiomatic, supported usage
 // (freezed FAQ); the analyzer emits a false-positive warning for it.
@@ -31,7 +33,7 @@ abstract class AchievementModel with _$AchievementModel {
     @Default(0) int progress,
     @Default(1) int target,
     @Default(false) bool isUnlocked,
-    @JsonKey(name: 'unlocked_at') DateTime? unlockedAt,
+    @JsonKey(name: 'unlocked_at', fromJson: serverTimestamp) DateTime? unlockedAt,
   }) = _AchievementModel;
 
   factory AchievementModel.fromJson(Map<String, dynamic> json) =>

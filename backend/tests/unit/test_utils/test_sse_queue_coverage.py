@@ -8,6 +8,8 @@ overflow/queue-full drop paths in fanout, and discard semantics.
 
 import asyncio
 
+import pytest
+
 from app.utils import sse_queue
 from app.utils.sse_queue import (
     STREAM_OVERFLOW,
@@ -51,14 +53,17 @@ def test_strip_history_base64_keeps_base64_when_no_durable_copy():
     assert stripped["data"]["image_base64"] == "aGVsbG8="
 
 
-def test_strip_history_base64_drops_unconditional_guard():
-    event = {
-        "id": "e3",
-        "type": "generated",
-        "data": {"generated_image_base64": "aGVsbG8=", "image_url": "https://x/2.png"},
-    }
-    stripped = strip_history_base64(event)
-    assert stripped["data"]["generated_image_base64"] is None
+@pytest.mark.parametrize("key,url_key", [
+    ("image_base64", "image_url"),
+    ("generated_image_base64", "generated_image_url"),
+])
+@pytest.mark.parametrize("url,kept", [
+    ("https://x/2.png", None), (None, "aGVsbG8="), ("", "aGVsbG8="),
+])
+def test_strip_history_base64_only_drops_what_a_url_replaces(key, url_key, url, kept):
+    """The only copy of an image whose upload failed must survive for replay."""
+    event = {"id": "e3", "type": "generated", "data": {"items": [{key: "aGVsbG8=", url_key: url}]}}
+    assert strip_history_base64(event)["data"]["items"][0] == {key: kept, url_key: url}
 
 
 def test_strip_history_base64_walks_nested_lists_and_non_dict_data():

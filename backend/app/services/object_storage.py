@@ -38,6 +38,9 @@ logger = get_context_logger(__name__)
 #   composes path-style URLs — client and helper agree on one shape.
 # * s3v4: R2 requires SigV4; being explicit means a stray AWS_DEFAULT_* env var
 #   cannot downgrade it.
+# The most keys S3 takes in one delete request.
+DELETE_BATCH_SIZE = 1000
+
 _BOTO_CONFIG = BotoConfig(
     signature_version="s3v4",
     s3={"addressing_style": "path"},
@@ -219,28 +222,38 @@ class S3StorageBackend:
             "etag": str(response.get("ETag") or "").strip('"'),
         }
 
-    async def delete_many(self, keys: List[str]) -> int:
+    async def delete_many(self, keys: List[str]) -> List[str]:
         """Delete many objects (batched at S3's 1000-object limit).
 
-        Returns the number of keys the provider did NOT report an error for.
+        Returns the keys the provider did NOT report an error for.
 
         ``Quiet: True`` suppresses the per-key success list but still returns
-        ``Errors``, so subtracting those gives a real count instead of echoing
-        the request size. Errors are logged rather than raised: every caller
-        treats batch deletion as best-effort, and a partial failure must not
-        abandon the remaining chunks. Note that S3 semantics make deleting an
+        ``Errors``, so leaving those out says what is really gone. Errors are
+        logged rather than raised: every caller treats batch deletion as
+        best-effort, and a partial failure must not abandon the remaining
+        chunks. A chunk whose request fails is treated the same, so that the
+        caller can record what the others deleted. Only when nothing at all was
+        deleted is that error raised. Note that S3 semantics make deleting an
         absent key a success, so an already-gone thumbnail is not an error.
         """
         if not keys:
-            return 0
+            return []
         client = await self._get_client()
-        deleted = 0
-        for start in range(0, len(keys), 1000):
-            chunk = keys[start : start + 1000]
-            response = await client.delete_objects(
-                Bucket=self.bucket,
-                Delete={"Objects": [{"Key": k} for k in chunk], "Quiet": True},
-            )
+        deleted: List[str] = []
+        request_error: Optional[Exception] = None
+        for start in range(0, len(keys), DELETE_BATCH_SIZE):
+            chunk = keys[start : start + DELETE_BATCH_SIZE]
+            try:
+                response = await client.delete_objects(
+                    Bucket=self.bucket,
+                    Delete={"Objects": [{"Key": k} for k in chunk], "Quiet": True},
+                )
+            except Exception as error:
+                logger.warning(
+                    "A batch delete request failed", bucket=self.bucket, requested=len(chunk), error=str(error)
+                )
+                request_error = error
+                continue
             errors = response.get("Errors") or []
             if errors:
                 logger.warning(
@@ -251,7 +264,10 @@ class S3StorageBackend:
                     first_error_key=errors[0].get("Key"),
                     first_error_code=errors[0].get("Code"),
                 )
-            deleted += len(chunk) - len(errors)
+            failed = {error.get("Key") for error in errors}
+            deleted += [key for key in chunk if key not in failed]
+        if request_error and not deleted:
+            raise request_error
         return deleted
 
     async def presign_get(self, key: str, expires: int = 900) -> str:
@@ -277,7 +293,7 @@ class S3StorageBackend:
 
     async def scan_keys(
         self, prefix: str = "", *, max_pages: int = 50
-    ) -> List[dict]:
+    ) -> tuple[List[dict], bool]:
         """List object keys with size/last-modified metadata, bounded by pages.
 
         Each page yields up to ~1000 keys (``PageSize``). Scanning stops after
@@ -285,12 +301,14 @@ class S3StorageBackend:
         bucket (a bucket can hold millions of objects; admin ops endpoints use
         this to sample the ``tmp/`` previews under user folders).
 
-        Returns a list of ``{"key", "size", "last_modified"}`` dicts.
+        Returns the ``{"key", "size", "last_modified"}`` dicts, and whether the
+        bucket holds more. Only the store knows that: a page can be short.
         """
         client = await self._get_client()
         out: List[dict] = []
         paginator = client.get_paginator("list_objects_v2")
         pages = 0
+        truncated = False
         async for page in paginator.paginate(
             Bucket=self.bucket,
             Prefix=prefix,
@@ -306,8 +324,9 @@ class S3StorageBackend:
                     }
                 )
             if pages >= max_pages:
+                truncated = bool(page.get("IsTruncated"))
                 break
-        return out
+        return out, truncated
 
     async def close(self) -> None:
         """Release the aioboto3 client at app shutdown (idempotent)."""

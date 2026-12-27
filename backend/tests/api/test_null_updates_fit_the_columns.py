@@ -6,6 +6,7 @@ that is in neither table below fails the first test.
 """
 
 import re
+import uuid
 
 import pytest
 from pydantic import BaseModel
@@ -201,3 +202,30 @@ def test_a_collection_that_already_holds_a_null_flag_reads_as_not_favourite(clie
     updated = client.put(f"/api/v1/outfits/collections/{ROW_ID}", json={"name": "Home"}).json()["data"]
 
     assert (listed["is_favorite"], updated["is_favorite"]) == (False, False)
+
+
+@pytest.mark.parametrize(
+    "method, url, table, body",
+    [
+        ("PUT", "blog/posts/a-post", "blog_posts", {"date": "2026-12-25"}),
+        ("PATCH", f"admin/promo-codes/{ROW_ID}", "promo_codes", {"expires_at": "2027-01-01T00:00:00Z"}),
+        ("PUT", f"items/{ROW_ID}", "items", {"purchase_date": "2026-12-25"}),
+    ],
+)
+def test_a_date_is_stored_as_text(method, url, table, body, client, db):
+    """The database double refuses what the real client cannot send, such as a date."""
+    assert client.request(method, f"/api/v1/{url}", json=body).status_code == 200
+    assert body.items() <= db.rows[table][0].items()
+
+
+def test_a_blog_post_and_a_promo_code_with_a_date_can_be_created(client, db):
+    db.insert_defaults = {"id": str(uuid.uuid4()), "created_at": NOW, "updated_at": NOW}
+    post = {**ROWS["blog_posts"], "slug": "new", "created_at": None, "updated_at": None, "id": None}
+    post = {key: value for key, value in post.items() if value is not None}
+    code = {"code": "SUMMER", "plan_type": "pro_monthly", "months": 1, "expires_at": "2027-01-01T00:00:00Z"}
+
+    assert client.post("/api/v1/blog/posts", json=post).status_code in (200, 201)
+    assert client.post("/api/v1/admin/promo-codes", json=code).status_code == 201
+
+    assert db.rows["blog_posts"][1]["date"] == post["date"]
+    assert db.rows["promo_codes"][1]["expires_at"] == code["expires_at"]

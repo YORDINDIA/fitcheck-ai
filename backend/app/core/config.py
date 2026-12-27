@@ -414,8 +414,7 @@ class Settings(BaseSettings):
     PHOTOSHOOT_CONCURRENCY_LIMIT: int = 4
 
     # Process-wide asyncio.Semaphore caps for the batch extract+generate
-    # pipeline (batch_extraction_service.py) and the variation fan-out
-    # (image_generation_agent.generate_variations). Shared across ALL
+    # pipeline (batch_extraction_service.py). Shared across ALL
     # concurrent jobs on this worker — NOT per-job. Each in-flight request
     # holds a multi-MB base64 buffer, and shared AI gateways can 429/503
     # under high parallelism, so raise cautiously.

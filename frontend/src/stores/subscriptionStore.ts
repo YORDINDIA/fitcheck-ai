@@ -21,9 +21,8 @@ import {
   request as cacheRequest,
   invalidateRequest,
   clearRequestCache,
-  __requestCacheInternals,
 } from '../lib/requestCache';
-import { getAccessToken } from '../lib/auth';
+import { getTokenUserId } from '../lib/auth';
 
 // ============================================================================
 // REQUEST CACHE KEYS
@@ -34,8 +33,8 @@ import { getAccessToken } from '../lib/auth';
  * components (dashboard referral banner, profile SubscriptionPanel) request
  * the same resources; coalescing + freshness make them share one request.
  */
-const subKey = (resource: string) => `subscription:${resource}:${getAccessToken() || 'anon'}`
-const referralKey = (resource: string) => `referral:${resource}:${getAccessToken() || 'anon'}`
+const subKey = (resource: string) => `subscription:${resource}:${getTokenUserId()}`
+const referralKey = (resource: string) => `referral:${resource}:${getTokenUserId()}`
 
 /** Freshness: subscription data changes rarely; 60s is safe and cuts refetch churn. */
 const SUB_FRESHNESS_MS = 60_000
@@ -45,18 +44,7 @@ const SUB_FRESHNESS_MS = 60_000
  * user. Call after entitlement-changing mutations (checkout, cancel, redeem).
  */
 function invalidateSubscriptionDomain(): void {
-  const userId = getAccessToken() || 'anon'
-  const { cachedKeys, inFlightKeys } = __requestCacheInternals.debugSnapshot()
-  for (const key of [...cachedKeys, ...inFlightKeys]) {
-    if (key.startsWith(`subscription:`) && key.endsWith(`:${userId}`)) {
-      invalidateRequest(key)
-    }
-  }
-}
-
-/** Clear all subscription/referral request-cache entries (logout / user switch). */
-export function resetSubscriptionRequestCache(): void {
-  clearRequestCache()
+  for (const resource of ['subscription', 'usage', 'plans']) invalidateRequest(subKey(resource))
 }
 
 /**
@@ -66,13 +54,7 @@ export function resetSubscriptionRequestCache(): void {
  * for the rest of the 60s freshness window (F1-10).
  */
 export function invalidateUsageCache(): void {
-  const userId = getAccessToken() || 'anon'
-  const { cachedKeys, inFlightKeys } = __requestCacheInternals.debugSnapshot()
-  for (const key of [...cachedKeys, ...inFlightKeys]) {
-    if (key.startsWith(`subscription:usage:`) && key.endsWith(`:${userId}`)) {
-      invalidateRequest(key)
-    }
-  }
+  invalidateRequest(subKey('usage'))
 }
 
 // ============================================================================
@@ -243,6 +225,7 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // Start Stripe checkout
   startCheckout: async (planType: PlanType) => {
     set({ isCheckingOut: true, error: null });
+    const generation = get().resetEpoch;
     try {
       const successUrl = `${window.location.origin}/profile?tab=plan&success=true`;
       const cancelUrl = `${window.location.origin}/profile?tab=plan&cancelled=true`;
@@ -252,6 +235,8 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
         successUrl,
         cancelUrl
       );
+      // Signed out meanwhile: do not send the next account to this one's billing.
+      if (get().resetEpoch !== generation) return;
 
       if (session.updated) {
         // Entitlement changed server-side; drop the cache so fetchSubscription
@@ -276,7 +261,7 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
       window.location.href = session.checkout_url;
     } catch (error) {
       const message = getApiError(error).message || 'Failed to start checkout';
-      set({ isCheckingOut: false, error: message });
+      if (get().resetEpoch === generation) set({ isCheckingOut: false, error: message });
       throw error;
     }
   },
@@ -284,13 +269,15 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // Open Stripe billing portal
   openBillingPortal: async () => {
     set({ isLoading: true, error: null });
+    const generation = get().resetEpoch;
     try {
       const returnUrl = `${window.location.origin}/profile?tab=plan`;
       const session = await subscriptionApi.createPortalSession(returnUrl);
+      if (get().resetEpoch !== generation) return;
       window.location.href = session.portal_url;
     } catch (error) {
       const message = getApiError(error).message || 'Failed to open billing portal';
-      set({ isLoading: false, error: message });
+      if (get().resetEpoch === generation) set({ isLoading: false, error: message });
       throw error;
     }
   },
@@ -298,13 +285,15 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // Cancel subscription
   cancelSubscription: async () => {
     set({ isLoading: true, error: null });
+    const generation = get().resetEpoch;
     try {
       const subscription = await subscriptionApi.cancelSubscription();
+      if (get().resetEpoch !== generation) return;
       invalidateSubscriptionDomain();
       set({ subscription, isLoading: false });
     } catch (error) {
       const message = getApiError(error).message || 'Failed to cancel subscription';
-      set({ isLoading: false, error: message });
+      if (get().resetEpoch === generation) set({ isLoading: false, error: message });
       throw error;
     }
   },
@@ -332,13 +321,15 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // Validate a promo code (public, non-mutating)
   validatePromo: async (code: string) => {
     set({ isPromoValidating: true, promoError: null, promoValidation: null });
+    const generation = get().resetEpoch;
     try {
       const promoValidation = await subscriptionApi.validatePromoCode(code);
+      if (get().resetEpoch !== generation) return null;
       set({ promoValidation, isPromoValidating: false });
       return promoValidation;
     } catch (error) {
       const message = getApiError(error).message || 'Failed to validate promo code';
-      set({ isPromoValidating: false, promoError: message });
+      if (get().resetEpoch === generation) set({ isPromoValidating: false, promoError: message });
       return null;
     }
   },
@@ -347,8 +338,10 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   // success so the plan card and upgrade offers reflect the new entitlement.
   redeemPromo: async (code: string) => {
     set({ isRedeemingPromo: true, promoError: null });
+    const generation = get().resetEpoch;
     try {
       const result = await subscriptionApi.redeemPromoCode(code);
+      if (get().resetEpoch !== generation) return result;
       if (result.success) {
         set({ promoValidation: null, isRedeemingPromo: false });
         // Entitlement changed; force a fresh read.
@@ -363,7 +356,7 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
       return result;
     } catch (error) {
       const message = getApiError(error).message || 'Failed to redeem promo code';
-      set({ isRedeemingPromo: false, promoError: message });
+      if (get().resetEpoch === generation) set({ isRedeemingPromo: false, promoError: message });
       return null;
     }
   },
@@ -394,8 +387,6 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
 export const selectSubscription = (state: SubscriptionState) => state.subscription;
 export const selectUsage = (state: SubscriptionState) => state.usage;
 export const selectReferralCode = (state: SubscriptionState) => state.referralCode;
-export const selectIsLoading = (state: SubscriptionState) => state.isLoading;
-export const selectError = (state: SubscriptionState) => state.error;
 /**
  * True for any paid plan. Plus unlocks the same features as Pro (only the
  * usage limits differ), so it counts as entitled here — matching the

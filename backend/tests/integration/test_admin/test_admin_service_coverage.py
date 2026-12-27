@@ -16,12 +16,12 @@ Service functions are called directly with ``tests.utils.fake_db.FakeDB``
 in this directory.
 """
 
-import sys
-from types import SimpleNamespace
 
 import pytest
+import stripe
 
 from tests.utils.fake_db import FakeDB
+from tests.utils.fake_stripe import paid_invoice, payment_intent, refund, sdk, sdk_list
 from app.core.config import Settings
 from app.core.exceptions import (
     BillingNotConfiguredError,
@@ -311,7 +311,7 @@ async def test_list_users_applies_search_or_filter():
     ]
     assert or_filters
     assert all(
-        "email.ilike.%alice%" in expr and "full_name.ilike.%alice%" in expr
+        'email.ilike."%alice%"' in expr and 'full_name.ilike."%alice%"' in expr
         for expr in or_filters
     )
 
@@ -323,12 +323,11 @@ async def test_list_quota_usage_applies_search_or_filter():
     await list_quota_usage(db, q="bob")
 
     or_filters = [
-        expr for table, op, _col, expr in db.filters if table == "user_ai_settings" and op == "or"
+        (col, expr) for table, op, col, expr in db.filters if table == "user_ai_settings" and op == "or"
     ]
     assert or_filters
     assert all(
-        "users.email.ilike.%bob%" in expr and "users.full_name.ilike.%bob%" in expr
-        for expr in or_filters
+        col == "users" and expr == 'email.ilike."%bob%",full_name.ilike."%bob%"' for col, expr in or_filters
     )
 
 
@@ -337,69 +336,33 @@ async def test_list_quota_usage_applies_search_or_filter():
 # =============================================================================
 
 
-class _StripeError(Exception):
-    """Stand-in for ``stripe.error.StripeError``."""
-
-
 class _FakeStripe:
-    """Minimal stripe stand-in: canned PaymentIntent/Charge/Refund lists.
+    """Replaces the SDK calls with canned results made of real SDK objects.
 
     Records every ``Refund.create`` call so tests can assert the idempotent
-    reuse path never creates a second refund. ``subscription_retrieve`` and
-    ``invoices`` mirror the new fail-closed refund resolution: the refund is
-    resolved from the subscription's OWN charge (Subscription.latest_invoice
-    expanded, then subscription-linked Invoice.list), never a customer-wide
-    lookup.
+    reuse path never creates a second refund. The refund is resolved from the
+    subscription's OWN invoices, so there is no customer-wide PaymentIntent or
+    Charge list here to fall back to.
     """
 
-    def __init__(
-        self,
-        *,
-        intents=None,
-        charges=None,
-        existing_refunds=None,
-        subscription_retrieve=None,
-        invoices=None,
-    ):
-        self.intents = list(intents or [])
-        self.charges = list(charges or [])
-        self.existing_refunds = list(existing_refunds or [])
+    def __init__(self, monkeypatch, *, intents=None, existing_refunds=()):
+        self._intents = intents or {}  # intent ID -> amount, newest first
         self.created = []  # kwargs passed to Refund.create
-        self._subscription_retrieve = subscription_retrieve
-        self._invoices = list(invoices or [])
-        self.Refund = SimpleNamespace(list=self._refund_list, create=self._refund_create)
-        self.PaymentIntent = SimpleNamespace(list=self._intent_list)
-        self.Charge = SimpleNamespace(list=self._charge_list)
-        self.Subscription = SimpleNamespace(retrieve=self._subscription_retrieve_call)
-        self.Invoice = SimpleNamespace(list=self._invoice_list)
-        self.error = SimpleNamespace(StripeError=_StripeError)
-
-    def _subscription_retrieve_call(self, subscription_id, **kwargs):
-        if self._subscription_retrieve is None:
-            raise _StripeError("No such subscription")
-        return self._subscription_retrieve
+        monkeypatch.setattr(stripe.Refund, "list", lambda **kwargs: sdk_list(*existing_refunds))
+        monkeypatch.setattr(stripe.Refund, "create", self._refund_create)
+        monkeypatch.setattr(
+            stripe.PaymentIntent, "retrieve", lambda intent_id: payment_intent(intent_id, self._intents[intent_id])
+        )
+        monkeypatch.setattr(stripe.Invoice, "list", self._invoice_list)
 
     def _invoice_list(self, **kwargs):
-        return SimpleNamespace(data=self._invoices)
-
-    def _intent_list(self, **kwargs):
-        return SimpleNamespace(data=self.intents)
-
-    def _charge_list(self, **kwargs):
-        return SimpleNamespace(data=self.charges)
-
-    def _refund_list(self, **kwargs):
-        return SimpleNamespace(data=self.existing_refunds)
+        assert kwargs["subscription"] == "sub_1"
+        assert kwargs["expand"] == ["data.payments"]
+        return sdk_list(*(paid_invoice(intent_id) for intent_id in self._intents))
 
     def _refund_create(self, **kwargs):
         self.created.append(kwargs)
-        return SimpleNamespace(
-            id="re_created",
-            status="succeeded",
-            amount=1000,
-            currency="usd",
-            charge=kwargs.get("charge", "ch_created"),
-        )
+        return sdk(stripe.Refund, refund("re_created", kwargs["amount"], "ch_created"))
 
 
 def _refund_db() -> FakeDB:
@@ -445,23 +408,8 @@ async def test_refund_subscription_without_stripe_customer_raises(monkeypatch):
 @pytest.mark.asyncio
 async def test_refund_subscription_reuses_existing_succeeded_refund(monkeypatch):
     monkeypatch.setattr(admin_service, "_billing_configured", lambda: True)
-    existing = SimpleNamespace(
-        id="re_existing",
-        status="succeeded",
-        amount=900,
-        currency="usd",
-        charge="ch_existing",
-    )
-    # Subscription.retrieve expands latest_invoice.payment_intent (dict shape
-    # mirrors the Stripe API surface) and resolves the own charge directly.
-    subscription = SimpleNamespace(
-        latest_invoice={"payment_intent": {"id": "pi_1", "status": "succeeded", "amount": 900, "currency": "usd"}}
-    )
-    stripe_fake = _FakeStripe(
-        subscription_retrieve=subscription,
-        existing_refunds=[existing],
-    )
-    monkeypatch.setitem(sys.modules, "stripe", stripe_fake)
+    existing = refund("re_existing", 900, "ch_existing")
+    stripe_fake = _FakeStripe(monkeypatch, intents={"pi_1": 900}, existing_refunds=[existing])
 
     result = await refund_subscription(_refund_db(), "u1")
 
@@ -481,21 +429,8 @@ async def test_refund_subscription_creates_new_refund_when_existing_not_succeede
     """An existing refund that is neither succeeded nor pending must not be
     reused - the code falls through to Refund.create."""
     monkeypatch.setattr(admin_service, "_billing_configured", lambda: True)
-    failed = SimpleNamespace(
-        id="re_failed",
-        status="failed",
-        amount=900,
-        currency="usd",
-        charge="ch_failed",
-    )
-    subscription = SimpleNamespace(
-        latest_invoice={"payment_intent": {"id": "pi_1", "status": "succeeded", "amount": 900, "currency": "usd"}}
-    )
-    stripe_fake = _FakeStripe(
-        subscription_retrieve=subscription,
-        existing_refunds=[failed],
-    )
-    monkeypatch.setitem(sys.modules, "stripe", stripe_fake)
+    failed = refund("re_failed", 900, "ch_failed", status="failed")
+    stripe_fake = _FakeStripe(monkeypatch, intents={"pi_1": 900}, existing_refunds=[failed])
 
     result = await refund_subscription(_refund_db(), "u1")
 
@@ -509,17 +444,11 @@ async def test_refund_subscription_creates_new_refund_when_existing_not_succeede
 
 @pytest.mark.asyncio
 async def test_refund_subscription_recovers_charge_via_subscription_invoices(monkeypatch):
-    """When Subscription.retrieve fails (deleted after churn), the own charge
-    is recovered from the subscription-linked Invoice.list — never from a
-    customer-wide lookup that could refund an unrelated later purchase."""
+    """The own charge is the newest one on the subscription-linked
+    Invoice.list — never from a customer-wide lookup that could refund an
+    unrelated later purchase."""
     monkeypatch.setattr(admin_service, "_billing_configured", lambda: True)
-    invoice = SimpleNamespace(
-        payment_intent=SimpleNamespace(
-            id="pi_1", status="succeeded", amount=1000, currency="usd"
-        )
-    )
-    stripe_fake = _FakeStripe(invoices=[invoice])
-    monkeypatch.setitem(sys.modules, "stripe", stripe_fake)
+    stripe_fake = _FakeStripe(monkeypatch, intents={"pi_1": 1000, "pi_older": 2000})
 
     result = await refund_subscription(_refund_db(), "u1")
 
@@ -533,7 +462,7 @@ async def test_refund_subscription_recovers_charge_via_subscription_invoices(mon
 @pytest.mark.asyncio
 async def test_refund_subscription_without_charges_raises_not_found(monkeypatch):
     monkeypatch.setattr(admin_service, "_billing_configured", lambda: True)
-    monkeypatch.setitem(sys.modules, "stripe", _FakeStripe())
+    _FakeStripe(monkeypatch)
 
     with pytest.raises(NotFoundError, match="No succeeded charge found"):
         await refund_subscription(_refund_db(), "u1")
@@ -543,16 +472,11 @@ async def test_refund_subscription_without_charges_raises_not_found(monkeypatch)
 async def test_refund_subscription_maps_stripe_errors_to_validation(monkeypatch):
     monkeypatch.setattr(admin_service, "_billing_configured", lambda: True)
 
-    subscription = SimpleNamespace(
-        latest_invoice={"payment_intent": {"id": "pi_1", "status": "succeeded", "amount": 1000, "currency": "usd"}}
-    )
-
     class _RaisingStripe(_FakeStripe):
         def _refund_create(self, **kwargs):
-            raise _StripeError("No such payment_intent: pi_xyz")
+            raise stripe.error.StripeError("No such payment_intent: pi_xyz")
 
-    stripe_fake = _RaisingStripe(subscription_retrieve=subscription)
-    monkeypatch.setitem(sys.modules, "stripe", stripe_fake)
+    _RaisingStripe(monkeypatch, intents={"pi_1": 1000})
 
     with pytest.raises(ValidationError, match="No such payment_intent"):
         await refund_subscription(_refund_db(), "u1")
@@ -731,7 +655,7 @@ async def test_list_feedback_applies_category_status_and_q_filters():
     ]
     assert or_filters
     assert all(
-        "subject.ilike.%refund%" in expr and "description.ilike.%refund%" in expr
+        'subject.ilike."%refund%"' in expr and 'description.ilike."%refund%"' in expr
         for expr in or_filters
     )
     assert [item["id"] for item in result["items"]] == ["t1"]

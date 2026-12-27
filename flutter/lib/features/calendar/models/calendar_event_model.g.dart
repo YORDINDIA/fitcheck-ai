@@ -11,19 +11,15 @@ CalendarEventModel _$CalendarEventModelFromJson(Map<String, dynamic> json) =>
       id: json['id'] as String,
       title: json['title'] as String,
       description: json['description'] as String?,
-      startTime: _dateTimeFromJson(json['start_time']),
-      endTime: _dateTimeFromJson(json['end_time']),
+      startTime: _eventTime(json['start_time']),
+      endTime: _eventTime(json['end_time']),
       location: json['location'] as String?,
       isAllDay: json['is_all_day'] as bool? ?? false,
       outfitId: json['outfit_id'] as String?,
       outfitImageUrl: json['outfit_image_url'] as String?,
       metadata: json['metadata'] as Map<String, dynamic>?,
-      createdAt: json['created_at'] == null
-          ? null
-          : DateTime.parse(json['created_at'] as String),
-      updatedAt: json['updated_at'] == null
-          ? null
-          : DateTime.parse(json['updated_at'] as String),
+      createdAt: serverTimestamp(json['created_at']),
+      updatedAt: serverTimestamp(json['updated_at']),
     );
 
 Map<String, dynamic> _$CalendarEventModelToJson(CalendarEventModel instance) =>

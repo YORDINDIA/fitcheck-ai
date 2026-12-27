@@ -22,13 +22,11 @@ from app.agents.image_generation_agent import (
     ImageGenerationAgent,
     _resolve_background,
     get_image_generation_agent,
-    is_retryable_error,
     save_generated_image,
 )
 from app.core.exceptions import AIServiceError
 from app.services.ai_settings_service import AISettingsService
 from app.utils.background_removal import STATUS_MATTED, MatteResult
-from app.utils.parallel import ParallelResult
 
 # A real 1x1 PNG: provider responses are validated (strict base64 + magic-byte
 # sniff) before they are stored, so fake payloads must actually be images.
@@ -411,12 +409,12 @@ async def test_product_image_view_angles(view_angle, expected):
 
 
 # =============================================================================
-# generate_flat_lay and generate_variations
+# generate_outfit flat-lay branch
 # =============================================================================
 
 
 @pytest.mark.asyncio
-async def test_generate_flat_lay_delegates_to_outfit():
+async def test_generate_outfit_flat_lay_branch():
     agent = _make_agent()
     # The flat-lay branch runs _matte -> run_image_op (the real executor);
     # stub it so this stays a pure unit test.
@@ -424,80 +422,19 @@ async def test_generate_flat_lay_delegates_to_outfit():
         "app.agents.image_generation_agent.run_image_op",
         new=AsyncMock(return_value=("ZmFrZQ==", _matted_result())),
     ):
-        result = await agent.generate_flat_lay(
-            items=[_item("tee", "tops")], style="boho", background="white", lighting="warm"
+        result = await agent.generate_outfit(
+            items=[_item("tee", "tops")],
+            style="boho",
+            background="white",
+            lighting="warm",
+            pose="flat lay",
+            include_model=False,
         )
     prompt = agent.ai_service.generate_image.call_args.args[0]
     assert "flat lay (top-down)" in prompt
     assert "boho" in prompt
     assert "warm" in prompt
     assert result.image_base64 == "ZmFrZQ=="
-
-
-@pytest.mark.asyncio
-async def test_generate_variations_default_styles_runs_all():
-    agent = _make_agent()
-
-    async def _fake_parallel(items, fn, **kwargs):
-        return [
-            ParallelResult(success=True, data=await fn(item, index))
-            for index, item in enumerate(items)
-        ]
-
-    with patch(
-        "app.agents.image_generation_agent.parallel_with_retry",
-        new=AsyncMock(side_effect=_fake_parallel),
-    ):
-        # Guard the real matte executor too: variations fan out to
-        # generate_outfit, which can reach _matte -> run_image_op.
-        with patch(
-            "app.agents.image_generation_agent.run_image_op",
-            new=AsyncMock(return_value=("ZmFrZQ==", _matted_result())),
-        ):
-            results = await agent.generate_variations(items=[_item("tee", "tops")])
-
-    assert len(results) == 3
-    # Default variation styles are not matted, so each result is the
-    # validated provider payload (the run_image_op guard above is defensive).
-    assert all(result.image_base64 == _TINY_PNG_B64 for result in results)
-
-
-@pytest.mark.asyncio
-async def test_generate_variations_returns_only_successes():
-    agent = _make_agent()
-    good = GeneratedImage("ZmFrZQ==", "p", "m", "prov")
-    results = [
-        ParallelResult(success=True, data=good, index=0),
-        ParallelResult(success=False, error=RuntimeError("kaput"), index=1),
-        ParallelResult(success=True, data=good, index=2),
-    ]
-    with patch(
-        "app.agents.image_generation_agent.parallel_with_retry",
-        new=AsyncMock(return_value=results),
-    ):
-        returned = await agent.generate_variations(
-            items=[_item("tee", "tops")], styles=["a", "b", "c"]
-        )
-
-    assert returned == [good, good]
-
-
-@pytest.mark.asyncio
-async def test_generate_variations_only_retries_retryable_errors():
-    """(AIServiceError, Exception) collapsed to (Exception,), retrying
-    PERMANENT failures 3x with backoff; variations must opt into retries via
-    should_retry=is_retryable_error like batch_extraction_service."""
-    agent = _make_agent()
-    good = GeneratedImage("ZmFrZQ==", "p", "m", "prov")
-    with patch(
-        "app.agents.image_generation_agent.parallel_with_retry",
-        new=AsyncMock(return_value=[ParallelResult(success=True, data=good, index=0)]),
-    ) as pwr:
-        await agent.generate_variations(items=[_item("tee", "tops")], styles=["a"])
-
-    kwargs = pwr.await_args.kwargs
-    assert kwargs["retryable_exceptions"] == (AIServiceError,)
-    assert kwargs["should_retry"] is is_retryable_error
 
 
 # =============================================================================

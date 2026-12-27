@@ -124,7 +124,8 @@ class ExtractedItemCard extends StatelessWidget {
       lift: included ? 1 : 0.4,
       color: included ? tokens.stock.card : tokens.stock.sunk,
       onTap: onToggleSelection,
-      semanticLabel: '${item.name}, ${included ? 'included' : 'skipped'}',
+      semanticLabel: item.name,
+      selected: included,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -250,9 +251,7 @@ class ExtractedItemCard extends StatelessWidget {
                     child: Checkbox(
                       value: included,
                       onChanged: (_) => onToggleSelection!(),
-                      semanticLabel: included
-                          ? 'Skip ${item.name}'
-                          : 'Include ${item.name}',
+                      semanticLabel: item.name,
                     ),
                   ),
               ],

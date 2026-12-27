@@ -7,7 +7,6 @@ import { Link, useSearchParams } from 'react-router-dom'
 import {
   dashboardKeys,
   useFunnelQuery,
-  useOpsHealthQuery,
   useOverviewQuery,
   useRecentAuditQuery,
   useReferralsQuery,
@@ -18,6 +17,7 @@ import {
 } from '@/features/dashboard/api/dashboard'
 import { normalizeError } from '@/shared/api/errors'
 import type { AdminFunnelResponse } from '@/shared/api/schemaTypes'
+import { OPS_HEALTH_KEY, useOpsHealthQuery } from '@/shared/hooks/useOpsHealthQuery'
 import { formatMoney, formatNumber, relativeTimeValue } from '@/shared/lib/formatters'
 import { pickArray, pickNumber, pickString, type JsonRecord } from '@/shared/lib/json'
 import { Badge } from '@/shared/ui/badge'
@@ -116,6 +116,7 @@ export function DashboardPage() {
 
   const handleRefresh = (): void => {
     void queryClient.invalidateQueries({ queryKey: dashboardKeys.all })
+    void queryClient.invalidateQueries({ queryKey: OPS_HEALTH_KEY })
   }
 
   const overviewData = overview.data as unknown as JsonRecord | undefined
@@ -234,7 +235,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header with title + updated-ago + Refresh that invalidates dashboardKeys.all */}
+      {/* Header with title + updated-ago + Refresh of every card */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-baseline gap-3">
           <h1 className="text-lg font-bold tracking-tight text-ink">{t('title')}</h1>
@@ -501,14 +502,14 @@ export function DashboardPage() {
 
       {/* Section 3: Trends Card: reuse existing TrendsCharts lazy, keep ?days Tabs via useSearchParams parseDays */}
       <Card id="section-trends" className="scroll-mt-14">
-        <CardHeader dense className="flex-row items-center justify-between gap-2">
+        <CardHeader dense className="flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-sm">{t('sections.trends', { defaultValue: t('trends.title') })}</CardTitle>
           <Tabs
             value={String(trendsDays)}
             onValueChange={(value) => setDays(parseDays(value))}
             className="flex min-w-0"
           >
-            <TabsList className="h-8 min-w-0 overflow-x-auto">
+            <TabsList className="h-auto min-h-8 flex-wrap">
               <TabsTrigger value="7" className="px-3 py-1 text-xs">
                 {t('trends.last7Days')}
               </TabsTrigger>
@@ -593,7 +594,7 @@ export function DashboardPage() {
             />
           ) : (
             <div className="space-y-2">
-              <div className="flex flex-wrap items-stretch gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:flex">
                 {funnelDerived.steps.slice(0, 4).map((row, index) => {
                   const label = row.label ?? `Step ${index + 1}`
                   const count = row.count ?? 0
@@ -610,7 +611,7 @@ export function DashboardPage() {
                         </p>
                       </div>
                       {index < funnelDerived.steps.length - 1 && index < 3 ? (
-                        <span className="text-muted-foreground" aria-hidden="true">
+                        <span className="hidden text-muted-foreground sm:inline" aria-hidden="true">
                           →
                         </span>
                       ) : null}
@@ -787,7 +788,7 @@ export function DashboardPage() {
             </Link>
           </CardHeader>
           <CardContent dense>
-            {opsHealth.isPending ? (
+            {opsHealth.isLoading ? (
               <div className="space-y-2" aria-hidden="true">
                 <Skeleton className="h-4 w-full" />
                 <Skeleton className="h-4 w-3/4" />
@@ -796,7 +797,7 @@ export function DashboardPage() {
             ) : opsHealth.isError ? (
               <ErrorState
                 message={normalizeError(opsHealth.error).message}
-                onRetry={() => void queryClient.invalidateQueries({ queryKey: dashboardKeys.opsHealth })}
+                onRetry={() => void opsHealth.refetch()}
               />
             ) : !opsHealth.data ? (
               <EmptyState title={t('ops.empty', { defaultValue: 'Ops health not yet available.' })} className="py-6" />
@@ -922,13 +923,13 @@ function TopUsersCard({
 
   return (
     <Card className="min-w-0">
-      <CardHeader dense className="flex-row items-center justify-between gap-2">
+      <CardHeader dense className="flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2 text-sm">
           <Trophy className="size-4 text-muted-foreground" aria-hidden="true" />
           {t('topUsers.title')}
         </CardTitle>
         <Tabs value={tab} onValueChange={(value) => setTab(value as TopUsersTab)}>
-          <TabsList className="h-8">
+          <TabsList className="h-auto min-h-8 flex-wrap">
             {TOP_USER_TABS.map((entry) => (
               <TabsTrigger key={entry.key} value={entry.key} className="px-2.5 py-1 text-xs">
                 {t(entry.labelKey)}

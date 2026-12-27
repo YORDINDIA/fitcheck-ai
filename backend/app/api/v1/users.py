@@ -111,30 +111,6 @@ def _normalize_user_birth_fields(row: Dict[str, Any]) -> Dict[str, Any]:
     return dict(row or {})
 
 
-def _get_auth_user_metadata(db: Client, user_id: str) -> Dict[str, Any]:
-    try:
-        admin = getattr(db.auth, "admin", None)
-        if not admin or not hasattr(admin, "get_user_by_id"):
-            return {}
-        auth_user = admin.get_user_by_id(user_id)
-        if auth_user and getattr(auth_user, "user", None):
-            return dict(getattr(auth_user.user, "user_metadata", {}) or {})
-    except Exception:
-        return {}
-    return {}
-
-
-def _update_auth_user_metadata(db: Client, user_id: str, patch: Dict[str, Any]) -> None:
-    if not patch:
-        return
-    admin = getattr(db.auth, "admin", None)
-    if not admin or not hasattr(admin, "update_user_by_id"):
-        return
-    merged = _get_auth_user_metadata(db, user_id)
-    merged.update(patch)
-    admin.update_user_by_id(user_id, {"user_metadata": merged})
-
-
 def _handle_db_error(
     operation: str,
     user_id: str,
@@ -157,7 +133,7 @@ def _first_row(result_data: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 T = Dict[str, Any]
 
 
-def _sync_birth_fields_to_auth(
+async def _sync_birth_fields_to_auth(
     db: Client,
     user_id: str,
     birth_patch: Dict[str, Any],
@@ -166,7 +142,7 @@ def _sync_birth_fields_to_auth(
     if not birth_patch:
         return
     try:
-        _update_auth_user_metadata(db, user_id, birth_patch)
+        await user_service.merge_auth_metadata(db, user_id, birth_patch)
     except Exception as metadata_error:
         logger.warning(
             "Failed to sync birth fields to auth metadata",
@@ -195,7 +171,7 @@ async def get_current_user(
 
         # Fallback for projects that haven't applied astrology profile migration yet.
         if not all(user_data.get(field) for field in ("birth_date", "birth_time", "birth_place")):
-            meta = _get_auth_user_metadata(db, user_id)
+            meta = await user_service.fetch_auth_metadata(db, user_id)
             for field in ("birth_date", "birth_time", "birth_place"):
                 if not user_data.get(field):
                     user_data[field] = meta.get(field)
@@ -277,7 +253,7 @@ async def update_current_user(
                 )
                 # Avoid empty update (only updated_at left).
                 if set(update_payload.keys()) <= {"updated_at"}:
-                    _sync_birth_fields_to_auth(db, user_id, birth_patch)
+                    await _sync_birth_fields_to_auth(db, user_id, birth_patch)
                     return {
                         "data": (await get_current_user(user_id=user_id, db=db))["data"],
                         "message": "No schema-compatible profile fields to update",
@@ -292,7 +268,7 @@ async def update_current_user(
         # request reads the updated profile.
         user_profile_cache.invalidate(user_id)
 
-        _sync_birth_fields_to_auth(db, user_id, birth_patch)
+        await _sync_birth_fields_to_auth(db, user_id, birth_patch)
 
         user = UserResponse.model_validate(_normalize_user_birth_fields(row))
         response: Dict[str, Any] = {"data": user.model_dump(mode="json"), "message": "Updated"}
@@ -617,7 +593,8 @@ async def get_user_preferences(
     db: Client = Depends(get_db),
 ):
     try:
-        prefs_data, _ = user_service.get_or_create_record(
+        prefs_data, _ = await asyncio.to_thread(
+            user_service.get_or_create_record,
             db, "user_preferences", user_id, _PREFERENCES_DEFAULTS, UserPreferences
         )
         prefs_data["last_updated"] = utcnow_iso()
@@ -636,7 +613,8 @@ async def update_user_preferences(
     db: Client = Depends(get_db),
 ):
     try:
-        prefs_data = user_service.upsert_record(
+        prefs_data = await asyncio.to_thread(
+            user_service.upsert_record,
             db,
             "user_preferences",
             user_id,
@@ -706,7 +684,8 @@ async def get_user_settings(
     db: Client = Depends(get_db),
 ):
     try:
-        settings_data, _ = user_service.get_or_create_record(
+        settings_data, _ = await asyncio.to_thread(
+            user_service.get_or_create_record,
             db, "user_settings", user_id, _SETTINGS_DEFAULTS, UserSettings
         )
         return {"data": settings_data, "message": "OK"}
@@ -728,7 +707,8 @@ async def update_user_settings(
         # `language_explicit = FALSE` so the next request defers to
         # `Accept-Language` instead of pinning the stored default 'en'.
         _derive_language_explicit(update_data)
-        settings_data = user_service.upsert_record(
+        settings_data = await asyncio.to_thread(
+            user_service.upsert_record,
             db, "user_settings", user_id, update_data, UserSettings, _SETTINGS_DEFAULTS
         )
         # The profile embed (`user_settings(language)`) that the auth
@@ -774,19 +754,15 @@ async def create_body_profile(
 ):
     """Create a new body profile."""
     # The "first profile becomes the default" decision is a read-modify-write
-    # on the profile count: two concurrent creates both see count == 0 and
+    # on the profiles: two concurrent creates both see none and
     # both set is_default=True, leaving the user with TWO defaults (A1-17).
     # The per-user lock serializes the check-and-insert within this process.
     async with PER_USER_LOCK(user_id):
         try:
             now = utcnow_iso()
-            count = await user_service.count_body_profiles(db, user_id=user_id)
-
-            payload = request.model_dump()
-            if count == 0:
-                payload["is_default"] = True
-
-            row = await user_service.create_body_profile_row(db, user_id=user_id, payload=payload, now=now)
+            row = await user_service.create_body_profile_row(
+                db, user_id=user_id, payload=request.model_dump(), now=now
+            )
 
             profile = BodyProfile.model_validate(row)
             return {"data": profile.model_dump(mode="json"), "message": "Created"}

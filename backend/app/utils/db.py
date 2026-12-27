@@ -8,40 +8,45 @@ import json
 import logging
 import re
 import time
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 
 import httpx
 from postgrest.exceptions import APIError
 
+from app.core.predicates import build_predicate, quote_value
+
 logger = logging.getLogger(__name__)
 
 
-def safe_search_term(term: str) -> str:
-    """Strip characters that break postgrest's .or_() filter syntax.
-
-    The term is interpolated into `name.ilike.<term>`; PostgREST reserves
-    `,` `(` `)` `*` as logical operators and `.` `:` as value separators.
-    Stripping them keeps `%`/`_` as the intended ilike wildcards while
-    preventing a crafted query from injecting extra filter clauses or 500ing
-    the route. Shared by the items/outfits/blog search routes.
-    """
-    return re.sub(r"[(),*.:]", "", term)
+def is_unique_violation(error: Exception) -> bool:
+    """True when a postgrest error reports a unique-constraint violation (23505)."""
+    error_info = getattr(error, "json", lambda: {})() or {}
+    code = error_info.get("code") or getattr(error, "code", None)
+    if code == "23505":
+        return True
+    text = str(error).lower()
+    return "duplicate key" in text or "unique constraint" in text
 
 
 def escape_ilike_literal(value: str) -> str:
     """Escape ILIKE pattern metacharacters so user input matches LITERALLY.
 
-    ``safe_search_term`` deliberately keeps ``%`` and ``_`` (they are the
-    point of a contains-search), but a search term that itself contains
-    ``%``/``_`` must not widen into a wildcard: searching for ``50% off``
-    should match the literal string, not every name containing ``50``.
-    Postgres' default LIKE escape character is the backslash, so the three
-    metacharacters are escaped as ``\\``, ``\\%``, ``\\_``. Apply AFTER
-    ``safe_search_term`` and BEFORE wrapping the term in ``%...%``, at every
-    site where a user-controlled value is interpolated into an
-    ``ilike``/``like`` pattern (items search paths).
+    ``50% off`` must match that text, not every name containing ``50``. ``*``
+    cannot be escaped: PostgREST turns it into ``%`` before Postgres sees the
+    pattern. ``_`` (any one character) is the narrowest pattern that finds it.
     """
-    return re.sub(r"([\\%_])", r"\\\1", value)
+    return re.sub(r"([\\%_])", r"\\\1", value).replace("*", "_")
+
+
+def contains_pattern(text: str) -> str:
+    """The ILIKE pattern for "contains this text"."""
+    return f"%{escape_ilike_literal(text)}%"
+
+
+def any_contains(columns: Iterable[str], text: str) -> str:
+    """An ``.or_()`` expression: one of the columns contains the typed text."""
+    value = quote_value(contains_pattern(text))
+    return ",".join(build_predicate(column, "ilike", value) for column in columns)
 
 
 def jsonb_contains(builder: Any, column: str, values: Any) -> Any:
@@ -195,6 +200,18 @@ def is_db_connection_error(exc: Exception) -> bool:
     return any(marker in text for marker in _DB_CONNECTION_TEXT_MARKERS)
 
 
+def is_request_not_sent_error(exc: Exception) -> bool:
+    """True when the request provably never left this process.
+
+    Narrower than :func:`is_db_connection_error`, which also accepts a response
+    lost after the server committed. Only this class may retry a write that
+    must not be applied twice.
+    """
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+        return True
+    return isinstance(exc, RuntimeError) and "as the client has been closed" in str(exc)
+
+
 def is_pool_saturation_error(exc: Exception) -> bool:
     """True when the connection failed because the local pool was empty, not dead.
 
@@ -217,6 +234,7 @@ async def execute_with_reconnect(
     extra: Optional[Dict[str, Any]] = None,
     max_retries: int = 1,
     backoff_seconds: float = 0.4,
+    should_retry: Callable[[Exception], bool] = is_db_connection_error,
 ) -> Any:
     """Run ``builder(db)`` in a worker thread; on a pooled-connection error,
     rebuild the Supabase singleton client and retry with the fresh client.
@@ -254,7 +272,9 @@ async def execute_with_reconnect(
       duplicate: either the row carries a client-generated primary key and the
       insert is expressed as ``upsert(..., on_conflict="<pk>")`` (a lost-response
       retry then replays onto the same key), or the caller passes
-      ``max_retries=0`` and accepts fail-closed behaviour.
+      ``max_retries=0`` and accepts fail-closed behaviour;
+    - a counter change is never safe to repeat after a lost response: pass
+      ``should_retry=is_request_not_sent_error``.
 
     The 2026-09-17 production log is what this contract exists for: the item
     create retried a plain ``item_images`` insert with fixed client-generated
@@ -284,7 +304,7 @@ async def execute_with_reconnect(
         try:
             return await _attempt(attempt_db)
         except Exception as exc:
-            if not is_db_connection_error(exc):
+            if not should_retry(exc):
                 raise
             if attempt_no == max_retries:
                 logger.warning(

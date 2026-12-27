@@ -209,8 +209,6 @@
   "common.termsOfService": "ସେବା ସର୍ତ୍ତାବଳୀ",
   "common.unsavedChanges": "ଅସଂରକ୍ଷିତ ପରିବର୍ତ୍ତନ — ପ୍ରୟୋଗ କରିବାକୁ ସେଟିଂସ୍ ସେଭ୍ କରନ୍ତୁ କ୍ଲିକ୍ କରନ୍ତୁ।",
   "dashboard.addFirstPhotos": "ଆପଣଙ୍କ ପ୍ରଥମ ଫଟୋ ଯୋଡନ୍ତୁ",
-  "dashboard.aiTools": "AI ଉପକରଣ",
-  "dashboard.createOutfit": "ପୋଷାକ ତିଆରି କରନ୍ତୁ",
   "dashboard.emptySubtitle": "କିଛି ପୋଷାକ ଫଟୋ ସହିତ ଆରମ୍ଭ କରନ୍ତୁ। AI ପ୍ରତ୍ୟେକ ଆଇଟମ୍ ଖୋଜିଥାଏ ଯାହାଦ୍ୱାରା ଆପଣ ଆଜି ପୋଷାକ ପ୍ରସ୍ତୁତ କରିପାରିବେ।",
   "dashboard.howItWorks": "ଏହା କିପରି କାମ କରେ",
   "dashboard.loadErrorBody": "ଆମେ ସର୍ଭରରେ ପହଞ୍ଚି ପାରିଲୁ ନାହିଁ। ଆପଣଙ୍କ କନେକ୍ସନ ଯାଞ୍ଚ କରନ୍ତୁ ଏବଂ ପୁନର୍ବାର ଚେଷ୍ଟା କରନ୍ତୁ।",
@@ -331,7 +329,6 @@
   "filters.listView": "ଲିଷ୍ଟ ଦୃଷ୍ଟି",
   "filters.name": "ନାମ",
   "filters.quickFilters": "ଦ୍ରୁତ ଫିଲ୍ଟର",
-  "filters.removeCategory": "ବିଭାଗ ଫିଲ୍ଟର ମିମାଇଁକେ",
   "filters.removeColor": "ରଙ୍ଗ ଫିଲ୍ଟର ମିମାଇଁକେ",
   "filters.removeCondition": "ଅବସ୍ଥା ଫିଲ୍ଟର ମିମାଇଁକେ",
   "filters.removeFavorites": "ପ୍ରିୟତମ ଫିଲ୍ଟର ମିମାଇଁକେ",
@@ -397,7 +394,7 @@
   "item.price": "ମୂଲ୍ୟ",
   "item.purchased": "କିଣା ହୋଇଛି",
   "item.removeUseCase": "{name} ହଟାନ୍",
-  "item.season": "ଅବସର",
+  "item.season": "ଋତୁ",
   "item.similarItems": "ଆପଣଙ୍କ ଅବକାଥରେ ସମାନ",
   "item.size": "ଆକାର",
   "item.style": "ଡ଼ିଜାଇନ୍",
@@ -842,5 +839,7 @@
   "welcome.styles": "Styles",
   "welcome.whatDoYouWearMost": "ଆପଣ ସବୁଠାରୁ ବେଶୀ କଣ ପିନ୍ଧନ୍ତି?",
   "welcome.whoAreWeStyling": "ଆମେ କାହାର ଷ୍ଟାଇଲ୍ କରୁଛୁ?",
-  "welcome.whoDescription": "Try-on ଓ photoshoots ପାଇଁ model set କରେ। ଆପଣ ଏହାକୁ ପ୍ରୋଫାଇଲରେ ପରିବର୍ତ୍ତନ କରିପାରିବେ।"
+  "welcome.whoDescription": "Try-on ଓ photoshoots ପାଇଁ model set କରେ। ଆପଣ ଏହାକୁ ପ୍ରୋଫାଇଲରେ ପରିବର୍ତ୍ତନ କରିପାରିବେ।",
+  "filters.allColors": "ସମସ୍ତ ରଙ୍ଗ",
+  "filters.allUseCases": "ସମସ୍ତ ବ୍ୟବହାର"
 }

@@ -1,6 +1,6 @@
 # Flutter
 
-Last updated: 2026-12-09
+Last updated: 2026-12-24
 
 Mobile client under `flutter/`. State and dependency injection use Riverpod 3 (no code generation). Routing uses go_router. The paper-cut diorama design system lives in `lib/core/theme/` and `lib/core/widgets/`. The app has no GetX; `test/core/utils/snackbar_policy_test.dart` fails on a `package:get/` import.
 
@@ -73,6 +73,7 @@ lib/
 - **Per-user data**: a session-wide provider must `ref.watch(sessionUserIdProvider)` in `build`, so the next account never sees the previous account's data.
 - **Services** (Supabase, network, theme, code push, persistence) are plain singletons (`X.instance`) with `ValueNotifier` fields. Use `listenValue(ref, notifier, onChange)` to react to one inside a provider.
 - **No `ref`**: code outside the widget tree (interceptors, the router redirect) reads providers through `appContainer`. Tests that pump the whole app must use `UncontrolledProviderScope(container: appContainer)`.
+- **Edit forms** send only what the user changed. The API keeps a field that is absent and stores one that is present, null included, so a request model that writes every field erases the ones its form does not show. Describe the form once (`itemEditFields`, `outfitEditFields`), build it from the loaded model and from the form, and send `changedFields(before, after)` (`lib/core/utils/changed_fields.dart`). A cleared text is null, a cleared list is `[]`. Pass the fields of a save that failed as `unconfirmed`, because the server may have applied it, and clear them once a save succeeds. Validate with `validateAndReveal` and keep every field mounted (`SingleChildScrollView`, not `ListView`). Read prices with `tryParsePrice`.
 
 ## Routing (go_router)
 
@@ -86,7 +87,7 @@ lib/
 
 ## Screen states
 
-Every screen follows the same order (`AsyncValueView` in `lib/core/widgets/app_states.dart` implements it):
+Every screen follows the same order:
 
 1. Loading with no data: a skeleton (`Skeleton*` widgets), never a bare spinner.
 2. Error with no data: `AppErrorState(error:, onRetry:)`; copy and scene follow the error type (offline, server, not found, auth).
@@ -98,8 +99,8 @@ Paged lists end with `SliverLoadingMoreIndicator(isLoading:, error:, onRetry:)` 
 ## Design system (paper-cut diorama)
 
 - **Stocks**: five paper stocks (`PaperStockId`: ink = Home, clay = Photoshoot, moss = Closet, marigold = Outfits, stone = More, sheets, dialogs). Each screen is wrapped in the `PaperStockScope` of its feature; the whole Material `ColorScheme` follows the stock. `test/core/theme/paper_tokens_test.dart` enforces WCAG AA for every stock in both modes.
-- **Colour roles**: read `PaperTokens.of(context)` (or `AppUiTokens.of(context)`): `textPrimary/Secondary/Muted`, `stock.page/card/sunk/tint/edge/shadow/accent/onAccent`, `success/warning/error`. Brand red (`tokens.brand`) is only for filled buttons and the FAB, which the theme already styles. Do not use `Colors.*` except white or black over photos.
-- **Surfaces**: `PaperSurface` (alias `AppGlassCard`) is a sheet of paper over a solid offset slab; `onTap` makes it press down. Set `grain: false` when a photo covers it. No blurred shadows, glows or gradients.
+- **Colour roles**: read `PaperTokens.of(context)`: `textPrimary/Secondary/Muted`, `stock.page/card/sunk/tint/edge/shadow/accent/onAccent`, `success/warning/error`. Brand red (`tokens.brand`) is only for filled buttons and the FAB, which the theme already styles. Do not use `Colors.*` except white or black over photos.
+- **Surfaces**: `PaperSurface` is a sheet of paper over a solid offset slab; `onTap` makes it press down. Set `grain: false` when a photo covers it. No blurred shadows, glows or gradients.
 - **Page and bars**: wrap a page body in `AppPageBackground`; its grain runs up under the transparent app bar, so there is no seam. A pinned `SliverAppBar` uses `flexibleSpace: const PaperGrainFill()`. A pinned bottom action goes in `PaperActionBar` (torn top edge), never a bare `SafeArea`.
 - **Type**: display and headline styles use Basteleur (Velvetyne, SIL OFL; `assets/fonts/`). Body text uses the platform font. Use `textTheme.displaySmall` for big figures and tab titles, `headlineSmall` for section titles.
 - **Scenes**: `PaperScene(preset:)` draws layered cut paper with scroll parallax and a slow garment sway. Presets live in `PaperScenes` (`home`, `closet`, `outfits`, `studio`, `offline`, `oops`, `auth`). Pass `grain: false` and a transparent `background` only when an ancestor paints grain in the foreground over the scene. Grain behind the scene cannot texture solid garment shapes. Use scenes only at signature moments: tab headers, empty and error states, auth, splash.
@@ -116,6 +117,21 @@ Paged lists end with `SliverLoadingMoreIndicator(isLoading:, error:, onRetry:)` 
 ## Batch / AI
 
 Prefer backend batch extract JSON base64 start endpoint from Flutter; SSE for progress. Align with `docs/BACKEND.md` batch section.
+
+Both review flows (batch and single photo) read extraction payloads through
+`features/wardrobe/models/extraction_events.dart`: `generatedImageSource` picks
+the studio photo (stored URL first, inline base64 when the URL is missing or
+empty) and `mergeById` folds pieces into the review list, because the stream
+replays its history after a reconnect. Do not read `generated_image_*` or append
+event items by hand. Requests that carry photos to an AI
+endpoint use `ApiClient.postJobStart` when the answer is a job id (long send, normal
+wait) and `ApiClient.postWithExtendedTimeout` when the answer is the result itself.
+
+Every job start (batch, single photo, photoshoot) runs through one `JobStart`
+(`lib/core/network/job_start.dart`). Stop, reset, leaving the page and signing out
+abandon it: an unfinished upload is aborted, and a job the server already created is
+cancelled when its id arrives. After each await check `start.abandoned`, not
+`ref.mounted`.
 
 ### Extraction background pattern (wardrobe add, 2026-09-26)
 
@@ -270,7 +286,8 @@ mirror of it and the gate fails when one drifts. Six places, not five:
    The cache is `flutter/lib/l10n/.translations.json`, keyed by locale then key,
    each row holding the hash of the English it came from. Rewording one English
    string re-translates one string in all 49 locales, not the whole catalog.
-3. `cd flutter && flutter gen-l10n`
+3. `cd flutter && flutter gen-l10n`. The output, `lib/l10n/generated/`, is not
+   committed; `flutter pub get` and every build also write it.
 4. Use it as `context.l10n.myKey` (`lib/core/i18n/l10n.dart`). Never build
    `AppLocalizations.of(context)` by hand.
 
@@ -299,15 +316,25 @@ display label: `taxonomy_l10n.dart` for the domain enums,
 for the two feature-local vocabularies. An unmatched value renders unchanged, so
 an API value that arrives before its translation does not disappear.
 
-**Dates, times and numbers** go through `lib/core/i18n/locale_format.dart`
-(`LocaleFormat.date`, `.relativeDay`, `.money`, `.number`) and
-`lib/core/utils/date_utils.dart`. Never concatenate a number with a unit: plurals
-and word order differ.
+**Dates and times** go through `AppDateUtils` in
+`lib/core/utils/date_utils.dart`; `formatRelativeTime` takes `context.l10n` and
+counts calendar days, not 24-hour periods. Many server timestamps are Postgres
+`TIMESTAMP` values: UTC, sent without a `Z`. Parse every one with
+`serverTimestamp` (`lib/core/utils/server_timestamp.dart`), in models through
+`@JsonKey(fromJson: ...)`, never with a bare `DateTime.parse`. `DATE` values such as
+`purchase_date` are calendar days and must not go through it. There is no helper
+for numbers or money: format them with `intl`'s `NumberFormat`.
+Never concatenate a number with a unit: plurals and word order differ.
+
+**Language sent to the backend.** Every `ApiClient` request carries
+`Accept-Language` with the locale the app renders in (`Intl.defaultLocale`, set by
+`FitCheckApp`). Picking a language stores it on the account; "follow the device"
+sends `language: null`, which clears that choice so the header decides again.
 
 **RTL.** Use `EdgeInsetsDirectional`, `AlignmentDirectional`,
 `PositionedDirectional` and `TextAlign.start/end`. The three RTL locales (Arabic,
-Hebrew, Urdu) mirror through `Directionality`; `context.isRtl` is for the few
-places that draw by hand.
+Hebrew, Urdu) mirror through `Directionality`; the few places that
+draw by hand read `Directionality.of(context)`.
 
 **No `BuildContext`** (a service, a model, notification text): take
 `AppLocalizations` as a parameter or return a key. Do not import the generated

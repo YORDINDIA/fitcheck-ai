@@ -127,41 +127,6 @@ async def parallel_with_retry(
     return results
 
 
-async def parallel_map(
-    items: List[ItemT],
-    fn: Callable[[ItemT], Awaitable[T]],
-    on_item_complete: Optional[Callable[[int, T], None]] = None,
-) -> List[T]:
-    """
-    Simple parallel map without retry logic.
-
-    Args:
-        items: List of items to process
-        fn: Async function to apply to each item
-        on_item_complete: Optional callback when each item completes
-
-    Returns:
-        List of results in the same order as input items
-
-    Raises:
-        Exception if any item fails
-    """
-
-    async def process_item(item: ItemT, index: int) -> T:
-        result = await fn(item)
-        if on_item_complete:
-            # Mirror parallel_with_retry: a failing callback must not raise
-            # through gather and discard the sibling results.
-            try:
-                on_item_complete(index, result)
-            except Exception as callback_error:  # noqa: BLE001 - callback is user code
-                logger.error(f"on_item_complete callback failed: {callback_error}")
-        return result
-
-    tasks = [process_item(item, i) for i, item in enumerate(items)]
-    return await asyncio.gather(*tasks)
-
-
 async def parallel_map_settled(
     items: List[ItemT],
     fn: Callable[[ItemT], Awaitable[T]],

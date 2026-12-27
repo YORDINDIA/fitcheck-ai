@@ -11,8 +11,8 @@ import type { TableStateParams } from '@/shared/hooks/useTableState'
  * is the local, defensively-parsed shape. Request bodies ARE typed
  * (`BlogPostCreate` / `BlogPostUpdate`).
  *
- * Endpoints (auth: backend `verify_admin` — is_admin flag or
- * @fitcheckaiapp.com; UI gates with content.read / content.write):
+ * Endpoints (the backend and the UI both gate the admin list with
+ * `content.read` and every write with `content.write`):
  *
  *   GET    /api/v1/blog/admin/posts     → { data: { posts, total, page, page_size, total_pages, has_next, has_prev }, message }
  *   GET    /api/v1/blog/posts/{slug}    → { data: BlogPost }            (public — PUBLISHED only)
@@ -162,17 +162,6 @@ export async function getPostForEdit(slug: string): Promise<BlogPost> {
     throw new Error(`Blog post '${slug}' not found`)
   }
   return match
-}
-
-/** Public categories endpoint — categories of published posts only. */
-export async function listBlogCategories(): Promise<string[]> {
-  const envelope = await apiGet<unknown>('/api/v1/blog/categories')
-  const data =
-    typeof envelope === 'object' && envelope !== null
-      ? (envelope as BlogEnvelope<Record<string, unknown>>).data
-      : null
-  const categories = data?.['categories']
-  return Array.isArray(categories) ? categories.filter((entry): entry is string => typeof entry === 'string') : []
 }
 
 /**

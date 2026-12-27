@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/exceptions/app_exceptions.dart';
+import '../../../core/network/job_start.dart';
 import '../../../core/services/ai_consent_service.dart';
 import '../../../core/services/analytics_service.dart';
 import '../../../core/services/sse_service.dart';
@@ -130,11 +131,6 @@ class PhotoshootState {
     PhotoshootNotifier.maxImages,
   );
 
-  bool get canGenerate =>
-      photos.isNotEmpty &&
-      numImages <= remainingToday &&
-      (useCase != PhotoshootUseCase.custom || customPrompt.trim().isNotEmpty);
-
   PhotoshootState copyWith({
     PhotoshootStep? step,
     List<File>? photos,
@@ -224,6 +220,9 @@ class PhotoshootNotifier extends Notifier<PhotoshootState> {
   /// poll that runs the completion (snackbar, analytics) a second time.
   bool _completionHandled = false;
 
+  /// The start request in flight. [cancel], [reset] and dispose abandon it.
+  JobStart? _start;
+
   /// Base64 of each photo by path, so a slot retry does not re-encode.
   final Map<String, String> _encoded = {};
 
@@ -234,7 +233,10 @@ class PhotoshootNotifier extends Notifier<PhotoshootState> {
   @override
   PhotoshootState build() {
     _repo = ref.watch(photoshootRepositoryProvider);
-    ref.onDispose(_stopJobListeners);
+    ref.onDispose(() {
+      _start?.abandon();
+      _stopJobListeners();
+    });
     unawaited(Future<void>.value().then((_) => fetchUsage()));
     return const PhotoshootState(usageLoading: true);
   }
@@ -463,6 +465,7 @@ class PhotoshootNotifier extends Notifier<PhotoshootState> {
       cancelling: false,
     );
 
+    final start = _start = JobStart();
     final useCase = state.useCase;
     AnalyticsService.instance.track(
       'photoshoot_session_started',
@@ -476,29 +479,32 @@ class PhotoshootNotifier extends Notifier<PhotoshootState> {
 
     try {
       final photos = await _encodePhotos(state.photos);
-      if (!ref.mounted) return PhotoshootStart.notStarted;
+      if (start.abandoned) return PhotoshootStart.notStarted;
       state = state.copyWith(
         status: ErrorHandler.l10n?.photoshootStarting ?? 'Starting',
         progress: 10,
       );
-      final response = await _repo.startGeneration(
-        photos: photos,
-        useCase: useCase,
-        customPrompt: useCase == PhotoshootUseCase.custom
-            ? state.customPrompt
-            : null,
-        numImages: state.numImages,
-        batchSize: batchSize,
-        aspectRatio: state.aspectRatio,
+      final repository = _repo;
+      final response = await start.run(
+        () => repository.startGeneration(
+          photos: photos,
+          useCase: useCase,
+          customPrompt: useCase == PhotoshootUseCase.custom
+              ? state.customPrompt
+              : null,
+          numImages: state.numImages,
+          batchSize: batchSize,
+          aspectRatio: state.aspectRatio,
+          start: start,
+        ),
+        cancel: (response) => repository.cancelJob(response.jobId),
       );
-      if (!ref.mounted || !state.isGenerating) {
-        return PhotoshootStart.notStarted;
-      }
+      if (response == null) return PhotoshootStart.notStarted;
       state = state.copyWith(jobId: response.jobId);
       _subscribe(response.jobId);
       return PhotoshootStart.started;
     } catch (e, stack) {
-      if (!ref.mounted) return PhotoshootStart.notStarted;
+      if (start.abandoned) return PhotoshootStart.notStarted;
       final limit = e is RateLimitException && e.errorCode != 'SERVER_BUSY';
       AnalyticsService.instance.track(
         'photoshoot_session_failed',
@@ -525,6 +531,8 @@ class PhotoshootNotifier extends Notifier<PhotoshootState> {
         stackTrace: stack,
       );
       return PhotoshootStart.notStarted;
+    } finally {
+      if (identical(_start, start)) _start = null;
     }
   }
 
@@ -866,11 +874,19 @@ class PhotoshootNotifier extends Notifier<PhotoshootState> {
     }
   }
 
-  /// Cancels the running job. Returns false when the server did not accept
-  /// the cancel; the job then keeps running and the progress stays on screen.
+  /// Cancels the running job, or the upload that would start it. Returns false
+  /// when the server did not accept the cancel; the job then keeps running and
+  /// the progress stays on screen.
   Future<bool> cancel() async {
+    if (!state.isGenerating || state.cancelling) return false;
+    if (_start case final start?) {
+      start.abandon();
+      _start = null;
+      _leaveCancelledRun();
+      return true;
+    }
     final id = state.jobId;
-    if (id.isEmpty || !state.isGenerating || state.cancelling) return false;
+    if (id.isEmpty) return false;
     state = state.copyWith(cancelling: true);
     try {
       await _repo.cancelJob(id);
@@ -883,7 +899,11 @@ class PhotoshootNotifier extends Notifier<PhotoshootState> {
       );
       return false;
     }
-    if (!_isCurrent(id)) return true;
+    if (_isCurrent(id)) _leaveCancelledRun();
+    return true;
+  }
+
+  void _leaveCancelledRun() {
     _stopJobListeners();
     state = state.copyWith(
       step: transition(
@@ -898,7 +918,6 @@ class PhotoshootNotifier extends Notifier<PhotoshootState> {
       etaSeconds: 0,
       sceneLabel: '',
     );
-    return true;
   }
 
   // Results -----------------------------------------------------------------
@@ -1062,6 +1081,8 @@ class PhotoshootNotifier extends Notifier<PhotoshootState> {
   /// Starts over. With [keepPhotos] the photos stay and the flow returns to
   /// the configure step ("New style").
   void reset({bool keepPhotos = false}) {
+    _start?.abandon();
+    _start = null;
     _stopJobListeners();
     _pollStarted = false;
     _completionHandled = false;

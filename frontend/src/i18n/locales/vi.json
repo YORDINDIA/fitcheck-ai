@@ -198,7 +198,7 @@
   "preferences.dislikedPatternsPlaceholder": "Thêm họa tiết",
   "preferences.colorTemperature": "Tông màu",
   "preferences.colorTempNotSet": "Chưa đặt",
-  "preferences.colorTempWarm": "Nâu",
+  "preferences.colorTempWarm": "Ấm",
   "preferences.colorTempCool": "Lạnh",
   "preferences.colorTempNeutral": "Trung tính",
   "preferences.stylePersonality": "Tính cách phong cách",
@@ -268,7 +268,6 @@
   "filters.gridView": "Dạng lưới",
   "filters.listView": "Dạng danh sách",
   "filters.active": "Đang bật:",
-  "filters.removeCategory": "Gỡ lọc danh mục",
   "filters.removeColor": "Gỡ bộ lọc màu",
   "filters.removeUseCase": "Gỡ bộ lọc trường hợp",
   "filters.removeCondition": "Gỡ bộ lọc tình trạng",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI lập hồ sơ cho từng món (ảnh studio sẽ hoàn thiện trong nền)",
   "dashboard.stepOutfit": "3. Phối đồ",
   "dashboard.stepOutfitBody": "phối món và tạo bộ trang phục",
-  "dashboard.aiTools": "Công cụ AI",
   "dashboard.quickActions": "Hành động nhanh",
   "dashboard.recentItems": "Mới đây",
-  "dashboard.createOutfit": "Tạo bộ đồ",
   "dashboard.statItems": "Tổng số món",
   "dashboard.statOutfits": "Bộ đã tạo",
   "dashboard.statWears": "Tổng lượt mặc",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Tạo để xem bộ đồ này khi mặc.",
   "outfits.lastWorn": "Mặc lần cuối",
   "outfits.generationFailed": "Tạo thất bại. Dùng Thử lại để tạo lại.",
-  "calendar.upcomingEvents": "Sự kiện sắp tới"
+  "calendar.upcomingEvents": "Sự kiện sắp tới",
+  "filters.allColors": "Tất cả màu sắc",
+  "filters.allUseCases": "Tất cả mục đích"
 }

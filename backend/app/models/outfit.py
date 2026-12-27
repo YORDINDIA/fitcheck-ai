@@ -9,17 +9,6 @@ from datetime import datetime
 from enum import Enum
 
 
-# Valid outfit styles/occasions
-VALID_STYLES = [
-    'casual', 'formal', 'business', 'sporty',
-    'bohemian', 'streetwear', 'vintage', 'minimalist',
-    'romantic', 'edgy', 'preppy', 'artsy', 'other'
-]
-
-# Valid seasons
-VALID_SEASONS = ['spring', 'summer', 'fall', 'winter', 'all-season']
-
-
 class GenerationStatus(str, Enum):
     """Status of AI outfit generation."""
     PENDING = "pending"
@@ -189,28 +178,6 @@ class GenerationFailureRequest(BaseModel):
     error: str = Field(default="Generation failed", max_length=1000)
 
 
-class GenerationResponse(BaseModel):
-    """Response model for outfit generation requests."""
-    generation_id: str
-    outfit_id: UUID
-    status: GenerationStatus
-    image_url: Optional[str] = None
-    estimated_time: Optional[int] = None  # Seconds until completion
-    created_at: datetime
-
-
-class GenerationStatusResponse(BaseModel):
-    """Response model for checking generation status."""
-    generation_id: str
-    outfit_id: UUID
-    status: GenerationStatus
-    progress: Optional[float] = None  # 0.0 to 1.0
-    image_url: Optional[str] = None
-    error: Optional[str] = None
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
-
-
 # ============================================================================
 # OUTFIT COLLECTION MODELS
 # ============================================================================
@@ -234,31 +201,3 @@ class OutfitCollectionUpdate(BaseModel):
     description: Optional[str] = None
     outfit_ids: Optional[List[UUID]] = None
     is_favorite: Optional[bool] = None
-
-
-class OutfitCollectionResponse(OutfitCollectionBase):
-    """Model for collection response."""
-    id: UUID
-    user_id: UUID
-    outfit_count: int = 0
-    created_at: datetime
-    updated_at: datetime
-    outfits: Optional[List[OutfitResponse]] = None
-
-    class Config:
-        from_attributes = True
-
-
-# ============================================================================
-# STATISTICS MODELS
-# ============================================================================
-
-
-class OutfitStats(BaseModel):
-    """Statistics about user's outfits."""
-    total_outfits: int
-    favorite_outfits: int
-    most_worn_outfit: Optional[Dict[str, Any]] = None
-    outfits_by_style: Dict[str, int]
-    outfits_by_season: Dict[str, int]
-    avg_items_per_outfit: float

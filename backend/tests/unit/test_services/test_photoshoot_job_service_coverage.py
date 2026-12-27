@@ -18,9 +18,9 @@ import pytest
 
 from app.core.exceptions import AIServiceError, RateLimitError
 from app.models.photoshoot import PhotoshootJobStatus
-from app.services import photoshoot_job_service
+from app.services import in_memory_job_service, photoshoot_job_service
+from app.services.in_memory_job_service import FINISHED_JOB_TTL
 from app.services.photoshoot_job_service import (
-    _FINISHED_JOB_TTL,
     PhotoshootJob,
     PhotoshootJobService,
 )
@@ -125,7 +125,7 @@ async def test_create_job_second_cap_check_raises_when_slot_taken_during_admissi
             await PhotoshootJobService.create_job(USER_ID, ["c291cmNl"], "aesthetic", 2)
 
     assert exc_info.value.status_code == 429
-    assert "busy" in exc_info.value.message.lower()
+    assert exc_info.value.error_code == "SERVER_BUSY"
     assert "busy-a" in PhotoshootJobService._jobs and "busy-b" in PhotoshootJobService._jobs
 
 
@@ -167,19 +167,15 @@ async def test_create_job_re_raises_ai_service_error_and_pops_job():
 
 
 @pytest.mark.asyncio
-async def test_release_reference_photos_missing_job_is_noop():
-    await PhotoshootJobService.release_reference_photos("nope")
+async def test_release_inputs_missing_job_is_noop():
+    await PhotoshootJobService.release_inputs("nope")
     assert "nope" not in PhotoshootJobService._jobs
 
 
 @pytest.mark.asyncio
-async def test_clear_event_history_missing_job_is_noop():
-    await PhotoshootJobService.clear_event_history("nope")
-
-
-@pytest.mark.asyncio
-async def test_release_generated_payloads_missing_job_is_noop():
-    await PhotoshootJobService.release_generated_payloads("nope")
+async def test_release_payloads_missing_job_is_noop():
+    await PhotoshootJobService.release_payloads("nope")
+    assert "nope" not in PhotoshootJobService._jobs
 
 
 # =============================================================================
@@ -255,7 +251,7 @@ async def test_cancel_job_loads_from_db_then_reports_not_found():
 
 
 @pytest.mark.asyncio
-async def test_cancel_job_returns_false_when_persisted_cas_loses():
+async def test_cancel_job_still_cancels_when_the_write_fails():
     job = await _make_job()
     job.persistence_db = Mock()
     job.status = PhotoshootJobStatus.PROCESSING
@@ -265,9 +261,10 @@ async def test_cancel_job_returns_false_when_persisted_cas_loses():
     ):
         result = await PhotoshootJobService.cancel_job(job.job_id, USER_ID)
 
-    assert result is False
-    assert job.cancelled is False
-    assert job.status == PhotoshootJobStatus.PROCESSING
+    assert result is True
+    assert job.cancelled is True
+    assert job.status == PhotoshootJobStatus.CANCELLED
+    assert job.persistence_dirty is True
 
 
 @pytest.mark.asyncio
@@ -389,10 +386,9 @@ async def test_broadcast_event_missing_job_is_noop():
 async def test_broadcast_event_removes_dropped_slow_subscriber():
     job = await _make_job()
     queue = asyncio.Queue()
-    ok, replay_from = await PhotoshootJobService.add_subscriber(job.job_id, queue)
-    assert ok is True and replay_from == 0
+    assert await PhotoshootJobService.add_subscriber(job.job_id, queue) == []
 
-    with patch("app.services.photoshoot_job_service.fanout", return_value=[queue]):
+    with patch("app.services.in_memory_job_service.fanout", return_value=[queue]):
         await PhotoshootJobService.broadcast_event(job.job_id, "job_progress", {"x": 1})
 
     assert queue not in job.subscribers
@@ -405,7 +401,7 @@ async def test_broadcast_event_dropped_queue_not_subscribed_skips_removal():
     stray = asyncio.Queue()
     await PhotoshootJobService.add_subscriber(job.job_id, subscribed)
 
-    with patch("app.services.photoshoot_job_service.fanout", return_value=[stray]):
+    with patch("app.services.in_memory_job_service.fanout", return_value=[stray]):
         await PhotoshootJobService.broadcast_event(job.job_id, "job_progress", {"x": 1})
 
     assert subscribed in job.subscribers
@@ -422,7 +418,7 @@ async def test_broadcast_event_job_evicted_after_fanout_skips_removal():
         PhotoshootJobService._jobs.pop(job.job_id)
         return [queue]
 
-    with patch("app.services.photoshoot_job_service.fanout", side_effect=_fanout_evicting):
+    with patch("app.services.in_memory_job_service.fanout", side_effect=_fanout_evicting):
         await PhotoshootJobService.broadcast_event(job.job_id, "job_progress", {"x": 1})
 
     assert job.job_id not in PhotoshootJobService._jobs
@@ -430,19 +426,13 @@ async def test_broadcast_event_job_evicted_after_fanout_skips_removal():
 
 @pytest.mark.asyncio
 async def test_add_subscriber_missing_job_returns_failure():
-    ok, replay_from = await PhotoshootJobService.add_subscriber("nope", asyncio.Queue())
-    assert ok is False and replay_from == 0
+    assert await PhotoshootJobService.add_subscriber("nope", asyncio.Queue()) is None
 
 
 @pytest.mark.asyncio
 async def test_remove_subscriber_missing_job_still_discards_queue():
     queue = asyncio.Queue()
     await PhotoshootJobService.remove_subscriber("nope", queue)
-
-
-@pytest.mark.asyncio
-async def test_get_event_history_missing_job_returns_empty():
-    assert await PhotoshootJobService.get_event_history("nope") == []
 
 
 @pytest.mark.asyncio
@@ -531,7 +521,7 @@ async def test_cleanup_evicts_old_finished_job_and_pops_generated_base64():
     )
     job.generated_images.append("not-a-dict")  # non-dict entries are skipped
     await PhotoshootJobService.update_status(job.job_id, PhotoshootJobStatus.COMPLETE)
-    job.created_at = utcnow() - (_FINISHED_JOB_TTL + timedelta(minutes=1))
+    job.created_at = utcnow() - (FINISHED_JOB_TTL + timedelta(minutes=1))
 
     await PhotoshootJobService._cleanup_expired_jobs()
 
@@ -549,7 +539,7 @@ async def test_cleanup_keeps_young_active_job():
 
 @pytest.mark.asyncio
 async def test_cleanup_loop_logs_and_continues_on_error(monkeypatch):
-    monkeypatch.setattr(photoshoot_job_service, "_CLEANUP_INTERVAL_S", 0)
+    monkeypatch.setattr(in_memory_job_service, "CLEANUP_INTERVAL_S", 0)
     with patch.object(
         PhotoshootJobService,
         "_cleanup_expired_jobs",

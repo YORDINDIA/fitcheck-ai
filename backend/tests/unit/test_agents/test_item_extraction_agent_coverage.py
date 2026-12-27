@@ -503,33 +503,6 @@ async def test_extract_single_item_generic_error_returns_empty(format_safe_singl
 
 
 # =============================================================================
-# detect_colors
-# =============================================================================
-
-
-@pytest.mark.asyncio
-async def test_detect_colors_happy_path_lowercases():
-    agent = _agent(text='["Red", "BLUE", "navy"]')
-    result = await agent.detect_colors(image_base64="img")
-    assert result == ["red", "blue", "navy"]
-
-
-@pytest.mark.asyncio
-async def test_detect_colors_empty_response_returns_empty():
-    assert await _agent(text=None).detect_colors(image_base64="img") == []
-
-
-@pytest.mark.asyncio
-async def test_detect_colors_unparseable_response_returns_empty():
-    assert await _agent(text="not a list").detect_colors(image_base64="img") == []
-
-
-@pytest.mark.asyncio
-async def test_detect_colors_generic_error_returns_empty():
-    assert await _agent(error=RuntimeError("boom")).detect_colors(image_base64="img") == []
-
-
-# =============================================================================
 # Factory
 # =============================================================================
 

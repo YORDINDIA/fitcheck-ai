@@ -73,15 +73,17 @@ class OutfitRepository {
     });
   }
 
-  /// Update outfit
+  /// Update outfit. [changes] is the request body: a field it leaves out
+  /// keeps its value, a null clears it. The API ignores a null for a field that
+  /// always has a value (name, items, flags).
   Future<OutfitModel> updateOutfit(
     String outfitId,
-    UpdateOutfitRequest request,
+    Map<String, Object?> changes,
   ) async {
     return runDioRequest(() async {
       final response = await _apiClient.put(
         '${ApiConstants.outfits}/$outfitId',
-        data: request.toJson(),
+        data: changes,
       );
       return _parseOutfit(response.data);
     });
@@ -121,12 +123,18 @@ class OutfitRepository {
   }
 
   /// Delete a single outfit image
+  ///
+  /// A photo that is already gone counts as deleted.
   Future<void> deleteOutfitImage(String outfitId, String imageId) async {
-    await runDioRequest(() async {
-      await _apiClient.delete(
-        '${ApiConstants.outfits}/$outfitId/images/$imageId',
-      );
-    });
+    try {
+      await runDioRequest(() async {
+        await _apiClient.delete(
+          '${ApiConstants.outfits}/$outfitId/images/$imageId',
+        );
+      });
+    } on NotFoundException {
+      return;
+    }
   }
 
   /// Upload outfit images
@@ -506,18 +514,6 @@ class OutfitRepository {
         throw failures.first;
       }
     }
-  }
-
-  /// Remove outfit from collection
-  Future<void> removeOutfitFromCollection(
-    String collectionId,
-    String outfitId,
-  ) async {
-    await runDioRequest(() async {
-      await _apiClient.delete(
-        '${ApiConstants.outfits}/collections/$collectionId/outfits/$outfitId',
-      );
-    });
   }
 
   /// Re-mint a fresh client-fetchable URL for a durable storage key.

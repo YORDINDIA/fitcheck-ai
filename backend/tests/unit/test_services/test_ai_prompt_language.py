@@ -20,7 +20,6 @@ import json
 import pytest
 
 from app.agents.item_extraction_agent import (
-    COLOR_DETECTION_PROMPT,
     SINGLE_ITEM_DESCRIPTION_RULES,
     SINGLE_ITEM_EXTRACTION_PROMPT,
     ItemExtractionAgent,
@@ -44,7 +43,6 @@ CANONICAL_PROMPTS = {
     "single_item": SINGLE_ITEM_EXTRACTION_PROMPT.format(
         category_hint="", description_rules=SINGLE_ITEM_DESCRIPTION_RULES
     ),
-    "color_detection": COLOR_DETECTION_PROMPT,
 }
 
 
@@ -113,13 +111,12 @@ async def test_extraction_prompt_is_identical_whatever_the_request_language():
         agent = ItemExtractionAgent(provider)  # type: ignore[arg-type]
         await agent.extract_multiple_items("aGVsbG8=")
         await agent.extract_single_item("aGVsbG8=")
-        await agent.detect_colors("aGVsbG8=")
         return provider.prompts
 
     english = await _prompts_for("en")
     hindi = await _prompts_for("hi")
 
-    assert len(english) == 3
+    assert len(english) == 2
     assert english == hindi
 
 

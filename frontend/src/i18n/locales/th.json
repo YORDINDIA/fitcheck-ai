@@ -209,8 +209,6 @@
   "common.termsOfService": "ข้อกำหนดการให้บริการ",
   "common.unsavedChanges": "การเปลี่ยนแปลงที่ยังไม่ได้บันทึก — คลิกบันทึกการตั้งค่าเพื่อใช้",
   "dashboard.addFirstPhotos": "เพิ่มรูปแรกของคุณ",
-  "dashboard.aiTools": "เครื่องมือ AI",
-  "dashboard.createOutfit": "สร้างชุด",
   "dashboard.emptySubtitle": "เริ่มจากรูปเสื้อผ้าสักสองสามรูป AI จะค้นหาให้เพื่อสร้างชุดของคุณ",
   "dashboard.howItWorks": "ทำงานอย่างไร",
   "dashboard.loadErrorBody": "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
@@ -331,7 +329,6 @@
   "filters.listView": "มุมมองรายการ",
   "filters.name": "ชื่อ",
   "filters.quickFilters": "กรองด่วน",
-  "filters.removeCategory": "ลบตัวกรองหมวดหมู่",
   "filters.removeColor": "ล้างตัวกรองสี",
   "filters.removeCondition": "ล้างตัวกรองสภาพ",
   "filters.removeFavorites": "ล้างตัวกรองรายการโปรด",
@@ -842,5 +839,7 @@
   "welcome.styles": "สไตล์",
   "welcome.whatDoYouWearMost": "คุณใส่อะไรบ่อยที่สุด?",
   "welcome.whoAreWeStyling": "เราจะจัดลุคให้ใคร?",
-  "welcome.whoDescription": "กำหนดโมเดลสำหรับลองเสื้อผ้าและถ่ายภาพ เปลี่ยนได้ในโปรไฟล์"
+  "welcome.whoDescription": "กำหนดโมเดลสำหรับลองเสื้อผ้าและถ่ายภาพ เปลี่ยนได้ในโปรไฟล์",
+  "filters.allColors": "ทุกสี",
+  "filters.allUseCases": "ทุกการใช้งาน"
 }

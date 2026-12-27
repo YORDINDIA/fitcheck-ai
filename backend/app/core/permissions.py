@@ -118,8 +118,3 @@ def has_permission(user: Dict[str, Any], permission: str) -> bool:
     role = get_user_role(user)
     permissions = ROLE_PERMISSIONS.get(role, [])
     return _ALL_PERMISSION in permissions or permission in permissions
-
-
-def is_admin_role(role: str) -> bool:
-    """True when ``role`` is one of the admin roles (not the plain user)."""
-    return role in ADMIN_ROLES

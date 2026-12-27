@@ -21,6 +21,7 @@ import asyncio
 
 import pytest
 
+from app.api.v1 import job_events
 from app.services.batch_job_service import BatchJobService
 from app.services.photoshoot_job_service import PhotoshootJobService
 from app.services.social_import_event_service import SocialImportEventService
@@ -36,7 +37,11 @@ def test_history_strip_preserves_sse_id_and_removes_base64():
     event = {
         "type": "image_complete",
         "id": 7,
-        "data": {"generated_image_base64": "payload", "nested": [{"keep": True}]},
+        "data": {
+            "generated_image_base64": "payload",
+            "generated_image_url": "https://cdn.example/x.png",
+            "nested": [{"keep": True}],
+        },
     }
     stripped = strip_history_base64(event)
     assert stripped["id"] == 7
@@ -119,7 +124,7 @@ async def test_batch_slow_consumer_does_not_block_or_grow():
         images=[{"image_id": "img1", "image_base64": "abc"}],
     )
     queue: asyncio.Queue = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
-    assert await BatchJobService.add_subscriber(job.job_id, queue)
+    assert await BatchJobService.add_subscriber(job.job_id, queue) is not None
 
     async def flood():
         for i in range(_FLOOD):
@@ -146,7 +151,7 @@ async def test_batch_late_subscriber_survives_next_broadcast():
         await BatchJobService.broadcast_event(job.job_id, "image_extraction_complete", {"i": i})
 
     queue: asyncio.Queue = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
-    assert await BatchJobService.add_subscriber(job.job_id, queue)
+    assert await BatchJobService.add_subscriber(job.job_id, queue) is not None
     await BatchJobService.broadcast_event(job.job_id, "all_extractions_complete", {})
 
     subscribers = BatchJobService._jobs[job.job_id].subscribers
@@ -166,7 +171,7 @@ async def test_batch_slow_consumer_dropped_on_byte_budget_before_event_cap(monke
         images=[{"image_id": "img1", "image_base64": "abc"}],
     )
     queue: asyncio.Queue = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
-    assert await BatchJobService.add_subscriber(job.job_id, queue)
+    assert await BatchJobService.add_subscriber(job.job_id, queue) is not None
 
     big = "x" * 300_000  # ~300 KB per event; budget trips at ~1 MB
     for i in range(20):
@@ -201,7 +206,7 @@ async def test_normal_remove_subscriber_releases_queue_and_byte_ledger():
         images=[{"image_id": "img1", "image_base64": "abc"}],
     )
     queue: asyncio.Queue = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
-    assert await BatchJobService.add_subscriber(job.job_id, queue)
+    assert await BatchJobService.add_subscriber(job.job_id, queue) is not None
 
     # Simulate buffered, unconsumed events (client stopped reading).
     big = "y" * 200_000
@@ -231,8 +236,8 @@ async def test_photoshoot_remove_subscriber_releases_queue_and_byte_ledger():
         use_case="aesthetic",
         num_images=1,
     )
-    ok, _ = await PhotoshootJobService.add_subscriber(job.job_id, queue := asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE))
-    assert ok
+    queue: asyncio.Queue = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
+    assert await PhotoshootJobService.add_subscriber(job.job_id, queue) == []
 
     event = {"type": "image_complete", "data": {"image_base64": "z" * 100_000}}
     note_put(queue, sse_queue.event_size_bytes(event))
@@ -261,8 +266,7 @@ async def test_photoshoot_slow_consumer_does_not_block_or_grow():
         num_images=1,
     )
     queue: asyncio.Queue = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
-    ok, _ = await PhotoshootJobService.add_subscriber(job.job_id, queue)
-    assert ok
+    assert await PhotoshootJobService.add_subscriber(job.job_id, queue) == []
 
     async def flood():
         for i in range(_FLOOD):
@@ -330,7 +334,7 @@ async def test_batch_route_subscribes_with_bounded_queue(monkeypatch):
     job = await BatchJobService.create_job(
         user_id="u1", images=[{"image_id": "img1", "image_base64": "abc"}]
     )
-    monkeypatch.setattr(bp, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
     response = await bp.batch_job_events(job_id=job.job_id, user_id="u1")
 
     gen = response.content
@@ -352,7 +356,7 @@ async def test_photoshoot_route_subscribes_with_bounded_queue(monkeypatch):
     job = await PhotoshootJobService.create_job(
         user_id="u1", photos=["abc"], use_case="aesthetic", num_images=1
     )
-    monkeypatch.setattr(ps, "EventSourceResponse", _CapturingESR)
+    monkeypatch.setattr(job_events, "EventSourceResponse", _CapturingESR)
     response = await ps.photoshoot_job_events(job_id=job.job_id, user={"id": "u1"})
 
     gen = response.content

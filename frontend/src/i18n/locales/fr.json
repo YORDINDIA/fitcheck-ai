@@ -268,7 +268,6 @@
   "filters.gridView": "Vue grille",
   "filters.listView": "Vue liste",
   "filters.active": "Actifs :",
-  "filters.removeCategory": "Retirer le filtre de catégorie",
   "filters.removeColor": "Retirer le filtre de couleur",
   "filters.removeUseCase": "Retirer le filtre d'usage",
   "filters.removeCondition": "Retirer le filtre d'état",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "L'AI trie chaque article (studio en arrière-plan)",
   "dashboard.stepOutfit": "3. Composez",
   "dashboard.stepOutfitBody": "mélangez les pièces et créez des looks",
-  "dashboard.aiTools": "Outils AI",
   "dashboard.quickActions": "Actions rapides",
   "dashboard.recentItems": "Articles récents",
-  "dashboard.createOutfit": "Créer une tenue",
   "dashboard.statItems": "Articles",
   "dashboard.statOutfits": "Tenues créées",
   "dashboard.statWears": "Portés",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Générez-en une pour voir cette tenue portée.",
   "outfits.lastWorn": "Dernier portage",
   "outfits.generationFailed": "Échec de la génération. Utilisez Réessayer pour y retenir.",
-  "calendar.upcomingEvents": "Événements à venir"
+  "calendar.upcomingEvents": "Événements à venir",
+  "filters.allColors": "Toutes les couleurs",
+  "filters.allUseCases": "Tous les usages"
 }

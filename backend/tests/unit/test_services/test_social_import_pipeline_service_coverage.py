@@ -41,6 +41,8 @@ from app.services.storage_service import StorageService
 # Helpers moved to tests/utils/social_import_helpers.py (shared with
 # test_social_import_pipeline_flows.py) so the fakes cannot diverge.
 from tests.utils.social_import_helpers import (  # noqa: F401 (re-exported for this file's tests)
+    SocialDB,
+    SocialWorld,
     _async_value,
     _identity_photo,
     _noop_async,
@@ -88,7 +90,7 @@ async def test_run_job_disappears_after_discovery(monkeypatch):
     monkeypatch.setattr(SocialImportPipelineService, "_run_queue", fake_run_queue)
     service = make_service()
     await service.run("job-1")
-    assert calls["get"] == 2
+    assert calls["get"] == 3  # the last one asks whether to clean up
     # The lock/task state must be cleaned up after the run.
     assert "job-1" not in SocialImportPipelineService._locks
 
@@ -427,7 +429,10 @@ async def test_run_queue_claim_empty_while_awaiting_syncs_and_returns(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_process_single_photo_outer_upstream_quota_marks_capacity(monkeypatch):
+@pytest.mark.parametrize("extraction_stored", [True, False])
+async def test_process_single_photo_outer_upstream_quota_marks_capacity(
+    monkeypatch, extraction_stored
+):
     events = patch_event(monkeypatch)
     updated = []
     released = []
@@ -439,15 +444,21 @@ async def test_process_single_photo_outer_upstream_quota_marks_capacity(monkeypa
     async def fake_upsert_photo_items(db, *, job_id, photo_id, user_id, items):
         raise _UpstreamQuotaError()
 
-    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates):
+    async def fake_update_photo(db, *, job_id, user_id, photo_id, updates, only_statuses=None):
         updated.append(dict(updates))
         return {"id": photo_id, **updates}
 
-    async def fake_release(user_id, operation_type, db):
+    async def fake_release(user_id, operation_type, db, count=1):
         released.append(operation_type)
+
+    async def fake_get_photo(db, *, job_id, user_id, photo_id):
+        if not extraction_stored:
+            raise ConnectionError("db down")
+        return make_photo()
 
     patch_store(
         monkeypatch,
+        get_photo=fake_get_photo,
         upsert_photo_items=fake_upsert_photo_items,
         update_photo=fake_update_photo,
     )
@@ -458,12 +469,13 @@ async def test_process_single_photo_outer_upstream_quota_marks_capacity(monkeypa
 
     # The quota error marks capacity; A4-01: the photo is requeued, NOT
     # failed, so the capped-backoff retry reprocesses it. The extraction
-    # reservation made this attempt is returned to the daily budget.
+    # reservation is returned to the daily budget when the retry has to extract
+    # again.
     assert service._capacity_exhausted is True
     cap_events = [e for e in events if e["event_type"] == "capacity_exhausted"]
     assert cap_events and cap_events[0]["payload"]["error_kind"] == "upstream_quota"
-    assert updated[0]["status"] == SocialImportPhotoStatus.QUEUED.value
-    assert released == [OperationType.EXTRACTION]
+    assert updated[-1]["status"] == SocialImportPhotoStatus.QUEUED.value
+    assert released == ([] if extraction_stored else [OperationType.EXTRACTION])
 
 
 # ---------------------------------------------------------------------------
@@ -496,6 +508,7 @@ async def test_approve_photo_handles_item_save_returning_none(monkeypatch):
     patch_store(
         monkeypatch,
         get_photo=fake_get_photo,
+        get_job=_async_value(make_job()),
         list_items_for_photo=fake_list_items_for_photo,
         update_photo=fake_noop,
     )
@@ -567,42 +580,31 @@ async def test_try_resume_rate_limited_update_failure_returns_false(monkeypatch)
     async def fake_check(user_id, operation_type, db, count=1):
         return {"allowed": True, "remaining": 1, "limit": 1, "current_count": 0}
 
-    patch_store(monkeypatch, update_job=_async_value(None))
+    patch_store(monkeypatch, update_job=_async_value(None), list_photos=_async_value([]))
     monkeypatch.setattr(AISettingsService, "check_rate_limit", staticmethod(fake_check))
     service = make_service()
     assert await service._try_resume_rate_limited_job("job-1") is False
 
 
 # ---------------------------------------------------------------------------
-# _cleanup_unsaved_temp_assets: unsaved item without path (1637->1634)
+# _clean_up_ended_job: unsaved item without path (1637->1634)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_cleanup_unsaved_temp_assets_ignores_unsaved_without_path(monkeypatch):
+async def test_clean_up_ended_job_ignores_unsaved_without_path(monkeypatch):
+    world = SocialWorld(monkeypatch, photos=1)
+    world.add_items(1, count=3)
+    world.rows("items")[0]["generated_storage_path"] = None
+    world.rows("items")[1]["generated_storage_path"] = ""
     cleaned = []
 
-    async def fake_list_photos(db, *, job_id, user_id):
-        return [{"id": "photo-1"}]
-
-    async def fake_list_items(db, *, job_id, photo_id, user_id):
-        return [
-            {"status": SocialImportItemStatus.GENERATED.value, "generated_storage_path": None},
-            {"status": SocialImportItemStatus.SAVED.value, "generated_storage_path": "saved/path"},
-        ]
-
     async def fake_cleanup(db, paths):
-        cleaned.append(paths)
+        cleaned.extend(paths)
 
-    patch_store(
-        monkeypatch,
-        list_photos=fake_list_photos,
-        list_items_for_photo=fake_list_items,
-    )
     monkeypatch.setattr(StorageService, "cleanup_temp_images", staticmethod(fake_cleanup))
-    service = make_service()
-    await service._cleanup_unsaved_temp_assets("job-1")
-    assert cleaned == []
+    await world.service()._clean_up_ended_job("job-1")
+    assert cleaned == ["temp/seed-1-2"]
 
 
 # ---------------------------------------------------------------------------
@@ -612,26 +614,9 @@ async def test_cleanup_unsaved_temp_assets_ignores_unsaved_without_path(monkeypa
 
 @pytest.mark.asyncio
 async def test_save_item_skips_vector_upsert_when_embedding_none(monkeypatch):
-    db = SimpleNamespace(inserts=[])
+    db = SocialDB()
 
-    class FakeTable:
-        def __init__(self, name, db):
-            self.name = name
-            self.db = db
-
-        def insert(self, row):
-            self.db.inserts.append((self.name, row))
-            return self
-
-        def execute(self):
-            return SimpleNamespace(data=[])
-
-    def fake_table(name):
-        return FakeTable(name, db)
-
-    db.table = fake_table
-
-    async def fake_promote(db, user_id, temp_storage_path, filename_hint):
+    async def fake_copy(db, user_id, temp_storage_path, filename_hint):
         return {"image_url": "https://i", "thumbnail_url": "https://t", "storage_path": "p"}
 
     async def fake_reserve(user_id, operation_type, db, count=1):
@@ -646,7 +631,7 @@ async def test_save_item_skips_vector_upsert_when_embedding_none(monkeypatch):
         async def upsert_item(self, item_id, embedding, metadata):
             upserted.append((item_id, embedding, metadata))
 
-    monkeypatch.setattr(StorageService, "promote_temp_image_to_item", staticmethod(fake_promote))
+    monkeypatch.setattr(StorageService, "copy_temp_image_to_item", staticmethod(fake_copy))
     monkeypatch.setattr(AISettingsService, "reserve_usage", staticmethod(fake_reserve))
     monkeypatch.setattr(pipeline_mod.AIService, "generate_item_embedding", staticmethod(fake_embedding))
     monkeypatch.setattr(pipeline_mod, "get_vector_service", lambda: FakeVectorService())
@@ -654,6 +639,7 @@ async def test_save_item_skips_vector_upsert_when_embedding_none(monkeypatch):
     service = make_service(db=db)
     item_id = await service._save_item_from_social_item(
         {
+            "id": "i1",
             "temp_id": "t1",
             "name": "Blue Shirt",
             "category": "tops",
@@ -662,6 +648,6 @@ async def test_save_item_skips_vector_upsert_when_embedding_none(monkeypatch):
         }
     )
 
-    assert item_id
+    assert item_id == "i1"
     assert upserted == []
-    assert [name for name, _ in db.inserts] == ["items", "item_images"]
+    assert len(db.rows["items"]) == len(db.rows["item_images"]) == 1

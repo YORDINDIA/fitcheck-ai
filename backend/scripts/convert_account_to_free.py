@@ -202,10 +202,12 @@ def main() -> int:
         and not sub.get("current_period_end")
         and not sub.get("trial_end")
         and not sub.get("cancel_at_period_end")
+        # Older versions of this script left it, so a store could restore the plan.
+        and not sub.get("billing_product_id")
     )
     if already_free:
         print()
-        print("subscription is already on the free plan (active, no period/trial). Nothing to do.")
+        print("subscription is already on the free plan (active, no period/trial/store product). Nothing to do.")
         return 0
 
     update_payload = {
@@ -214,6 +216,9 @@ def main() -> int:
         "current_period_end": None,
         "trial_end": None,
         "cancel_at_period_end": False,
+        # Marks a store purchase as ended, so a repeated App Store
+        # notification about it cannot restore the plan.
+        "billing_product_id": None,
         "updated_at": now_iso,
     }
     print()

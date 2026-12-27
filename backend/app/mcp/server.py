@@ -25,9 +25,6 @@ from app.mcp.widgets import WIDGET_MIME
 
 logger = logging.getLogger(__name__)
 
-_JSONRPC_INVALID_PARAMS = -32602
-_JSONRPC_INTERNAL_ERROR = -32603
-
 
 def _tool_to_types(tool: MCPTool) -> types.Tool:
     kwargs: dict[str, Any] = {

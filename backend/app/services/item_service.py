@@ -17,11 +17,12 @@ import json
 from typing import Any, List
 
 from app.utils.datetime_util import utcnow_iso
+from app.core.predicates import quote_value
 from app.utils.db import (
-    escape_ilike_literal,
+    any_contains,
+    contains_pattern,
     execute_with_reconnect,
     jsonb_contains,
-    safe_search_term,
 )
 
 
@@ -55,7 +56,7 @@ def _apply_filters(
     if is_favorite is not None:
         q = q.eq("is_favorite", is_favorite)
     if brand:
-        q = q.ilike("brand", f"%{brand}%")
+        q = q.ilike("brand", contains_pattern(brand))
     if color:
         # JSONB array contains: jsonb_contains emits a JSON array
         # literal (["red"]) - plain contains(list) would send a
@@ -67,17 +68,14 @@ def _apply_filters(
         colors = [c.strip().lower() for c in color.split(",") if c.strip()]
         if len(colors) > 1:
             q = q.or_(
-                ",".join(f"colors.cs.{json.dumps([c])}" for c in colors)
+                ",".join(f"colors.cs.{quote_value(json.dumps([c]))}" for c in colors)
             )
         elif colors:
             q = jsonb_contains(q, "colors", [colors[0]])
     if occasion_filter:
         q = jsonb_contains(q, "occasion_tags", [occasion_filter])
     if search:
-        # escape_ilike_literal AFTER safe_search_term: a term's own
-        # %/_ must match literally, not widen into wildcards (A2-19).
-        like = f"%{escape_ilike_literal(safe_search_term(search))}%"
-        q = q.or_(f"name.ilike.{like},brand.ilike.{like}")
+        q = q.or_(any_contains(("name", "brand"), search))
     return q
 
 
@@ -126,18 +124,20 @@ async def list_and_count_items(
                 search=search,
             )
             .order(effective_sort_by, desc=(effective_sort_order == "desc"))
+            # Many rows share a wear count; without a tie-break pages repeat and skip rows.
+            .order("id")
             .range(start, end)
             .execute
         ),
     )
 
 
-async def search_items_by_term(db: Any, *, user_id: str, like: str, limit: int) -> Any:
+async def search_items_by_term(db: Any, *, user_id: str, term: str, limit: int) -> Any:
     return await asyncio.to_thread(
         db.table("items")
         .select("*, item_images(*)")
         .eq("user_id", user_id)
-        .or_(f"name.ilike.{like},brand.ilike.{like},notes.ilike.{like}")
+        .or_(any_contains(("name", "brand", "notes"), term))
         .limit(limit)
         .execute
     )
@@ -473,17 +473,15 @@ async def fetch_fallback_candidates(
     *,
     user_id: str,
     request: Any,
-    name_pattern: str,
     limit: int,
 ) -> Any:
-    # Search by name similarity and same category. The name pattern is
-    # escaped by the caller (escape_ilike_literal, A2-19).
+    # Search by name similarity and same category.
     return await asyncio.to_thread(
         db.table("items")
         .select("*, item_images(*)")
         .eq("user_id", user_id)
         .eq("category", request.category.lower())
-        .ilike("name", name_pattern)
+        .ilike("name", contains_pattern(request.name))
         .limit(limit)
         .execute
     )

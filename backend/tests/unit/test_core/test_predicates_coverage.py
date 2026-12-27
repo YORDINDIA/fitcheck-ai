@@ -32,8 +32,14 @@ def test_evaluate_boolean_and_null_literals():
     assert evaluate_predicate(row, "is_active.eq.true")
     assert not evaluate_predicate(row, "flag.eq.true")
     assert evaluate_predicate(row, "flag.eq.false")
-    assert evaluate_predicate(row, "deleted_at.eq.null")
     assert not evaluate_predicate(row, "is_active.eq.null")
+
+
+@pytest.mark.parametrize("op", ["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "in"])
+@pytest.mark.parametrize("value", ["null", "zzz", "%%", "(a,b)"])
+def test_only_is_matches_a_null_column(op, value):
+    assert not evaluate_predicate({"deleted_at": None}, f"deleted_at.{op}.{value}")
+    assert evaluate_predicate({"deleted_at": None}, "deleted_at.is.null")
 
 
 def test_evaluate_neq():
@@ -52,7 +58,7 @@ def test_evaluate_comparison_operators():
     assert not evaluate_predicate(row, "usage_count.gt.7")
     assert evaluate_predicate(row, "usage_count.lt.8")
     assert not evaluate_predicate(row, "usage_count.lt.7")
-    # Missing values compare as empty strings (never crash, no match for gt).
+    # A missing value is NULL.
     assert not evaluate_predicate({}, "usage_count.gt.0")
 
 

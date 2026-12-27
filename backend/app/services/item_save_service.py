@@ -34,7 +34,7 @@ from app.core.exceptions import (
 from app.core.logging_config import get_context_logger
 from app.core.storage_keys import is_owned_storage_key, is_preview_key, key_from_path
 from app.models.common import fill_nulls
-from app.models.item import ItemCreate, ItemResponse
+from app.models.item import ItemCreate, ItemRow
 from app.models.subscription import OperationType
 from app.services.ai_service import AIService
 from app.services.ai_settings_service import AISettingsService
@@ -42,6 +42,7 @@ from app.services.storage_service import StorageService
 from app.services.vector_service import get_vector_service
 from app.utils.db import (
     execute_with_reconnect,
+    is_unique_violation,
     items_schema_migration_hint,
 )
 
@@ -87,19 +88,9 @@ def normalize_item_images(item: Dict[str, Any]) -> Dict[str, Any]:
     """
     if not isinstance(item, dict):
         return item
-    item = fill_nulls(ItemResponse, item)
+    item = fill_nulls(ItemRow, item)
     item["images"] = item.pop("item_images", None) or item.get("images") or []
     return item
-
-
-def is_unique_violation(error: Exception) -> bool:
-    """True when a postgrest error reports a unique-constraint violation (23505)."""
-    error_info = getattr(error, "json", lambda: {})() or {}
-    code = error_info.get("code") or getattr(error, "code", None)
-    if code == "23505":
-        return True
-    text = str(error).lower()
-    return "duplicate key" in text or "unique constraint" in text
 
 
 async def find_item_by_client_request_id(

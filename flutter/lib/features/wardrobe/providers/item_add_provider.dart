@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/exceptions/app_exceptions.dart';
+import '../../../core/network/job_start.dart';
 import '../../../core/services/job_notifications.dart';
 import '../../../core/utils/error_handler.dart';
 import '../../../core/utils/request_id.dart';
@@ -12,6 +13,7 @@ import '../../../domain/constants/use_cases.dart';
 import '../../../domain/enums/category.dart';
 import '../../../domain/enums/condition.dart' as domain;
 import '../models/batch_extraction_models.dart';
+import '../models/extraction_events.dart';
 import '../models/item_model.dart';
 import '../repositories/item_repository.dart';
 import 'batch_extraction_provider.dart' show aiConsentGateProvider;
@@ -89,7 +91,6 @@ class ItemAddState {
     this.useCases = const {},
     this.manualEntry = false,
     this.failure,
-    this.cached = false,
     this.itemBoxes = const {},
   });
 
@@ -118,7 +119,6 @@ class ItemAddState {
   final Set<String> useCases;
   final bool manualEntry;
   final ItemAddFailure? failure;
-  final bool cached;
 
   /// temp id to the detected bounding box (+ label) for the source-photo
   /// overlay. Present as soon as pieces are detected, long before the
@@ -145,7 +145,6 @@ class ItemAddState {
     Set<String>? useCases,
     bool? manualEntry,
     ItemAddFailure? Function()? failure,
-    bool? cached,
     Map<String, Map<String, dynamic>>? itemBoxes,
   }) => ItemAddState(
     image: image == null ? this.image : image(),
@@ -163,7 +162,6 @@ class ItemAddState {
     useCases: useCases ?? this.useCases,
     manualEntry: manualEntry ?? this.manualEntry,
     failure: failure == null ? this.failure : failure(),
-    cached: cached ?? this.cached,
     itemBoxes: itemBoxes ?? this.itemBoxes,
   );
 }
@@ -189,13 +187,11 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
   StreamSubscription<SSEEvent>? _sse;
   Timer? _watchdog;
   String? _jobId;
-  bool _starting = false;
+
+  /// The start request in flight. [reset] and dispose abandon it.
+  JobStart? _start;
   bool _decoupledToReview = false;
   bool _reconciling = false;
-
-  /// Bumped by [reset] and on dispose so an extraction start still in
-  /// flight knows it was abandoned and cancels itself server-side.
-  int _generation = 0;
   final Map<String, DetectedItemData> _extracted = {};
 
   /// Idempotency keys per detected piece (TD-109). A re-tapped Save sends
@@ -212,7 +208,7 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
   ItemAddState build() {
     _jobs = ref.read(extractionJobsProvider.notifier);
     ref.onDispose(() {
-      _generation++;
+      _start?.abandon();
       _detach();
     });
     return const ItemAddState();
@@ -232,9 +228,8 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
   /// Starts an extraction job for [image]. Does nothing while a job is being
   /// started or is running.
   Future<void> processImage(File image) async {
-    if (_starting || state.processing || state.generating) return;
-    _starting = true;
-    final generation = _generation;
+    if (_start != null || state.processing || state.generating) return;
+    final start = _start = JobStart();
     final repository = ref.read(itemRepositoryProvider);
     try {
       if (!await ref.read(aiConsentGateProvider)(
@@ -242,7 +237,7 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
       )) {
         return;
       }
-      if (!ref.mounted || generation != _generation) return;
+      if (start.abandoned) return;
       _stopJob();
       _extracted.clear();
       _createRequestIds.clear();
@@ -256,58 +251,43 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
         useCases: state.useCases,
       );
 
-      final job = await repository.extractItemsFromImageAsync(image);
-      if (generation != _generation) {
-        // Reset, cancelled, or disposed while the start request was in
-        // flight: the job exists server-side but nobody is watching it.
-        try {
-          await repository.cancelSingleExtraction(job.jobId);
-        } catch (_) {
-          // Best effort; nothing is listening either way.
-        }
-        return;
-      }
-      if (!ref.mounted) return;
-      final jobId = job.jobId;
-      _jobId = jobId;
       // Hand stream ownership to the app-scoped registry: popping this page
-      // (or killing the app) no longer strands the job. Shade permission is
-      // requested in context — the job may finish while the user is away.
+      // (or killing the app) no longer strands the job.
       final jobs = ref.read(extractionJobsProvider.notifier);
-      await jobs.trackSingle(
-        jobId: jobId,
-        label: ErrorHandler.l10n?.itemAddScanJobLabel ?? 'Scan',
-        sourcePath: image.path,
+      final job = await start.run(
+        () async {
+          final job = await repository.extractItemsFromImageAsync(
+            image,
+            start: start,
+          );
+          if (!start.abandoned) {
+            await jobs.trackSingle(
+              jobId: job.jobId,
+              label: ErrorHandler.l10n?.itemAddScanJobLabel ?? 'Scan',
+              sourcePath: image.path,
+            );
+          }
+          return job;
+        },
+        cancel: (job) async {
+          await jobs.forget(job.jobId);
+          await repository.cancelSingleExtraction(job.jobId);
+        },
       );
+      if (job == null) return;
+      final jobId = _jobId = job.jobId;
+      // Asked in context: the job may finish while the user is away.
       unawaited(JobNotifications.instance.requestPermissions());
-      if (generation != _generation) {
-        // Reset while the start was in flight: nothing is watching, so drop
-        // the registry entry and cancel server-side like before.
-        unawaited(jobs.forget(jobId));
-        try {
-          await repository.cancelSingleExtraction(jobId);
-        } catch (_) {
-          // Best effort; nothing is listening either way.
-        }
-        return;
-      }
-      if (!ref.mounted) return;
-      if (job.message?.contains('cached') ?? false) {
-        state = state.copyWith(
-          cached: true,
-          phase: 'complete',
-          progress: 100,
-          statusText:
-              ErrorHandler.l10n?.itemAddFoundEarlierBody ??
-              'Found in an earlier scan',
-        );
-      }
+      // The server has the photo. The stream may never say so. A photo it
+      // already knows takes the same path: its pieces are not here yet, and
+      // 'complete' would stop the polling that fetches them.
+      state = state.copyWith(phase: 'connected');
       _listenToJob(jobId);
       _armWatchdog(jobId);
     } catch (e) {
-      if (ref.mounted) _fail(e);
+      if (!start.abandoned) _fail(e);
     } finally {
-      _starting = false;
+      if (identical(_start, start)) _start = null;
     }
   }
 
@@ -351,7 +331,7 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
   /// pieces from the persisted job and the status snapshot, then listens
   /// live. Does nothing while another job is active here.
   Future<void> attachToJob(String jobId) async {
-    if (_starting ||
+    if (_start != null ||
         state.processing ||
         state.generating ||
         _jobId != null ||
@@ -394,8 +374,6 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
   /// fallback and [attachToJob]: merges detected pieces (keeping include
   /// toggles and edited names) and finishes terminal jobs.
   void _applyStatusSnapshot(Map<String, dynamic> raw) {
-    final existing = {for (final i in state.items) i.tempId: i};
-    var items = state.items;
     var boxes = state.itemBoxes;
     // Record snapshot pieces like the extraction event does, so later
     // seeding (_seedItems) does not drop them.
@@ -406,29 +384,13 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
         _extracted[detected.tempId] = detected;
       }
     }
-    for (final parsed in _parseItems(raw['items'])) {
-      final old = existing[parsed.tempId];
-      final merged = old == null
-          ? parsed
-          : parsed.copyWith(
-              includeInWardrobe: old.includeInWardrobe,
-              name: old.name ?? parsed.name,
-            );
-      items = old == null
-          ? [...items, merged]
-          : [for (final i in items) i.tempId == merged.tempId ? merged : i];
-      final box = _boxOf(raw, parsed.tempId);
-      if (box != null) boxes = {...boxes, parsed.tempId: box};
+    final parsed = _parseItems(rawItems);
+    for (final piece in parsed) {
+      final box = _boxOf(raw, piece.tempId);
+      if (box != null) boxes = {...boxes, piece.tempId: box};
     }
-    // The status payload carries the same extracted rows the
-    // image_extraction_complete event would: seed the review list so boxes
-    // and metadata show even when the stream never delivered.
-    for (final s in _extracted.values) {
-      if (!items.any((i) => i.tempId == s.tempId)) {
-        items = [...items, _withImage(s, status: 'detected')];
-      }
-    }
-    state = state.copyWith(items: items, itemBoxes: boxes);
+    // Partial merge: pieces the snapshot does not list yet stay.
+    state = state.copyWith(items: _mergeItems(parsed), itemBoxes: boxes);
     switch (raw['status']?.toString() ?? '') {
       case 'completed':
         _finishReconcile(success: true);
@@ -595,29 +557,13 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
     final source = tempId == null ? null : _extracted[tempId];
     var items = state.items;
     if (source != null) {
-      final url = data['generated_image_url']?.toString();
-      final base64 = data['generated_image_base64']?.toString();
-      final generated = _withImage(
-        source,
-        status: 'generated',
-        imageUrl: (url != null && url.isNotEmpty)
-            ? url
-            : (base64 != null && base64.isNotEmpty)
-            ? 'data:image/png;base64,$base64'
-            : null,
-      );
-      final existing = items
-          .where((i) => i.tempId == generated.tempId)
-          .firstOrNull;
-      final merged = existing == null
-          ? generated
-          : generated.copyWith(
-              includeInWardrobe: existing.includeInWardrobe,
-              name: existing.name ?? generated.name,
-            );
-      items = existing == null
-          ? [...items, merged]
-          : [for (final i in items) i.tempId == merged.tempId ? merged : i];
+      items = _mergeItems([
+        _withImage(
+          source,
+          status: 'generated',
+          imageUrl: generatedImageSource(data),
+        ),
+      ]);
     }
     final candidate = source?.subCategory ?? source?.category;
     state = state.copyWith(
@@ -640,18 +586,8 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
     final parsed = _parseItems(data['items']);
     var next = state;
     if (parsed.isNotEmpty) {
-      // Keep include toggles and edited names from the review list.
-      final existing = {for (final i in state.items) i.tempId: i};
       next = next.copyWith(
-        items: [
-          for (final p in parsed)
-            existing[p.tempId] == null
-                ? p
-                : p.copyWith(
-                    includeInWardrobe: existing[p.tempId]!.includeInWardrobe,
-                    name: existing[p.tempId]!.name ?? p.name,
-                  ),
-        ],
+        items: _mergeItems(parsed, complete: true),
         itemStatus: {
           for (final p in parsed)
             p.tempId: p.generationError != null
@@ -706,6 +642,24 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
     name: s.subCategory ?? s.category,
   );
 
+  /// Folds server pieces into the review list. The user's choices survive:
+  /// include toggles and edited names stay, and a payload without an image
+  /// never blanks the studio photo already shown.
+  List<DetectedItemDataWithImage> _mergeItems(
+    List<DetectedItemDataWithImage> incoming, {
+    bool complete = false,
+  }) => mergeById(
+    state.items,
+    incoming,
+    idOf: (i) => i.tempId,
+    complete: complete,
+    merge: (old, next) => next.copyWith(
+      includeInWardrobe: old.includeInWardrobe,
+      name: old.name ?? next.name,
+      generatedImageUrl: next.generatedImageUrl ?? old.generatedImageUrl,
+    ),
+  );
+
   /// Shows the found pieces at once; studio photos swap in as they arrive.
   /// Merges with the review list (never clobbers include toggles, edited
   /// names or already-arrived studio photos) so late or repeated extraction
@@ -716,12 +670,13 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
   }) {
     if (_extracted.isEmpty) return;
     _decoupledToReview = true;
-    final existing = {for (final i in state.items) i.tempId: i};
     state = state.copyWith(
-      items: [
-        for (final s in _extracted.values)
-          existing[s.tempId] ?? _withImage(s, status: 'detected'),
-      ],
+      items: mergeById(
+        state.items,
+        [for (final s in _extracted.values) _withImage(s, status: 'detected')],
+        idOf: (i) => i.tempId,
+        merge: (old, _) => old,
+      ),
       itemStatus: status ?? state.itemStatus,
       itemBoxes: boxes ?? state.itemBoxes,
       phase: 'review',
@@ -793,6 +748,9 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
         phase: 'complete',
         progress: 100,
         secondsLeft: 0,
+        failure: state.items.isEmpty
+            ? () => const ItemAddFailure(ItemAddFailureKind.noItems, '')
+            : null,
       );
     } else {
       _fail(
@@ -1040,7 +998,7 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
             clientRequestId: _requestIdFor(item.tempId, item),
           );
         } else {
-          continue;
+          throw StateError('No image to save for piece ${item.tempId}');
         }
         _savedTempIds.add(item.tempId);
         if (!saved.any((s) => s.id == result.id)) saved.add(result);
@@ -1085,7 +1043,8 @@ class ItemAddNotifier extends Notifier<ItemAddState> {
 
   /// Back to the start. Stops the job and forgets the photo.
   void reset() {
-    _generation++; // any start still in flight must cancel itself
+    _start?.abandon();
+    _start = null;
     _stopJob();
     _extracted.clear();
     _createRequestIds.clear();

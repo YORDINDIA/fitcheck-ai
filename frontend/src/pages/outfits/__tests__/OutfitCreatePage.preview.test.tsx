@@ -96,4 +96,20 @@ describe('OutfitCreatePage preview generation', () => {
     ])
     previewSpy.mockRestore()
   })
+
+  it('offers neither a preview nor a save without pieces', async () => {
+    render(
+      <MemoryRouter initialEntries={['/outfits/new']}>
+        <Routes>
+          <Route path="/outfits/new" element={<OutfitCreatePage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    const piece = await screen.findByRole('button', { name: 'Cream sweater' })
+    await userEvent.type(screen.getByLabelText('Outfit name'), 'Sunday')
+    const actions = [/generate preview/i, /save without a preview/i].map((name) => screen.getByRole('button', { name }))
+    actions.forEach((action) => expect(action).toBeDisabled())
+    await userEvent.click(piece)
+    actions.forEach((action) => expect(action).toBeEnabled())
+  })
 })

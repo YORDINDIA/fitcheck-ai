@@ -4,7 +4,7 @@ Handles item embeddings and similarity search.
 """
 
 import asyncio
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any
 
 from pinecone import Pinecone, ServerlessSpec
 from app.core.config import settings
@@ -86,35 +86,6 @@ class VectorService:
             logger.error(f"Error upserting item {item_id}: {str(e)}")
             return False
 
-    async def batch_upsert(
-        self,
-        items: List[Tuple[str, List[float], Dict[str, Any]]]
-    ) -> int:
-        """Upsert multiple items in a single batch.
-
-        Args:
-            items: List of (item_id, embedding, metadata) tuples
-
-        Returns:
-            Number of successfully upserted items
-        """
-        if not items:
-            return 0
-
-        try:
-            vectors = [
-                (item_id, embedding, self._prepare_metadata(metadata))
-                for item_id, embedding, metadata in items
-            ]
-
-            await asyncio.to_thread(self.index.upsert, vectors=vectors)
-            logger.info(f"Batch upserted {len(items)} items")
-            return len(items)
-
-        except Exception as e:
-            logger.error(f"Error in batch upsert: {str(e)}")
-            return 0
-
     async def delete_item(self, item_id: str) -> bool:
         """Delete an item's embedding from Pinecone.
 
@@ -192,7 +163,7 @@ class VectorService:
     async def find_similar(
         self,
         embedding: List[float],
-        user_id: Optional[str] = None,
+        user_id: str,
         category: Optional[str] = None,
         colors: Optional[List[str]] = None,
         exclude_item_ids: Optional[List[str]] = None,
@@ -203,7 +174,7 @@ class VectorService:
 
         Args:
             embedding: Query vector
-            user_id: Filter to specific user's items
+            user_id: Owner of the items; the store holds every user's
             category: Filter by category
             colors: Filter by colors (items must have at least one)
             exclude_item_ids: Items to exclude from results
@@ -220,11 +191,7 @@ class VectorService:
                 results) and silently truncated recommendation quality.
         """
         try:
-            # Build filter
-            filter_dict = {}
-
-            if user_id:
-                filter_dict["user_id"] = {"$eq": user_id}
+            filter_dict: Dict[str, Any] = {"user_id": {"$eq": user_id}}
 
             if category:
                 filter_dict["category"] = {"$eq": category}
@@ -246,7 +213,7 @@ class VectorService:
                 results = await asyncio.to_thread(
                     self.index.query,
                     vector=embedding,
-                    filter=filter_dict if filter_dict else None,
+                    filter=filter_dict,
                     top_k=window,
                     include_metadata=True,
                 )
@@ -280,119 +247,6 @@ class VectorService:
         except Exception as e:
             logger.error(f"Error finding similar items: {str(e)}")
             raise VectorStoreError(f"Failed to query vector store: {str(e)}") from e
-
-    async def find_matching_items(
-        self,
-        item_ids: List[str],
-        user_id: str,
-        exclude_categories: Optional[List[str]] = None,
-        top_k: int = 10
-    ) -> Dict[str, List[Dict[str, Any]]]:
-        """For each item, find matching items from other categories.
-
-        Args:
-            item_ids: Items to find matches for
-            user_id: User's wardrobe to search within
-            exclude_categories: Categories to exclude from matches
-            top_k: Results per item
-
-        Returns:
-            Dict mapping item_id to list of matches
-        """
-        try:
-            # Get embeddings for source items
-            source_items = await asyncio.to_thread(self.index.fetch, ids=item_ids)
-
-            results = {}
-
-            for item_id, vector_data in source_items.vectors.items():
-                source_category = vector_data.metadata.get("category")
-                embedding = vector_data.values
-
-                # Build filter to get items from different categories
-                filter_dict = {"user_id": {"$eq": user_id}}
-
-                # Exclude the source item's category
-                excluded = list(exclude_categories or [])
-                if source_category:
-                    excluded.append(source_category)
-
-                if excluded:
-                    filter_dict["category"] = {"$nin": excluded}
-
-                # Query
-                matches = await asyncio.to_thread(
-                    self.index.query,
-                    vector=embedding,
-                    filter=filter_dict,
-                    top_k=top_k,
-                    include_metadata=True
-                )
-
-                results[item_id] = [
-                    {
-                        "item_id": match.id,
-                        "score": match.score,
-                        "metadata": match.metadata or {}
-                    }
-                    for match in matches.matches
-                    if match.id != item_id  # Exclude self
-                ]
-
-            return results
-
-        except Exception as e:
-            logger.error(f"Error finding matching items: {str(e)}")
-            return {}
-
-    async def search_by_metadata(
-        self,
-        user_id: str,
-        category: Optional[str] = None,
-        colors: Optional[List[str]] = None,
-        brand: Optional[str] = None,
-        limit: int = 100
-    ) -> List[str]:
-        """Search for items by metadata without vector query.
-
-        Args:
-            user_id: User's items to search
-            category: Filter by category
-            colors: Filter by colors
-            brand: Filter by brand
-            limit: Maximum results
-
-        Returns:
-            List of item IDs
-        """
-        try:
-            # Use a zero vector for metadata-only search
-            dummy_vector = [0.0] * settings.PINECONE_DIMENSION
-
-            filter_dict = {"user_id": {"$eq": user_id}}
-
-            if category:
-                filter_dict["category"] = {"$eq": category}
-
-            if colors:
-                filter_dict["colors"] = {"$in": colors}
-
-            if brand:
-                filter_dict["brand"] = {"$eq": brand}
-
-            results = await asyncio.to_thread(
-                self.index.query,
-                vector=dummy_vector,
-                filter=filter_dict,
-                top_k=limit,
-                include_metadata=False
-            )
-
-            return [match.id for match in results.matches]
-
-        except Exception as e:
-            logger.error(f"Error searching by metadata: {str(e)}")
-            return []
 
     # ========================================================================
     # INDEX MANAGEMENT
@@ -429,19 +283,6 @@ class VectorService:
             logger.error(f"Error creating index: {str(e)}")
             return False
 
-    def get_index_stats(self) -> Optional[Dict[str, Any]]:
-        """Get statistics about the index.
-
-        Returns:
-            Index stats or None
-        """
-        try:
-            return self.index.describe_index_stats()
-
-        except Exception as e:
-            logger.error(f"Error getting index stats: {str(e)}")
-            return None
-
     # ========================================================================
     # UTILITY METHODS
     # ========================================================================
@@ -468,34 +309,6 @@ class VectorService:
                 cleaned[key] = str(value)
 
         return cleaned
-
-    @staticmethod
-    def calculate_similarity(
-        embedding_a: List[float],
-        embedding_b: List[float]
-    ) -> float:
-        """Calculate cosine similarity between two embeddings.
-
-        Args:
-            embedding_a: First embedding
-            embedding_b: Second embedding
-
-        Returns:
-            Similarity score (0-1)
-        """
-        import math
-
-        if len(embedding_a) != len(embedding_b):
-            raise ValueError("Embeddings must have same dimension")
-
-        dot_product = sum(a * b for a, b in zip(embedding_a, embedding_b))
-        magnitude_a = math.sqrt(sum(a * a for a in embedding_a))
-        magnitude_b = math.sqrt(sum(b * b for b in embedding_b))
-
-        if magnitude_a == 0 or magnitude_b == 0:
-            return 0.0
-
-        return dot_product / (magnitude_a * magnitude_b)
 
 
 # Singleton instance

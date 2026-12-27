@@ -1,9 +1,6 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-
 import { apiGet, apiPatch } from '@/shared/api/client'
 import type { components } from '@/shared/api/schema'
 import type { TableStateParams } from '@/shared/hooks/useTableState'
-import { QUERY_STALE_TIMES } from '@/shared/lib/constants'
 
 /**
  * Feedback feature API — support tickets.
@@ -35,15 +32,6 @@ export function listFeedback(params: TableStateParams): Promise<PageResponseFeed
   if (params.filters.status) search.set('status', params.filters.status)
   if (params.filters.category) search.set('category', params.filters.category)
   return apiGet<PageResponseFeedback>(`/api/v1/admin/feedback?${search.toString()}`)
-}
-
-export function useFeedbackQuery(params: TableStateParams) {
-  return useQuery({
-    queryKey: feedbackKeys.list(params),
-    queryFn: () => listFeedback(params),
-    placeholderData: keepPreviousData,
-    staleTime: QUERY_STALE_TIMES.lists,
-  })
 }
 
 export function updateFeedback(

@@ -167,7 +167,7 @@ async def test_get_user_tickets_service():
     db = Mock()
     db.table.return_value.select.return_value.eq.return_value.execute.return_value = count_result
     # The paginated select chains off a fresh table() call.
-    db.table.return_value.select.return_value.eq.return_value.order.return_value.range.return_value.execute.return_value = rows_result
+    db.table.return_value.select.return_value.eq.return_value.order.return_value.order.return_value.range.return_value.execute.return_value = rows_result
 
     response = await FeedbackService.get_user_tickets("u1", db, limit=20, offset=0)
     assert response.total == 4

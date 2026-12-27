@@ -49,9 +49,7 @@ from app.services.storage_service import MAX_FILE_SIZE, StorageService
 from app.services.vector_service import get_vector_service
 from app.utils.db import (
     execute_with_reconnect,
-    escape_ilike_literal,
     is_pgrst202_missing_rpc,
-    safe_search_term,
     unwrap_rpc_result,
 )
 from app.utils.parallel import parallel_with_retry
@@ -513,7 +511,7 @@ async def update_item(
             return await get_item(item_id=item_id, user_id=user_id, db=db)
 
         if "purchase_date" in update_dict and update_dict["purchase_date"] is not None:
-            update_dict["purchase_date"] = update_dict["purchase_date"].date().isoformat()
+            update_dict["purchase_date"] = update_dict["purchase_date"][:10]  # the day of the ISO text
         update_dict["updated_at"] = utcnow_iso()
 
         result = await item_service.update_item_row(db, item_id_str=item_id_str, user_id=user_id, update_dict=update_dict)
@@ -1093,10 +1091,7 @@ async def search_items(
 ):
     """Search items by name/brand (best-effort; Supabase full-text can be added later)."""
     try:
-        # escape_ilike_literal AFTER safe_search_term: a term's own %/_ must
-        # match literally, not widen into wildcards (A2-19).
-        like = f"%{escape_ilike_literal(safe_search_term(q))}%"
-        res = await item_service.search_items_by_term(db, user_id=user_id, like=like, limit=limit)
+        res = await item_service.search_items_by_term(db, user_id=user_id, term=q, limit=limit)
         items = [_normalize_item_images(i) for i in (res.data or [])]
         # Private buckets: materialize fresh presigned URLs at read time.
         items = await materialize_parent_images(items, owner_user_id=user_id)
@@ -1245,26 +1240,6 @@ class DuplicateCheckRequest(BaseModel):
     sub_category: Optional[str] = None
     material: Optional[str] = None
     tags: List[str] = Field(default_factory=list)
-
-
-class DuplicateItem(BaseModel):
-    """A potential duplicate item."""
-    id: str
-    name: str
-    category: str
-    sub_category: Optional[str] = None
-    colors: List[str] = Field(default_factory=list)
-    brand: Optional[str] = None
-    similarity_score: float = Field(..., ge=0, le=1)
-    image_url: Optional[str] = None
-    reasons: List[str] = Field(default_factory=list)
-
-
-class DuplicateCheckResponse(BaseModel):
-    """Response for duplicate check."""
-    has_duplicates: bool
-    duplicates: List[DuplicateItem] = Field(default_factory=list)
-    threshold: float = Field(default=0.75)
 
 
 @router.post("/check-duplicates", response_model=Dict[str, Any])
@@ -1611,15 +1586,10 @@ async def _fallback_duplicate_check(
 ) -> Dict[str, Any]:
     """Fallback duplicate check using text-based matching when embeddings unavailable."""
     try:
-        # Search by name similarity and same category. escape_ilike_literal:
-        # a name containing %/_ must match literally (A2-19).
-        name_pattern = f"%{escape_ilike_literal(request.name)}%"
-
         items_result = await item_service.fetch_fallback_candidates(
             db,
             user_id=user_id,
             request=request,
-            name_pattern=name_pattern,
             limit=limit,
         )
 

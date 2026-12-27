@@ -1,45 +1,21 @@
 import 'package:json_annotation/json_annotation.dart';
 
+import '../../../core/utils/server_timestamp.dart';
+
 part 'calendar_event_model.g.dart';
 
-/// Safely parse DateTime from JSON, with fallback to current time.
-///
-/// The backend stores UTC wall-clock instants in TIMESTAMP columns WITHOUT a
-/// timezone (calendar_events.start_time/end_time). PostgREST returns those as
-/// naive strings — `DateTime.tryParse` would treat them as LOCAL time and
-/// shift every event by the device's UTC offset (and all-day events onto an
-/// adjacent date). Treat a string WITHOUT a timezone designator as UTC so the
-/// parsed instant matches the instant the client originally sent.
-DateTime _dateTimeFromJson(dynamic value) {
-  if (value == null) return DateTime.now();
-  if (value is DateTime) return value;
-  final raw = value.toString();
-  final parsed = DateTime.tryParse(raw);
-  if (parsed == null) return DateTime.now();
-  if (!raw.endsWith('Z') && !raw.contains('+')) {
-    // Naive string from a timezone-free column holding UTC wall-clock.
-    return DateTime.utc(
-      parsed.year,
-      parsed.month,
-      parsed.day,
-      parsed.hour,
-      parsed.minute,
-      parsed.second,
-      parsed.millisecond,
-      parsed.microsecond,
-    );
-  }
-  return parsed;
-}
+/// An event without a readable time still shows, as happening now.
+DateTime _eventTime(Object? value) =>
+    serverTimestamp(value) ?? DateTime.now();
 
 @JsonSerializable()
 class CalendarEventModel {
   final String id;
   final String title;
   final String? description;
-  @JsonKey(name: 'start_time', fromJson: _dateTimeFromJson)
+  @JsonKey(name: 'start_time', fromJson: _eventTime)
   final DateTime startTime;
-  @JsonKey(name: 'end_time', fromJson: _dateTimeFromJson)
+  @JsonKey(name: 'end_time', fromJson: _eventTime)
   final DateTime endTime;
   final String? location;
   @JsonKey(name: 'is_all_day')
@@ -49,9 +25,9 @@ class CalendarEventModel {
   @JsonKey(name: 'outfit_image_url')
   final String? outfitImageUrl;
   final Map<String, dynamic>? metadata;
-  @JsonKey(name: 'created_at')
+  @JsonKey(name: 'created_at', fromJson: serverTimestamp)
   final DateTime? createdAt;
-  @JsonKey(name: 'updated_at')
+  @JsonKey(name: 'updated_at', fromJson: serverTimestamp)
   final DateTime? updatedAt;
 
   CalendarEventModel({

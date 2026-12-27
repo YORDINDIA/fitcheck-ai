@@ -440,7 +440,7 @@ system (`frontend/src/styles/crayon.css`), while the logged-in app keeps Clay.
 - **Interactive Proof.** Hero extraction window (`Hero.tsx`), clickable
   `ClosetStage`, 1-click batch-extract toggle (`Features.tsx`), occasion/vibe
   switcher with Finder-style blue flash (`StylePreview.tsx`), live API-backed
-  demos (`DemoSection.tsx`), and numbered `01–13` FAQ accordions (`FAQ.tsx`).
+  demos (`DemoSection.tsx`), and numbered FAQ accordions (`FAQ.tsx`: the five first questions, `/faq` has the rest).
 - **Kept from below.** CSS-first motion, zero `opacity: 0` gating, verified facts
   only, and aligned comparison tables.
 
@@ -542,9 +542,11 @@ Masonry collapses from 5–6 columns down to 1, preserving aspect ratios.
   scroll-snap-start` (RecommendationsPage).
 - **`xs:` short-label swap** — icon-only below 375px, label above:
   `hidden xs:inline` / `xs:hidden` pairs (TryOnPage, ProfilePage tabs).
-- **`inline-lead` master-detail** — when the detail pane is the task (not a
-  lookup), use `MasterDetailLayout smallScreenMode="inline-lead"` so it stacks
-  above the list on phones instead of opening as an overlay (OutfitCreatePage).
+- **Pick, then finish, on phones** — when the list is a palette for the detail
+  (OutfitCreatePage), the phone page is the palette only. A sticky bar above the
+  bottom nav appears with the first pick and carries the picks plus one button,
+  which opens the detail sheet. The open sheet is a URL step, so back returns to
+  the palette.
 - **Stacking rows** — `flex flex-col gap-3 sm:flex-row` (+ `w-full sm:w-auto`
   buttons); use `flex-col-reverse … sm:flex-row sm:justify-end` for save bars so
   the primary action lands closest to the thumb.

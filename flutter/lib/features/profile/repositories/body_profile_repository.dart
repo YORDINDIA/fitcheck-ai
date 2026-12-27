@@ -54,11 +54,6 @@ class BodyProfileRepository {
     });
   }
 
-  /// Set profile as default
-  Future<BodyProfileModel> setDefaultProfile(String profileId) async {
-    return updateBodyProfile(profileId, const UpdateBodyProfileRequest(isDefault: true));
-  }
-
   Map<String, dynamic> _extractData(dynamic payload) {
     if (payload is Map<String, dynamic>) {
       final data = payload['data'];

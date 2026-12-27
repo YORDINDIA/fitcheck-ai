@@ -2,15 +2,14 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { Download, Eye } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { auditKeys, listAudit } from '@/features/audit/api/audit'
 import { normalizeError } from '@/shared/api/errors'
 import type { AdminAuditEventItem } from '@/shared/api/schemaTypes'
+import { useCsvExport } from '@/shared/hooks/useCsvExport'
 import { usePermission } from '@/shared/hooks/usePermission'
 import type { TableStateParams } from '@/shared/hooks/useTableState'
-import { downloadCsv, buildCsv } from '@/shared/lib/csv'
-import { formatDateTimeValue, toDate } from '@/shared/lib/formatters'
+import { formatDateTimeValue, toDate, truncate } from '@/shared/lib/formatters'
 import { pickString } from '@/shared/lib/json'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -36,17 +35,24 @@ export function auditActorEmail(row: AdminAuditEventItem): string | null {
   return pickString(row.actor, 'email') ?? row.actor_id ?? null
 }
 
-/** Distinct option lists derived from the current page (server-driven selects). */
-function distinctOptions(
+/**
+ * Filter options from the rows loaded so far. The active value is always one of
+ * them, so its select and chip stay readable when no row matches.
+ */
+function useSeenOptions(
   rows: AdminAuditEventItem[],
-  extract: (row: AdminAuditEventItem) => string | null,
+  active: string | undefined,
+  valueOf: (row: AdminAuditEventItem) => string | null | undefined,
+  labelOf: (value: string, row?: AdminAuditEventItem) => string = (value) => value,
 ): { value: string; label: string }[] {
-  const seen = new Map<string, string>()
+  const [seen] = useState(() => new Map<string, string>())
   for (const row of rows) {
-    const value = extract(row)
-    if (value && !seen.has(value)) seen.set(value, value)
+    const value = valueOf(row)
+    if (value) seen.set(value, labelOf(value, row))
   }
-  return [...seen.keys()].map((value) => ({ value, label: value }))
+  const options = [...seen].map(([value, label]) => ({ value, label }))
+  if (active && !seen.has(active)) options.push({ value: active, label: labelOf(active) })
+  return options
 }
 
 export function AuditPage() {
@@ -58,6 +64,7 @@ export function AuditPage() {
     queryKey: auditKeys.all,
     queryFn: (params: TableStateParams) => listAudit(params),
     filterKeys: ['actor_id', 'action', 'entity_type', 'from', 'to'],
+    localSearch: true,
   })
 
   // The backend has no free-text q param — q filters the current page
@@ -80,17 +87,18 @@ export function AuditPage() {
     })
   }, [table.data, q])
 
-  const actorOptions = useMemo(
-    () => distinctOptions(table.data, auditActorEmail),
-    [table.data],
+  const { filters } = table.tableState
+  const actorOptions = useSeenOptions(
+    table.data,
+    filters.actor_id,
+    (row) => row.actor_id,
+    (id, row) => pickString(row?.actor, 'email') ?? truncate(id, 9),
   )
-  const actionOptions = useMemo(
-    () => distinctOptions(table.data, (row) => row.action),
-    [table.data],
-  )
-  const entityTypeOptions = useMemo(
-    () => distinctOptions(table.data, (row) => row.entity_type),
-    [table.data],
+  const actionOptions = useSeenOptions(table.data, filters.action, (row) => row.action)
+  const entityTypeOptions = useSeenOptions(
+    table.data,
+    filters.entity_type,
+    (row) => row.entity_type,
   )
 
   const columns = useMemo<ColumnDef<AdminAuditEventItem>[]>(
@@ -173,10 +181,11 @@ export function AuditPage() {
     [t],
   )
 
-  function exportCsv(): void {
-    const rows = data
-    if (rows.length === 0) return
-    const csv = buildCsv(rows, [
+  const csvExport = useCsvExport<AdminAuditEventItem>({
+    rows: data,
+    filename: t('export.filename'),
+    toastMessage: t('export.toast', { count: data.length }),
+    columns: [
       {
         label: t('columns.createdAt'),
         value: (row) => toDate(row.created_at)?.toISOString() ?? '',
@@ -191,10 +200,8 @@ export function AuditPage() {
         label: t('payload.payload'),
         value: (row) => JSON.stringify(row.payload ?? {}),
       },
-    ])
-    downloadCsv(t('export.filename'), csv)
-    toast.success(t('export.toast', { count: rows.length }))
-  }
+    ],
+  })
 
   if (!can('audit.read')) {
     return (
@@ -280,7 +287,12 @@ export function AuditPage() {
         isFetching={table.query.isFetching}
         onReset={table.tableState.reset}
         actions={
-          <Button variant="outline" size="sm" onClick={exportCsv} disabled={data.length === 0}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={csvExport.exportCsv}
+            disabled={!csvExport.canExport}
+          >
             <Download aria-hidden="true" />
             {t('export.label')}
           </Button>

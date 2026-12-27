@@ -1,4 +1,4 @@
-"""Tests for WeatherService and WeatherOutfitRecommender.
+"""Tests for WeatherService.
 
 Every HTTP interaction goes through httpx.MockTransport (patched onto
 httpx.AsyncClient) - the suite's autouse fixture blocks all real network
@@ -13,7 +13,6 @@ import pytest
 from app.core.exceptions import WeatherServiceError
 from app.services.weather_service import (
     WeatherCondition,
-    WeatherOutfitRecommender,
     WeatherService,
     get_weather_service,
 )
@@ -531,85 +530,6 @@ class TestParseForecastResponse:
 
 
 # ---------------------------------------------------------------------------
-# WeatherOutfitRecommender
-# ---------------------------------------------------------------------------
-
-
-class TestGetRecommendations:
-    @pytest.mark.parametrize("category,layers", [
-        (WeatherCondition.HOT, 1),
-        (WeatherCondition.WARM, 1),
-        (WeatherCondition.MILD, 2),
-        (WeatherCondition.COOL, 2),
-        (WeatherCondition.COLD, 3),
-        (WeatherCondition.FREEZING, 4),
-    ])
-    def test_temp_category_recommendations(self, category, layers):
-        rec = WeatherOutfitRecommender.get_recommendations({
-            "temperature": 60,
-            "temp_category": category,
-            "weather_state": WeatherCondition.SUNNY,
-        })
-
-        assert rec["temp_category"] == category
-        assert rec["suggested_layers"] == layers
-        assert rec["preferred_categories"]
-        assert rec["notes"][0]
-        assert rec["color_suggestions"] == ["Any colors work well", "Light colors reflect heat"]
-
-    @pytest.mark.parametrize("state,expected_items", [
-        (WeatherCondition.RAINY, ["raincoat", "umbrella", "waterproof shoes", "boots"]),
-        (WeatherCondition.SNOWY, ["waterproof boots", "heavy coat", "gloves", "hat", "scarf"]),
-        (WeatherCondition.WINDY, ["windbreaker", "close-fitting clothes"]),
-        (WeatherCondition.STORMY, ["raincoat", "umbrella", "waterproof boots"]),
-    ])
-    def test_weather_state_recommendations(self, state, expected_items):
-        rec = WeatherOutfitRecommender.get_recommendations({
-            "temperature": 60,
-            "temp_category": WeatherCondition.MILD,
-            "weather_state": state,
-        })
-
-        assert rec["additional_items"] == expected_items
-        assert rec["items_to_avoid"]
-        assert rec["notes"][1]
-
-    def test_unknown_category_and_state_fall_back_to_defaults(self):
-        rec = WeatherOutfitRecommender.get_recommendations({
-            "temperature": 60,
-            "temp_category": "tropical",
-            "weather_state": "monsoon",
-        })
-
-        assert rec["temp_category"] == "tropical"
-        assert rec["weather_state"] == "monsoon"
-        assert rec["suggested_layers"] == 2  # MILD fallback
-        assert rec["additional_items"] == []  # no weather rec for unknown state
-        assert rec["items_to_avoid"] == []
-        assert rec["color_suggestions"] == ["Earth tones for cloudy days"]
-
-    def test_missing_fields_use_defaults(self):
-        rec = WeatherOutfitRecommender.get_recommendations({})
-
-        assert rec["temp_category"] == WeatherCondition.MILD
-        assert rec["weather_state"] == WeatherCondition.SUNNY
-        assert rec["temperature"] is None
-        assert rec["suggested_layers"] == 2
-
-
-class TestColorSuggestions:
-    @pytest.mark.parametrize("state,expected", [
-        (WeatherCondition.RAINY, ["Dark colors to hide rain spots", "Bright colors for visibility"]),
-        (WeatherCondition.SNOWY, ["Bright colors to stand out against snow", "Red for visibility"]),
-        (WeatherCondition.SUNNY, ["Any colors work well", "Light colors reflect heat"]),
-        (WeatherCondition.CLOUDY, ["Earth tones for cloudy days"]),
-        ("mystery", ["Earth tones for cloudy days"]),
-    ])
-    def test_color_suggestions(self, state, expected):
-        assert WeatherOutfitRecommender._get_color_suggestions(state) == expected
-
-
-# ---------------------------------------------------------------------------
 # singleton factory
 # ---------------------------------------------------------------------------
 
@@ -651,5 +571,3 @@ async def test_weather_classification_respects_units(
     assert weather["feels_like"] == feels_like
     assert weather["temp_category"] == WeatherCondition.WARM
     assert weather["weather_state"] == WeatherCondition.CLOUDY
-    recommendations = WeatherOutfitRecommender.get_recommendations(weather)
-    assert recommendations["suggested_layers"] == 1

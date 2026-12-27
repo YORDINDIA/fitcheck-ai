@@ -8,6 +8,7 @@ Follows the house convention: call route functions directly with a fake
 Supabase client (bypasses auth), pass ``user_email`` explicitly where the
 handler depends on it, and assert the ``result["data"]`` envelope.
 """
+import asyncio
 from types import SimpleNamespace
 from typing import Any, Dict, List
 from unittest.mock import Mock
@@ -54,6 +55,12 @@ class _NoRowDB:
         return self
 
     def eq(self, *_a, **_k) -> "_NoRowDB":
+        return self
+
+    def order(self, *_a, **_k) -> "_NoRowDB":
+        return self
+
+    def limit(self, *_a, **_k) -> "_NoRowDB":
         return self
 
     def maybe_single(self) -> "_NoRowDB":
@@ -168,6 +175,19 @@ async def test_connect_updates_an_existing_connection():
     assert payload["email"] == "new@example.com"
     assert payload["auth_code"] == "new-code"
     assert payload["is_active"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ids", [("conn-1", "conn-2"), ("conn-2", "conn-1")])
+async def test_connect_settles_on_the_same_row_of_two_made_at_once(ids):
+    rows = [{**_connection(row_id), "created_at": "2026-01-01T00:00:00"} for row_id in ids]
+    result = await calendar_module.connect_calendar(
+        CalendarConnectRequest(provider="google", auth_code="new-code"),
+        user_id=USER_ID,
+        user_email="new@example.com",
+        db=FakeDB(rows={"calendar_connections": rows}),
+    )
+    assert result["data"]["id"] == "conn-1"
 
 
 @pytest.mark.asyncio
@@ -698,7 +718,12 @@ async def test_update_event_applies_only_provided_fields():
 
 @pytest.mark.asyncio
 async def test_update_event_persists_every_supported_field():
-    db = FakeDB(rows={"calendar_events": [_event("e-1")]})
+    db = FakeDB(
+        rows={
+            "calendar_events": [_event("e-1")],
+            "outfits": [{"id": "outfit-7", "user_id": USER_ID, "name": "Smart"}],
+        }
+    )
 
     result = await calendar_module.update_calendar_event(
         "e-1",
@@ -872,6 +897,116 @@ async def test_assign_outfit_rejects_foreign_or_bogus_outfit():
                 user_id=USER_ID,
                 db=db,
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("calendar_id", ["foreign", "missing"])
+async def test_create_event_rejects_a_calendar_the_user_does_not_own(calendar_id):
+    """The service client bypasses RLS, and an unknown id fails the foreign key."""
+    db = FakeDB(rows={"calendar_connections": [_connection("foreign", user_id="other-user")]})
+
+    with pytest.raises(NotFoundError) as exc:
+        await calendar_module.create_calendar_event(
+            CreateEventRequest(
+                title="Gala",
+                start_time="2026-01-03T10:00:00",
+                end_time="2026-01-03T12:00:00",
+                calendar_id=calendar_id,
+            ),
+            user_id=USER_ID,
+            db=db,
+        )
+
+    assert exc.value.status_code == 404
+    assert db.inserts == []
+
+
+FOREIGN_OUTFIT = {"id": "outfit-foreign", "user_id": "other-user", "name": "Theirs"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outfit_id", ["outfit-foreign", "outfit-missing"])
+async def test_create_and_update_reject_an_outfit_the_user_does_not_own(outfit_id):
+    db = FakeDB(rows={"calendar_events": [_event("e-1")], "outfits": [FOREIGN_OUTFIT]})
+
+    with pytest.raises(OutfitNotFoundError):
+        await calendar_module.create_calendar_event(
+            CreateEventRequest(
+                title="Gala",
+                start_time="2026-01-03T10:00:00",
+                end_time="2026-01-03T12:00:00",
+                outfit_id=outfit_id,
+            ),
+            user_id=USER_ID,
+            db=db,
+        )
+    with pytest.raises(OutfitNotFoundError):
+        await calendar_module.update_calendar_event(
+            "e-1", UpdateEventRequest(outfit_id=outfit_id), user_id=USER_ID, db=db
+        )
+
+    assert db.ops_on("calendar_events") == []
+
+
+@pytest.mark.asyncio
+async def test_update_keeps_accepting_the_outfit_already_on_the_event():
+    """Shipped clients resend the whole event; the stored outfit is not re-checked."""
+    db = FakeDB(
+        rows={"calendar_events": [_event("e-1", outfit_id="outfit-old")], "outfits": []}
+    )
+
+    result = await calendar_module.update_calendar_event(
+        "e-1",
+        UpdateEventRequest(title="New title", outfit_id="outfit-old"),
+        user_id=USER_ID,
+        db=db,
+    )
+
+    assert result["data"]["event"]["title"] == "New title"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_connects_store_one_connection():
+    db = FakeDB(rows={"calendar_connections": []})
+
+    await asyncio.gather(
+        *(
+            calendar_module.connect_calendar(
+                CalendarConnectRequest(provider="google"),
+                user_id=USER_ID,
+                user_email="wardrobe@example.com",
+                db=db,
+            )
+            for _ in range(8)
+        )
+    )
+
+    assert len(db.rows["calendar_connections"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_connect_with_existing_duplicates_reuses_the_oldest_row():
+    """postgrest answers ``maybe_single()`` with an error when two rows match,
+    so duplicates from an old race broke every later connect."""
+    db = FakeDB(
+        rows={
+            "calendar_connections": [
+                _connection("newer", created_at="2026-02-01T00:00:00+00:00", is_active=False),
+                _connection("older", is_active=False),
+            ]
+        }
+    )
+
+    result = await calendar_module.connect_calendar(
+        CalendarConnectRequest(provider="google"),
+        user_id=USER_ID,
+        user_email="wardrobe@example.com",
+        db=db,
+    )
+
+    assert result["data"]["id"] == "older"
+    assert ("calendar_connections", "created_at", False, False) in db.orders
+    assert len(db.rows["calendar_connections"]) == 2
 
 
 @pytest.mark.asyncio

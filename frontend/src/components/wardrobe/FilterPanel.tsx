@@ -4,16 +4,16 @@
  * Reusable filter panel for wardrobe items.
  * Features:
  * - Search by name or tags
- * - Filter by category, color, condition
+ * - Filter by color, condition, use case (the page's chips own the category)
  * - Favorite toggle
  * - Sort options
  * - Active filter display with clear option
- * - Bottom sheet on mobile, inline on desktop
+ * - One row: the selects are inline from xl, in a bottom sheet below it
  *
  * @see https://docs.fitcheck.ai/features/wardrobe/filtering
  */
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { X, Grid3x3, List, SortAsc, SortDesc, SlidersHorizontal, Heart } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { SearchBar } from '@/components/ui/search-bar'
@@ -67,17 +67,6 @@ interface FilterPanelProps {
 
 // `value` is the canonical stored enum and never changes; `labelKey` is what
 // the user reads. Resolved at render, not here, so a language switch repaints.
-const CATEGORIES: { value: Category | 'all'; labelKey: string }[] = [
-  { value: 'all', labelKey: 'filters.allCategories' },
-  { value: 'tops', labelKey: 'taxonomy.category.tops' },
-  { value: 'bottoms', labelKey: 'taxonomy.category.bottoms' },
-  { value: 'shoes', labelKey: 'taxonomy.category.shoes' },
-  { value: 'accessories', labelKey: 'taxonomy.category.accessories' },
-  { value: 'outerwear', labelKey: 'taxonomy.category.outerwear' },
-  { value: 'swimwear', labelKey: 'taxonomy.category.swimwear' },
-  { value: 'activewear', labelKey: 'taxonomy.category.activewear' },
-]
-
 const CONDITIONS: { value: Condition | 'all'; labelKey: string }[] = [
   { value: 'all', labelKey: 'filters.allConditions' },
   { value: 'clean', labelKey: 'taxonomy.condition.clean' },
@@ -114,6 +103,13 @@ const COMMON_COLORS: { value: string; color: string | null }[] = [
   { value: 'Tan', color: '#D2B48C' },
 ]
 
+/**
+ * Four of these and the buttons share one row with the search from xl. A filter
+ * that is off shows its name: "All …" is cut to the same word in some languages.
+ * They grow a little for the longer names, such as German and Finnish ones.
+ */
+const INLINE_SELECT = 'w-auto min-w-[8.5rem] max-w-40 2xl:w-44 2xl:max-w-none'
+
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -130,23 +126,23 @@ export function FilterPanel({
   const [isOpen, setIsOpen] = useState(false)
   const [customUseCase, setCustomUseCase] = useState('')
 
-  const hasActiveFilters =
-    filters.category !== 'all' ||
-    filters.color !== '' ||
-    filters.occasion !== '' ||
-    filters.condition !== 'all' ||
-    filters.isFavorite ||
-    filters.search
+  const [isAddingUseCase, setIsAddingUseCase] = useState(false)
+  const customUseCaseRef = useRef<HTMLInputElement>(null)
+  const useCaseSelectRef = useRef<HTMLButtonElement>(null)
 
+  // Category and search are not counted: the chips and the field show them.
   const activeFilterCount = [
-    filters.category !== 'all',
     filters.color !== '',
     filters.occasion !== '',
     filters.condition !== 'all',
     filters.isFavorite,
   ].filter(Boolean).length
 
+  const useCaseOptions = [...DEFAULT_USE_CASES] as string[]
+  if (filters.occasion && !useCaseOptions.includes(filters.occasion)) useCaseOptions.push(filters.occasion)
+
   const setOccasionFilter = (value: string) => {
+    setIsAddingUseCase(false)
     onFilterChange('occasion', normalizeUseCase(value))
   }
 
@@ -157,12 +153,23 @@ export function FilterPanel({
     setCustomUseCase('')
   }
 
+  const closeCustomUseCase = () => {
+    setIsAddingUseCase(false)
+    setCustomUseCase('')
+    useCaseSelectRef.current?.focus()
+  }
+
+  /** With an empty field this only closes it. */
+  const submitInlineUseCase = () => {
+    addCustomUseCase()
+    closeCustomUseCase()
+  }
+
   return (
-    <div className="mb-4 rounded-md border border-border bg-surface-soft p-3 md:mb-6 md:p-4">
-      {/* Always visible: Search + Filter toggle (mobile) */}
-      <div className="flex flex-wrap items-center gap-2 md:gap-4">
+    <div className="mb-3">
+      <div className="flex items-center gap-2">
         {/* Search */}
-        <div className="min-w-0 flex-[1_1_0%] md:flex-[1_1_18rem]">
+        <div className="min-w-0 flex-1">
           <SearchBar
             placeholder={t('filters.searchPlaceholder')}
             value={filters.search}
@@ -171,16 +178,14 @@ export function FilterPanel({
           />
         </div>
 
-        {/* Mobile filter bottom sheet */}
-        <div className="md:hidden">
+        <div className="xl:hidden">
           <BottomSheet open={isOpen} onOpenChange={setIsOpen}>
             <BottomSheetTrigger asChild>
               <Button
                 variant="outline"
                 size="icon"
                 // h-12 (48px) matches the search pill beside it; size="icon"
-                // alone is h-11 (44px) and read as the small control in the
-                // row. The wrapper is md:hidden, so desktop is unaffected.
+                // alone is h-11 (44px) and read as the small control in the row.
                 className="relative h-12 w-12 shrink-0"
                 aria-label={
                   activeFilterCount > 0
@@ -199,7 +204,7 @@ export function FilterPanel({
             <BottomSheetContent
               height="large"
               footer={
-                <BottomSheetFooter>
+                <BottomSheetFooter className="flex-row">
                   <Button variant="outline" onClick={onResetFilters} className="flex-1">
                     {t('filters.clearAll')}
                   </Button>
@@ -217,26 +222,6 @@ export function FilterPanel({
               </BottomSheetHeader>
 
               <div className="py-4 space-y-6">
-                {/* Category Section */}
-                <div className="space-y-2">
-                  <label htmlFor="filter-category-mobile" className="text-sm font-medium text-foreground">{t('filters.category')}</label>
-                  <Select
-                    value={filters.category}
-                    onValueChange={(value) => onFilterChange('category', value as ItemFilters['category'])}
-                  >
-                    <SelectTrigger id="filter-category-mobile" className="w-full">
-                      <SelectValue placeholder={t('filters.category')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {CATEGORIES.map((cat) => (
-                        <SelectItem key={cat.value} value={cat.value}>
-                          {t(cat.labelKey)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
                 {/* Color Section */}
                 <div className="space-y-3">
                   <span id="filter-color-label-mobile" className="text-sm font-medium text-foreground">{t('filters.color')}</span>
@@ -260,7 +245,7 @@ export function FilterPanel({
                             style={{ backgroundColor: c.color }}
                           />
                         )}
-                        <span>{colorLabel(t, c.value)}</span>
+                        <span>{c.value === 'all' ? t('filters.allColors') : colorLabel(t, c.value)}</span>
                       </button>
                     ))}
                   </div>
@@ -422,32 +407,14 @@ export function FilterPanel({
           </BottomSheet>
         </div>
 
-        {/* Desktop filters - always visible */}
-        <div className="hidden min-w-0 flex-[2_1_36rem] flex-wrap items-center gap-2 md:flex">
-          {/* Category filter */}
-          <Select
-            value={filters.category}
-            onValueChange={(value) => onFilterChange('category', value as ItemFilters['category'])}
-          >
-            <SelectTrigger className="w-[160px] lg:w-[180px]">
-              <SelectValue placeholder={t('filters.category')} />
-            </SelectTrigger>
-            <SelectContent>
-              {CATEGORIES.map((cat) => (
-                <SelectItem key={cat.value} value={cat.value}>
-                  {t(cat.labelKey)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
+        <div className="hidden items-center gap-2 xl:flex">
           {/* Color filter */}
           <Select
             value={filters.color || 'all'}
             onValueChange={(value) => onFilterChange('color', value === 'all' ? '' : value)}
           >
-            <SelectTrigger className="w-[160px] lg:w-[180px]">
-              <SelectValue placeholder={t('filters.color')} />
+            <SelectTrigger className={INLINE_SELECT} aria-label={t('filters.color')}>
+              <SelectValue>{filters.color ? undefined : t('filters.color')}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {COMMON_COLORS.map((c) => (
@@ -459,7 +426,7 @@ export function FilterPanel({
                         style={{ backgroundColor: c.color }}
                       />
                     )}
-                    <span>{colorLabel(t, c.value)}</span>
+                    <span>{c.value === 'all' ? t('filters.allColors') : colorLabel(t, c.value)}</span>
                   </div>
                 </SelectItem>
               ))}
@@ -471,8 +438,8 @@ export function FilterPanel({
             value={filters.condition}
             onValueChange={(value) => onFilterChange('condition', value as ItemFilters['condition'])}
           >
-            <SelectTrigger className="w-[160px] lg:w-[180px]">
-              <SelectValue placeholder={t('filters.condition')} />
+            <SelectTrigger className={INLINE_SELECT} aria-label={t('filters.condition')}>
+              <SelectValue>{filters.condition === 'all' ? t('filters.condition') : undefined}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {CONDITIONS.map((cond) => (
@@ -483,13 +450,41 @@ export function FilterPanel({
             </SelectContent>
           </Select>
 
+          {/* Use case filter */}
+          <Select
+            value={isAddingUseCase ? 'custom' : filters.occasion || 'all'}
+            onValueChange={(value) => {
+              if (value === 'custom') setIsAddingUseCase(true)
+              else setOccasionFilter(value === 'all' ? '' : value)
+            }}
+          >
+            <SelectTrigger ref={useCaseSelectRef} className={INLINE_SELECT} aria-label={t('filters.useCase')}>
+              <SelectValue>{filters.occasion || isAddingUseCase ? undefined : t('filters.useCase')}</SelectValue>
+            </SelectTrigger>
+            <SelectContent
+              onCloseAutoFocus={(event) => {
+                if (!customUseCaseRef.current) return
+                event.preventDefault()
+                customUseCaseRef.current.focus()
+              }}
+            >
+              <SelectItem value="all">{t('filters.allUseCases')}</SelectItem>
+              {useCaseOptions.map((useCase) => (
+                <SelectItem key={useCase} value={useCase}>
+                  {describeUseCase(t, useCase, formattingLocale)}
+                </SelectItem>
+              ))}
+              <SelectItem value="custom">{t('filters.customUseCasePlaceholder')}</SelectItem>
+            </SelectContent>
+          </Select>
+
           {/* Sort */}
           <div className="flex items-center gap-2">
             <Select
               value={sort.sortBy}
               onValueChange={(value) => onSortChange('sortBy', value as SortOptions['sortBy'])}
             >
-              <SelectTrigger className="w-[160px] lg:w-[180px]">
+              <SelectTrigger className={INLINE_SELECT} aria-label={t('filters.sortBy')}>
                 <SelectValue placeholder={t('filters.sortBy')} />
               </SelectTrigger>
               <SelectContent>
@@ -515,7 +510,9 @@ export function FilterPanel({
             </Button>
           </div>
 
-          {/* Favorites (parity with mobile sheet) */}
+        </div>
+
+        <div className="hidden items-center gap-2 md:flex">
           <Button
             type="button"
             variant={filters.isFavorite ? 'default' : 'outline'}
@@ -552,77 +549,47 @@ export function FilterPanel({
         </div>
       </div>
 
-      <div className="hidden md:block mt-3 pt-3 border-t border-border">
-        <span id="filter-usecase-label-desktop" className="text-sm font-medium text-foreground">{t('filters.useCase')}</span>
-        <div role="group" aria-labelledby="filter-usecase-label-desktop" className="mt-2 flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant={filters.occasion === '' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setOccasionFilter('')}
-          >
-            All
+      {isAddingUseCase && (
+        <div
+          className="mt-2 hidden justify-end gap-2 xl:flex"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') closeCustomUseCase()
+          }}
+        >
+          <label htmlFor="wardrobe-custom-use-case-inline" className="sr-only">{t('filters.customUseCase')}</label>
+          <Input
+            ref={customUseCaseRef}
+            id="wardrobe-custom-use-case-inline"
+            name="custom_use_case"
+            autoComplete="off"
+            className="w-56"
+            placeholder={t('filters.customUseCasePlaceholder')}
+            value={customUseCase}
+            onChange={(e) => setCustomUseCase(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              submitInlineUseCase()
+            }}
+          />
+          <Button type="button" variant="outline" onClick={submitInlineUseCase}>
+            {customUseCase.trim() ? 'Add' : t('common.cancel')}
           </Button>
-          {DEFAULT_USE_CASES.map((useCase) => (
-            <Button
-              key={useCase}
-              type="button"
-              variant={filters.occasion === useCase ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setOccasionFilter(useCase)}
-            >
-              {describeUseCase(t, useCase, formattingLocale)}
-            </Button>
-          ))}
-          <div className="flex items-center gap-2">
-            <label htmlFor="wardrobe-custom-use-case-mobile" className="sr-only">{t('filters.customUseCase')}</label>
-            <Input
-              id="wardrobe-custom-use-case-mobile"
-              name="custom_use_case"
-              autoComplete="off"
-              className="h-9 w-[180px]"
-              placeholder={t('filters.customUseCasePlaceholder')}
-              value={customUseCase}
-              onChange={(e) => setCustomUseCase(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  addCustomUseCase()
-                }
-              }}
-            />
-            <Button type="button" variant="outline" size="sm" onClick={addCustomUseCase}>
-              Add
-            </Button>
-          </div>
         </div>
-      </div>
+      )}
 
       {/* Active filters */}
-      {hasActiveFilters && (
-        <div className="flex items-center gap-2 mt-3 pt-3 border-t border-border overflow-x-auto scrollbar-hide">
+      {activeFilterCount > 0 && (
+        <div className="mt-2 flex items-center gap-2 overflow-x-auto scrollbar-hide">
           <span className="text-sm text-muted-foreground shrink-0">{t('filters.active')}</span>
           <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide">
-            {filters.category !== 'all' && (
-              <Badge variant="secondary" className="gap-1 shrink-0">
-                {t(CATEGORIES.find((c) => c.value === filters.category)?.labelKey ?? 'filters.category')}
-                <button
-                  type="button"
-                  onClick={() => onFilterChange('category', 'all')}
-                  aria-label={t('filters.removeCategory')}
-                  className="hover:text-foreground touch-target flex items-center justify-center"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </Badge>
-            )}
             {filters.color && (
               <Badge variant="secondary" className="gap-1 shrink-0">
                 <span
                   className="w-3 h-3 rounded-full border border-border/50"
                   style={{ backgroundColor: COMMON_COLORS.find((c) => c.value === filters.color)?.color || undefined }}
                 />
-                {filters.color}
+                {colorLabel(t, filters.color)}
                 <button
                   type="button"
                   onClick={() => onFilterChange('color', '')}

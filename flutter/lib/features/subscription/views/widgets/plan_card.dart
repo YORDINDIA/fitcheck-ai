@@ -165,7 +165,8 @@ class PlanOptions extends StatelessWidget {
           onTap: enabled ? () => onSelect(o.id) : null,
           semanticLabel:
               '${o.title}, ${o.price} ${o.period == '/year' ? 'a year' : 'a month'}. '
-              '${o.features.join(', ')}.${selected ? ' Selected.' : ''}',
+              '${o.features.join(', ')}.',
+          selected: selected,
           child: const SizedBox.expand(),
         ),
         if (selected)

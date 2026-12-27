@@ -21,7 +21,44 @@ function expectNoDocumentOverflow(page: Page) {
     .toBe(true)
 }
 
+/** Labels of tabs that are hidden or stick out of the page or of their own tab strip. */
+function clippedTabs(page: Page): Promise<string[]> {
+  // Not getByRole: it leaves out hidden tabs.
+  return page.locator('[role="tab"]').evaluateAll((tabs) =>
+    tabs
+      .filter((tab) => {
+        const box = tab.getBoundingClientRect()
+        const strip = tab.closest('[role="tablist"]')!.getBoundingClientRect()
+        return (
+          !tab.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
+          box.left < strip.left - 1 ||
+          box.right > Math.min(strip.right, window.innerWidth) + 1 ||
+          box.bottom > strip.bottom + 1
+        )
+      })
+      .map((tab) => tab.textContent ?? ''),
+  )
+}
+
 test.describe('mobile shell', () => {
+  test('dashboard and user detail fit the page with every tab visible', async ({ page }) => {
+    await authedPage(page)
+
+    await page.goto('/dashboard')
+    await expect(page.getByRole('tab', { name: 'Most referrals' })).toBeAttached()
+    await expect(page.locator('#section-funnel')).toContainText('100%')
+    await expectNoDocumentOverflow(page)
+    expect(await clippedTabs(page)).toEqual([])
+
+    await page.goto('/users/user_1')
+    await expect(page.getByRole('link', { name: 'Back', exact: true })).toBeVisible()
+    await page.locator('#section-billing').scrollIntoViewIfNeeded()
+    await expect(page.getByText('ABCD-0001')).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Tickets' })).toBeAttached()
+    await expectNoDocumentOverflow(page)
+    expect(await clippedTabs(page)).toEqual([])
+  })
+
   test('signs in and renders the dashboard without page overflow', async ({ page }) => {
     await mockApi(page)
     await page.goto('/login')

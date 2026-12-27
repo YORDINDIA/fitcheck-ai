@@ -7,20 +7,19 @@
     "freetext": "Model output or user input. Cannot go in an ARB at all. Needs runtime translation or must be stored canonically and localized at read time."
   },
   "totals": {
-    "strings": 46,
+    "strings": 45,
     "by_source": {
       "recommendations.py": 15,
       "astrology_service.py": 12,
       "gift_artwork_service.py": 8,
       "photoshoot_service.py": 6,
       "item_extraction_agent.py": 3,
-      "models/gift.py": 1,
-      "services/ai_service.py": 1
+      "models/gift.py": 1
     },
     "by_kind": {
       "prose": 22,
       "label": 12,
-      "template": 9,
+      "template": 8,
       "freetext": 3
     },
     "freetext_un_arb_able": 3,
@@ -478,16 +477,6 @@
       "rendered_by": null,
       "client_localized": false,
       "notes": "image_description on SyncExtractionResponse (models/ai.py). Parsed into the Flutter model as imageDescription but no widget reads it today, so it is carried, not shown. Same ARB constraint as the other freetext entries."
-    },
-    {
-      "source": "services/ai_service.py",
-      "location": "backend/app/services/ai_service.py:462-477",
-      "text": "excellent style match / good style compatibility / complementary {cand} for your {source} / matching colors",
-      "kind": "template",
-      "reached_by_client": false,
-      "rendered_by": null,
-      "client_localized": false,
-      "notes": "SmartMatcher._get_match_reasons. No route calls AIService.find_matching_items today (only generate_item_embedding is used), so this is dead-ish code. Listed so it is not missed when someone wires it up: it would emit English reasons through the same reasons[] field the SHIPPED _score_match reasons use."
     }
   ]
 }

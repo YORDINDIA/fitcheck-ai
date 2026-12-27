@@ -1,5 +1,7 @@
 """Unit tests for the first-login profile field helper."""
 
+import pytest
+
 from app.services.profile_fields import (
     FULL_NAME_MAX_LENGTH,
     profile_fields_from_metadata,
@@ -49,3 +51,11 @@ def test_avatar_url_is_kept_whole():
     url = "https://cdn.example.com/avatars/" + "a" * 1000 + ".png"
     _, avatar = profile_fields_from_metadata({"picture": url})
     assert avatar == url
+
+
+@pytest.mark.parametrize("value", [{"url": "x"}, ["x"], 7, True, False, 0, [], {}])
+def test_metadata_that_is_not_text_is_skipped(value):
+    metadata = {"full_name": value, "avatar_url": value}
+    assert profile_fields_from_metadata(metadata) == ("", None)
+    fallback = {**metadata, "name": "Ada", "picture": "http://pic"}
+    assert profile_fields_from_metadata(fallback) == ("Ada", "http://pic")

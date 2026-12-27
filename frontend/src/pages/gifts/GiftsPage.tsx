@@ -50,7 +50,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { EmptyState } from '@/components/ui/empty-state'
 import { copyTextToClipboard } from '@/lib/clipboard'
-import { cn, formatUsd } from '@/lib/utils'
+import { addMonths, cn, formatUsd } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 
 type GiftMode = 'complimentary' | 'paid'
@@ -71,16 +71,6 @@ function newRequestId(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
     : `gift-${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
-
-function previewExpiry(): string {
-  const date = new Date()
-  const day = date.getDate()
-  date.setDate(1)
-  date.setMonth(date.getMonth() + 6)
-  const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()
-  date.setDate(Math.min(day, lastDay))
-  return date.toISOString()
 }
 
 function statusLabel(voucher: GiftVoucher): string {
@@ -252,7 +242,7 @@ export default function GiftsPage() {
       (editing || (mode === 'complimentary' ? freeRemaining > 0 : selected.paid_available)),
   )
 
-  const freeExpiry = useMemo(previewExpiry, [])
+  const freeExpiry = useMemo(() => addMonths(new Date(), 6).toISOString(), [])
 
   const loadData = useCallback(async () => {
     setIsLoading(true)

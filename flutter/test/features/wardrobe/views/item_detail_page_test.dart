@@ -59,8 +59,9 @@ void main() {
   /// Loads the closet list first, so the page has a cached copy to show.
   Future<FakeItemRepository> pumpDetail(
     WidgetTester tester,
-    Future<ItemModel> Function(String id) onGetItem,
-  ) async {
+    Future<ItemModel> Function(String id) onGetItem, {
+    Locale locale = const Locale('en'),
+  }) async {
     final repository = FakeItemRepository()..onGetItem = onGetItem;
     final container = ProviderContainer(
       retry: noRetry,
@@ -81,7 +82,7 @@ void main() {
           scaffoldMessengerKey: scaffoldMessengerKey,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          locale: const Locale('en'),
+          locale: locale,
           home: const MediaQuery(
             data: MediaQueryData(disableAnimations: true),
             child: ItemDetailPage(itemId: 'item-1'),
@@ -124,4 +125,26 @@ void main() {
     expect(find.text('item-1'), findsWidgets);
     expect(find.text('Retry'), findsOneWidget);
   });
+
+  for (final (locale, yesterday, lastWeek) in [
+    ('en', 'Yesterday', '1 week ago'),
+    ('hi', 'कल', '1 सप्ताह पहले'),
+  ]) {
+    testWidgets('relative dates are translated and pluralized ($locale)', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      await pumpDetail(
+        tester,
+        (id) async => item(id).copyWith(
+          createdAt: DateTime(now.year, now.month, now.day - 8),
+          lastWornAt: DateTime(now.year, now.month, now.day - 1),
+        ),
+        locale: Locale(locale),
+      );
+
+      await tester.scrollUntilVisible(find.text(lastWeek), 200);
+      expect(find.text(yesterday), findsOneWidget);
+    });
+  }
 }

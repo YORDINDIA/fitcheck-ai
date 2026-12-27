@@ -29,8 +29,6 @@ class CalendarMonth extends Notifier<DateTime> {
     if (month != state) state = month;
   }
 
-  void previous() => state = DateTime(state.year, state.month - 1);
-  void next() => state = DateTime(state.year, state.month + 1);
 }
 
 /// The day whose events the list shows.

@@ -209,8 +209,6 @@
   "common.termsOfService": "Όροι Χρήσης",
   "common.unsavedChanges": "Μη αποθηκευμένες αλλαγές — κάνε κλικ στο Αποθήκευση Ρυθμίσεων για εφαρμογή.",
   "dashboard.addFirstPhotos": "Πρόσθεσε τις πρώτες σου φωτογραφίες",
-  "dashboard.aiTools": "Εργαλεία AI",
-  "dashboard.createOutfit": "Δημιουργία συνόλου",
   "dashboard.emptySubtitle": "Ξεκίνα με μερικές φωτογραφίες ρούχων. Το AI εντοπίζει κάθε κομμάτι για να φτιάξεις σύνολα σήμερα.",
   "dashboard.howItWorks": "Πώς λειτουργεί",
   "dashboard.loadErrorBody": "Δεν μπορέσαμε να συνδεθούμε στον διακομιστή. Έλεγξε τη σύνδεση σου και δοκίμασε ξανά.",
@@ -331,7 +329,6 @@
   "filters.listView": "Προβολή λίστας",
   "filters.name": "Όνομα",
   "filters.quickFilters": "Γρήγορα φίλτρα",
-  "filters.removeCategory": "Αφαίρεση φίλτρου κατηγορίας",
   "filters.removeColor": "Αφαίρεση φίλτρου χρώματος",
   "filters.removeCondition": "Αφαίρεση φίλτρου κατάστασης",
   "filters.removeFavorites": "Αφαίρεση φίλτρου αγαπημένων",
@@ -842,5 +839,7 @@
   "welcome.styles": "Στυλ",
   "welcome.whatDoYouWearMost": "Τι φορείς περισσότερο;",
   "welcome.whoAreWeStyling": "Ποιον στυλάριζουμε;",
-  "welcome.whoDescription": "Ρυθμίζει το μοντέλο για δοκιμές και φωτογραφικά ντεπά. Μπορείς να το αλλάξεις στο προφίλ σου."
+  "welcome.whoDescription": "Ρυθμίζει το μοντέλο για δοκιμές και φωτογραφικά ντεπά. Μπορείς να το αλλάξεις στο προφίλ σου.",
+  "filters.allColors": "Όλα τα χρώματα",
+  "filters.allUseCases": "Όλες οι χρήσεις"
 }

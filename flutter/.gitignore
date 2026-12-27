@@ -56,3 +56,7 @@ app.*.map.json
 
 # Visual-regression diff output (master baselines are committed elsewhere)
 /test/visual/failures/
+
+# Localization classes, generated from lib/l10n/*.arb by `flutter pub get`
+# (`generate: true` in pubspec.yaml) and by `flutter gen-l10n`.
+/lib/l10n/generated/

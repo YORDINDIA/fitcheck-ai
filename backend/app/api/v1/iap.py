@@ -27,17 +27,10 @@ from app.services.apple_iap_service import AppleIAPService, AppleIAPSignatureErr
 from app.services.google_play_service import GooglePlayService, GooglePlayVerificationError
 from app.services.subscription_service import SubscriptionService
 from app.utils import maybe_single_data
-from app.utils.datetime_util import parse_utc_datetime, utcnow
+from app.utils.datetime_util import parse_utc_datetime, utcnow, utcnow_iso
+from app.utils.db import execute_with_reconnect, is_unique_violation
 
-
-def _is_unique_violation(error: Exception) -> bool:
-    """True when a postgrest error reports a unique-constraint violation (23505)."""
-    error_info = getattr(error, "json", lambda: {})() or {}
-    code = error_info.get("code") or getattr(error, "code", None)
-    if code == "23505":
-        return True
-    text = str(error).lower()
-    return "duplicate key" in text or "unique constraint" in text
+logger = get_context_logger(__name__)
 
 
 async def _sync_entitlement_claiming_identifier(
@@ -65,13 +58,12 @@ async def _sync_entitlement_claiming_identifier(
             **sync_kwargs,
         )
     except Exception as error:
-        if identifier and _is_unique_violation(error):
+        if identifier and is_unique_violation(error):
             raise ValidationError(
                 "This purchase has already been used on another account"
             ) from error
         raise
 
-logger = get_context_logger(__name__)
 
 router = APIRouter(prefix="/subscription", tags=["Subscription", "IAP"])
 
@@ -92,11 +84,6 @@ _WEBHOOK_STATUS_FAILED = "failed"
 # store handlers are quick.
 _WEBHOOK_LEASE_STALE_SECONDS = 5 * 60
 
-# Outcome of _claim_event: the caller must process the event.
-_CLAIM_CLAIMED = "claimed"
-# Outcome of _claim_event: duplicate; the caller must ack without processing.
-_CLAIM_ACKED = "acked"
-
 
 def _verified_renewal_info(data: Dict[str, Any]) -> Dict[str, Any]:
     """Verified ``signedRenewalInfo`` claims, or ``{}`` if absent/unverifiable.
@@ -116,8 +103,22 @@ def _verified_renewal_info(data: Dict[str, Any]) -> Dict[str, Any]:
         return {}
 
 
-async def _claim_event(db: Client, table: str, pk_column: str, pk_value: str, event_type: str) -> str:
-    """Claim a webhook event row for processing; returns _CLAIM_CLAIMED or _CLAIM_ACKED.
+def _is_settled(row: Optional[Dict[str, Any]]) -> bool:
+    """Whether a duplicate delivery may be acknowledged without processing."""
+    if not row or row.get("status") == _WEBHOOK_STATUS_PROCESSED:
+        return True
+    started_at = parse_utc_datetime(row.get("processing_started_at"))
+    return (
+        row.get("status") == _WEBHOOK_STATUS_PROCESSING
+        and started_at is not None
+        and started_at > utcnow() - timedelta(seconds=_WEBHOOK_LEASE_STALE_SECONDS)
+    )
+
+
+async def _claim_event(
+    db: Client, table: str, pk_column: str, pk_value: str, event_type: str
+) -> Optional[str]:
+    """Claim a webhook event row; returns the lease, or None for a duplicate to ack.
 
     Mirrors stripe_webhook_events: the primary key is the store's own event
     ID so retried deliveries collapse onto one row. A duplicate is NOT acked
@@ -126,17 +127,18 @@ async def _claim_event(db: Client, table: str, pk_column: str, pk_value: str, ev
     ``processing`` row whose lease is stale (> 5 minutes, i.e. a worker died
     mid-handling) — is reclaimed with a compare-and-swap on
     ``processing_started_at`` so the store retry actually reprocesses it
-    instead of being acknowledged forever.
+    instead of being acknowledged forever. The lease is that timestamp;
+    ``_finish_event`` needs it.
 
     All ledger reads/writes go through ``execute_with_reconnect`` so a
     concurrent service-client rebuild (retired transport) retries on the
     fresh client instead of 500ing the webhook.
     """
-    from app.utils.db import execute_with_reconnect
+    lease = utcnow_iso()
 
     def _insert(d: Client):
         return iap_service.insert_webhook_event(
-            d, table, pk_column, pk_value, event_type, _WEBHOOK_STATUS_PROCESSING
+            d, table, pk_column, pk_value, event_type, _WEBHOOK_STATUS_PROCESSING, lease
         )
 
     try:
@@ -152,128 +154,79 @@ async def _claim_event(db: Client, table: str, pk_column: str, pk_value: str, ev
             # 500 so the store redelivers instead. Same contract as the
             # append-only audit writes (see app/services/audit_service.py).
             # Residual: a redelivery landing inside the 5-minute lease still
-            # ACKs; an ownership token (CAS on insert) is the durable fix.
+            # ACKs.
             max_retries=0,
         )
-        return _CLAIM_CLAIMED
+        return lease
     except Exception as exc:
-        if "duplicate" not in str(exc).lower() and "unique" not in str(exc).lower():
+        if not is_unique_violation(exc):
             # execute_with_reconnect already retried connection-class errors
             # (including a retired-transport closed-client race) on the fresh
             # client; anything reaching here is a real failure.
             raise HTTPException(status_code=500, detail="Failed to record webhook event") from exc
 
-    # Duplicate: inspect the existing row before deciding.
     def _select(d: Client):
         return iap_service.select_webhook_event(d, table, pk_column, pk_value)
 
-    try:
-        existing = await execute_with_reconnect(
-            _select, db, extra={"operation": "iap_claim_select", "table": table}
-        )
-    except Exception:
-        # Cannot inspect the ledger (missing table / dead connection). A
-        # ack here would be final for rows that still need processing: a
-        # failed/stale-processing event depends on THIS delivery to reclaim
-        # and retry it, so acknowledging a read failure would suppress the
-        # store's redelivery and strand the event forever. Raise 500 so the
-        # store retries; a truly duplicate PROCESSED event is cheap to
-        # re-acknowledge on the next delivery.
-        logger.warning(
-            "Could not inspect duplicate webhook event; returning 500 so the "
-            "store retries",
-            extra={"table": table, "pk": pk_value},
-        )
-        raise HTTPException(status_code=500, detail="Failed to inspect webhook event") from None
-    row = maybe_single_data(existing)
-    if not row:
-        return _CLAIM_ACKED
+    # Two rounds: a lost compare-and-swap means another worker changed the row
+    # in between, so look once more before deciding.
+    for _ in range(2):
+        try:
+            existing = await execute_with_reconnect(
+                _select, db, extra={"operation": "iap_claim_select", "table": table}
+            )
+        except Exception:
+            # An ack here would be final for a failed/stale event, which
+            # depends on THIS delivery to be retried. Raise 500 so the store
+            # redelivers; a truly processed duplicate is cheap to re-ack.
+            logger.warning(
+                "Could not inspect duplicate webhook event; returning 500 so the "
+                "store retries",
+                extra={"table": table, "pk": pk_value},
+            )
+            raise HTTPException(status_code=500, detail="Failed to inspect webhook event") from None
+        row = maybe_single_data(existing)
+        if _is_settled(row):
+            return None
 
-    status = row.get("status")
-    if status == _WEBHOOK_STATUS_PROCESSED:
-        return _CLAIM_ACKED
-    started_at = parse_utc_datetime(row.get("processing_started_at"))
-    if (
-        status == _WEBHOOK_STATUS_PROCESSING
-        and started_at is not None
-        and started_at > utcnow() - timedelta(seconds=_WEBHOOK_LEASE_STALE_SECONDS)
-    ):
-        # A live worker holds the lease; this delivery is a duplicate.
-        return _CLAIM_ACKED
-
-    # failed, pending, or stale-processing: reclaim with a CAS on the lease.
-    previous_started = row.get("processing_started_at")
-    attempts = int(row.get("attempts") or 0) + 1
-
-    def _claim(d: Client):
-        return iap_service.claim_webhook_event(
-            d, table, pk_column, pk_value, _WEBHOOK_STATUS_PROCESSING, previous_started, attempts
-        )
-
-    claim = await execute_with_reconnect(
-        _claim, db, extra={"operation": "iap_claim_reclaim", "table": table},
-        # Non-idempotent CAS write (same contract as the insert above): a
-        # commit-then-lost-response retry matches zero rows, so the helper
-        # must not retry it into an automatic ACK of an unprocessed event.
-        max_retries=0,
-    )
-    claim_data = getattr(claim, "data", None)
-    if claim_data is not None and not claim_data:
-        # Lost the CAS race — verify before ACKing. Re-read the row: only a
-        # live lease (another worker won) or an already-PROCESSED row is an
-        # ACK. A still-claimable row (failed/pending/stale) gets one fresh
-        # CAS with the current predicate instead of being acknowledged
-        # forever; a second miss is a real failure, so 500 for redelivery.
-        # Residual (same as the insert path): a redelivery of our own
-        # commit-then-lost-response claim lands inside the 5-minute lease and
-        # still ACKs; an ownership token is the durable fix.
-        reread = await execute_with_reconnect(
-            _select, db, extra={"operation": "iap_claim_reread", "table": table}
-        )
-        current = maybe_single_data(reread)
-        if current is None:
-            return _CLAIM_ACKED
-        current_status = current.get("status")
-        if current_status == _WEBHOOK_STATUS_PROCESSED:
-            return _CLAIM_ACKED
-        current_started = parse_utc_datetime(current.get("processing_started_at"))
-        if (
-            current_status == _WEBHOOK_STATUS_PROCESSING
-            and current_started is not None
-            and current_started > utcnow() - timedelta(seconds=_WEBHOOK_LEASE_STALE_SECONDS)
-        ):
-            return _CLAIM_ACKED
-        fresh_started = current.get("processing_started_at")
-        fresh_attempts = int(current.get("attempts") or 0) + 1
-
-        def _reclaim(d: Client):
-            return iap_service.reclaim_webhook_event(
-                d, table, pk_column, pk_value, _WEBHOOK_STATUS_PROCESSING, fresh_started, fresh_attempts
+        def _claim(d: Client):
+            return iap_service.claim_webhook_event(
+                d,
+                table,
+                pk_column,
+                pk_value,
+                _WEBHOOK_STATUS_PROCESSING,
+                lease,
+                row.get("processing_started_at"),
+                int(row.get("attempts") or 0) + 1,
             )
 
-        retry = await execute_with_reconnect(
-            _reclaim, db, extra={"operation": "iap_claim_reclaim_retry", "table": table},
+        claim = await execute_with_reconnect(
+            _claim, db, extra={"operation": "iap_claim_reclaim", "table": table},
+            # Not replay-safe, same contract as the insert above.
             max_retries=0,
         )
-        retry_data = getattr(retry, "data", None)
-        if retry_data is not None and not retry_data:
-            raise HTTPException(status_code=500, detail="Failed to reclaim webhook event")
-        logger.info(
-            "Reprocessing previously failed/stale webhook event (after CAS race)",
-            extra={"table": table, "pk": pk_value, "previous_status": current_status},
-        )
-        return _CLAIM_CLAIMED
-    logger.info(
-        "Reprocessing previously failed/stale webhook event",
-        extra={"table": table, "pk": pk_value, "previous_status": status},
-    )
-    return _CLAIM_CLAIMED
+        if claim.data:
+            logger.info(
+                "Reprocessing previously failed/stale webhook event",
+                extra={"table": table, "pk": pk_value, "previous_status": row.get("status")},
+            )
+            return lease
+    raise HTTPException(status_code=500, detail="Failed to reclaim webhook event")
 
 
-async def _finish_event(db: Client, table: str, pk_column: str, pk_value: str, status: str, error: Optional[str] = None) -> None:
+async def _finish_event(
+    db: Client,
+    table: str,
+    pk_column: str,
+    pk_value: str,
+    lease: str,
+    status: str,
+    error: Optional[str] = None,
+) -> None:
     try:
         await iap_service.mark_webhook_event_status(
-            db, table, pk_column, pk_value, status, _WEBHOOK_STATUS_PROCESSED, error
+            db, table, pk_column, pk_value, lease, status, _WEBHOOK_STATUS_PROCESSED, error
         )
     except Exception:
         logger.error("Failed to update webhook event ledger", extra={"table": table, "pk": pk_value})
@@ -557,7 +510,7 @@ async def apple_notifications(request: Request, db: Client = Depends(get_db)):
         logger.warning("Rejected App Store notification with bad signature", extra={"error": str(exc)})
         return {"received": True}
 
-    notification_id = notification.get("notificationId")
+    notification_id = notification.get("notificationUUID") or notification.get("notificationId")
     notification_type = notification.get("notificationType", "UNKNOWN")
     # The subtype is what distinguishes an UPGRADE from a DOWNGRADE on
     # DID_CHANGE_RENEWAL_PREF, and the environment tells Sandbox (our testing
@@ -565,7 +518,7 @@ async def apple_notifications(request: Request, db: Client = Depends(get_db)):
     notification_subtype = notification.get("subtype")
     notification_env = (notification.get("data") or {}).get("environment")
     if not notification_id:
-        raise HTTPException(status_code=400, detail="Notification has no notificationId")
+        raise HTTPException(status_code=400, detail="Notification has no notificationUUID")
     logger.info(
         "App Store notification received",
         extra={
@@ -575,7 +528,8 @@ async def apple_notifications(request: Request, db: Client = Depends(get_db)):
             "environment": notification_env,
         },
     )
-    if await _claim_event(db, "apple_iap_events", "notification_id", notification_id, notification_type) != _CLAIM_CLAIMED:
+    lease = await _claim_event(db, "apple_iap_events", "notification_id", notification_id, notification_type)
+    if lease is None:
         return {"received": True, "duplicate": True}
 
     try:
@@ -618,6 +572,7 @@ async def apple_notifications(request: Request, db: Client = Depends(get_db)):
                     cancel_at_period_end=entitlement["cancel_at_period_end"],
                     product_id=entitlement["product_id"],
                     apple_original_transaction_id=entitlement["original_transaction_id"],
+                    signed_earlier=notification_type != "REFUND_REVERSED",
                 )
 
         # No transaction info: only actual entitlement-loss types may
@@ -678,7 +633,7 @@ async def apple_notifications(request: Request, db: Client = Depends(get_db)):
                 extra={"notification_id": notification_id, "notification_type": notification_type},
             )
 
-        await _finish_event(db, "apple_iap_events", "notification_id", notification_id, _WEBHOOK_STATUS_PROCESSED)
+        await _finish_event(db, "apple_iap_events", "notification_id", notification_id, lease, _WEBHOOK_STATUS_PROCESSED)
         return {"received": True}
 
     except HTTPException:
@@ -693,7 +648,7 @@ async def apple_notifications(request: Request, db: Client = Depends(get_db)):
                 "environment": notification_env,
             },
         )
-        await _finish_event(db, "apple_iap_events", "notification_id", notification_id, _WEBHOOK_STATUS_FAILED, str(exc)[:1000])
+        await _finish_event(db, "apple_iap_events", "notification_id", notification_id, lease, _WEBHOOK_STATUS_FAILED, str(exc)[:1000])
         raise HTTPException(status_code=500, detail="Failed to process App Store notification")
 
 
@@ -731,19 +686,20 @@ async def google_notifications(request: Request, db: Client = Depends(get_db)):
     # label): the admin revenue endpoint counts Google churn from these
     # names, so 'SUBSCRIPTION_EXPIRED'/'CANCELED'/'REVOKED' rows must be
     # distinguishable from renewals and purchases.
-    if await _claim_event(
+    lease = await _claim_event(
         db,
         "google_rtdn_events",
         "message_id",
         message_id,
         GooglePlayService.notification_type_name(notification),
-    ) != _CLAIM_CLAIMED:
+    )
+    if lease is None:
         return {"received": True, "duplicate": True}
 
     try:
         event = GooglePlayService.handle_subscription_notification(notification)
         if event["kind"] == "test":
-            await _finish_event(db, "google_rtdn_events", "message_id", message_id, _WEBHOOK_STATUS_PROCESSED)
+            await _finish_event(db, "google_rtdn_events", "message_id", message_id, lease, _WEBHOOK_STATUS_PROCESSED)
             return {"received": True}
 
         purchase = await GooglePlayService.get_subscription(
@@ -768,12 +724,12 @@ async def google_notifications(request: Request, db: Client = Depends(get_db)):
                 google_order_id=entitlement.get("order_id"),
             )
         await GooglePlayService.acknowledge(event["subscription_id"], event["purchase_token"])
-        await _finish_event(db, "google_rtdn_events", "message_id", message_id, _WEBHOOK_STATUS_PROCESSED)
+        await _finish_event(db, "google_rtdn_events", "message_id", message_id, lease, _WEBHOOK_STATUS_PROCESSED)
         return {"received": True}
 
     except HTTPException:
         raise
     except Exception as exc:
         logger.error(f"Error processing RTDN push: {exc}", exc_info=True)
-        await _finish_event(db, "google_rtdn_events", "message_id", message_id, _WEBHOOK_STATUS_FAILED, str(exc)[:1000])
+        await _finish_event(db, "google_rtdn_events", "message_id", message_id, lease, _WEBHOOK_STATUS_FAILED, str(exc)[:1000])
         raise HTTPException(status_code=500, detail="Failed to process RTDN push")

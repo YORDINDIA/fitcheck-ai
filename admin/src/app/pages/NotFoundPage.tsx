@@ -13,6 +13,7 @@ export function NotFoundPage() {
     <div className="flex min-h-[60vh] items-center justify-center p-6">
       <EmptyState
         icon={FileQuestion}
+        titleAs="h1"
         title={t('notFound.title')}
         message={t('notFound.message')}
         action={

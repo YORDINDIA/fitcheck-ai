@@ -324,7 +324,7 @@ async def test_checkout_modify_syncs_immediately_when_stripe_returns_expanded_it
         result = await create_checkout_session(request, user={"id": "user-1"}, db=db)
 
     assert result["data"] == {"checkout_url": None, "session_id": None, "updated": True}
-    sync.assert_awaited_once_with("user-1", updated, db)
+    sync.assert_awaited_once_with("user-1", updated["id"], db)
     session_create.assert_not_called()
 
 
@@ -394,8 +394,7 @@ async def test_checkout_reuses_an_existing_stripe_customer():
 
 @pytest.mark.asyncio
 async def test_checkout_reads_item_id_from_object_shaped_subscription():
-    """Stripe may return the retrieved subscription as a StripeObject rather
-    than a dict; the item-id extraction must handle both shapes."""
+    """The SDK returns the subscription as a StripeObject, which is not a dict."""
     db = _db_with_subscription(
         {
             "plan_type": "plus_monthly",
@@ -405,10 +404,8 @@ async def test_checkout_reads_item_id_from_object_shaped_subscription():
         }
     )
     request = CreateCheckoutRequest(plan_type=PlanType.PRO_MONTHLY)
-    from types import SimpleNamespace
-
-    retrieved = SimpleNamespace(
-        items=SimpleNamespace(data=[SimpleNamespace(id="si_obj")])
+    retrieved = stripe.Subscription.construct_from(
+        {"id": "sub_obj", "items": {"object": "list", "data": [{"id": "si_obj"}]}}, "sk_test"
     )
 
     with patch.multiple(settings, **_stripe_settings()), patch.object(
@@ -692,9 +689,12 @@ async def test_webhook_duplicate_with_processed_row_is_acked():
 
 
 @pytest.mark.asyncio
-async def test_webhook_500_when_ledger_insert_fails_for_other_reasons():
+@pytest.mark.parametrize("error", ["ledger down", "could not generate a unique request id"])
+async def test_webhook_500_when_ledger_insert_fails_for_other_reasons(error):
+    """The second message only mentions "unique"; it is not a duplicate."""
     ledger = _WebhookDB()
-    ledger.insert_execute.side_effect = [RuntimeError("ledger down")]
+    ledger.insert_execute.side_effect = [RuntimeError(error)]
+    ledger.select_execute.return_value = Mock(data=None)
     event = {"id": "evt_1", "type": "invoice.payment_failed", "data": {"object": {}}}
 
     with patch.multiple(
@@ -738,7 +738,6 @@ async def test_webhook_reclaims_a_stale_processing_lease():
     stale = (utcnow() - timedelta(minutes=30)).isoformat()
     ledger.select_execute.side_effect = [
         Mock(data={"event_id": "evt_1", "status": "processing", "processing_started_at": stale, "attempts": 1}),
-        Mock(data=None),  # invoice.payment_failed lookup: no subscription row
     ]
     ledger.eq_claim_execute.side_effect = [
         Mock(data=[{"claimed": True}]),
@@ -752,10 +751,13 @@ async def test_webhook_reclaims_a_stale_processing_lease():
 
     with patch.multiple(
         settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
-    ), patch.object(stripe.Webhook, "construct_event", return_value=event):
+    ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
+        SubscriptionService, "refresh_stripe_subscription", new=AsyncMock()
+    ) as refresh:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
+    refresh.assert_awaited_once()
     # The claim was predicated on the observed processing_started_at.
     assert ledger.db.table.return_value.update.return_value.eq.return_value.eq.called
 
@@ -803,20 +805,17 @@ async def test_webhook_checkout_completed_syncs_expanded_subscription():
         STRIPE_WEBHOOK_SECRET="whsec_test",
         STRIPE_PLUS_MONTHLY_PRICE_ID="price_plus_monthly",
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
-        stripe.Subscription, "retrieve"
+        stripe.Subscription, "retrieve", return_value=event["data"]["object"]["subscription"]
     ) as retrieve, patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
-    # An already-expanded session.subscription is never re-retrieved.
-    retrieve.assert_not_called()
+    # The expanded object is as old as the event, so Stripe is read again.
+    retrieve.assert_called_once_with("sub_1")
     sync.assert_awaited_once()
-    assert sync.call_args.kwargs["plan_type_hint"] == PlanType.PLUS_MONTHLY
-    upgrade.assert_not_called()
+    assert sync.call_args.args[0] == "user-1"
 
 
 @pytest.mark.asyncio
@@ -844,15 +843,12 @@ async def test_webhook_checkout_completed_retrieves_then_syncs():
         stripe.Subscription, "retrieve", return_value=expanded
     ) as retrieve, patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
     retrieve.assert_called_once_with("sub_1")
     sync.assert_awaited_once()
-    upgrade.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -868,14 +864,11 @@ async def test_webhook_checkout_completed_without_user_id_is_skipped():
         settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
     sync.assert_not_called()
-    upgrade.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -886,6 +879,7 @@ async def test_webhook_subscription_updated_syncs_expanded_items():
         "type": "customer.subscription.updated",
         "data": {
             "object": {
+                "id": "sub_1",
                 "metadata": {"user_id": "user-1"},
                 "items": {"data": [{"id": "si1", "price": {"id": "price_pro_monthly"}}]},
             }
@@ -898,6 +892,8 @@ async def test_webhook_subscription_updated_syncs_expanded_items():
         STRIPE_WEBHOOK_SECRET="whsec_test",
         STRIPE_PRO_MONTHLY_PRICE_ID="price_pro_monthly",
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
+        stripe.Subscription, "retrieve", return_value=event["data"]["object"]
+    ), patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
     ) as sync, patch.object(
         SubscriptionService, "cancel_subscription", new=AsyncMock()
@@ -921,6 +917,7 @@ async def test_webhook_subscription_updated_with_unknown_price_is_acked():
         "type": "customer.subscription.updated",
         "data": {
             "object": {
+                "id": "sub_1",
                 "metadata": {"user_id": "user-1"},
                 "items": {"data": [{"id": "si1", "price": {"id": "price_unmapped"}}]},
             }
@@ -930,6 +927,8 @@ async def test_webhook_subscription_updated_with_unknown_price_is_acked():
     with patch.multiple(
         settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
+        stripe.Subscription, "retrieve", return_value=event["data"]["object"]
+    ), patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
     ) as sync, patch.object(
         SubscriptionService, "cancel_subscription", new=AsyncMock()
@@ -949,7 +948,7 @@ async def test_webhook_subscription_updated_with_unknown_price_is_acked():
 @pytest.mark.asyncio
 async def test_webhook_checkout_completed_with_unknown_price_is_acked():
     """A1-09: checkout completion for an unconfigured price is acked without
-    granting entitlement (fail closed), and no retrieve/sync happens."""
+    granting entitlement (fail closed), and nothing is synced."""
     ledger = _WebhookDB()
     event = {
         "id": "evt_checkout_unknown_price",
@@ -969,42 +968,40 @@ async def test_webhook_checkout_completed_with_unknown_price_is_acked():
     with patch.multiple(
         settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
-        stripe.Subscription, "retrieve"
-    ) as retrieve, patch.object(
+        stripe.Subscription, "retrieve", return_value=event["data"]["object"]["subscription"]
+    ), patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
-    retrieve.assert_not_called()
     sync.assert_not_called()
-    upgrade.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_webhook_subscription_updated_minimal_payload_cancels_at_period_end():
+async def test_webhook_subscription_updated_minimal_payload_is_completed_from_stripe():
     ledger = _WebhookDB()
     event = {
         "id": "evt_updated_cancel",
         "type": "customer.subscription.updated",
         "data": {
-            "object": {"metadata": {"user_id": "user-1"}, "cancel_at_period_end": True}
+            "object": {"id": "sub_1", "metadata": {"user_id": "user-1"}, "cancel_at_period_end": True}
         },
     }
 
+    current = {**event["data"]["object"], "status": "active", "items": {"data": [{"price": {"id": "price_pro_monthly"}}]}}
     with patch.multiple(
-        settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
+        settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test",
+        STRIPE_PRO_MONTHLY_PRICE_ID="price_pro_monthly",
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
-        SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
+        stripe.Subscription, "retrieve", return_value=current
     ), patch.object(
-        SubscriptionService, "cancel_subscription", new=AsyncMock()
-    ) as cancel:
+        SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
-    cancel.assert_awaited_once_with("user-1", ledger.db)
+    sync.assert_awaited_once_with("user-1", current["id"], ledger.db)
 
 
 @pytest.mark.asyncio
@@ -1017,15 +1014,19 @@ async def test_webhook_subscription_updated_resolves_user_from_lookup():
         "data": {"object": {"id": "sub_lookup", "metadata": {}, "cancel_at_period_end": True}},
     }
 
+    current = {**event["data"]["object"], "status": "active", "items": {"data": [{"price": {"id": "price_pro_monthly"}}]}}
     with patch.multiple(
-        settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
+        settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test",
+        STRIPE_PRO_MONTHLY_PRICE_ID="price_pro_monthly",
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
-        SubscriptionService, "cancel_subscription", new=AsyncMock()
-    ) as cancel:
+        stripe.Subscription, "retrieve", return_value=current
+    ), patch.object(
+        SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
-    cancel.assert_awaited_once_with("user-9", ledger.db)
+    sync.assert_awaited_once_with("user-9", current["id"], ledger.db)
 
 
 @pytest.mark.asyncio
@@ -1063,15 +1064,19 @@ async def test_webhook_subscription_updated_without_resolvable_user_is_skipped()
         "data": {"object": {"id": "sub_ghost", "metadata": {}}},
     }
 
+    current = {**event["data"]["object"], "status": "active", "items": {"data": [{"price": {"id": "price_pro_monthly"}}]}}
     with patch.multiple(
-        settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
+        settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test",
+        STRIPE_PRO_MONTHLY_PRICE_ID="price_pro_monthly",
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
-        SubscriptionService, "cancel_subscription", new=AsyncMock()
-    ) as cancel:
+        stripe.Subscription, "retrieve", return_value=current
+    ), patch.object(
+        SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
-    cancel.assert_not_called()
+    sync.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1089,19 +1094,17 @@ async def test_webhook_unknown_event_type_is_acked_without_side_effects():
         settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
     ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
         SubscriptionService, "sync_stripe_subscription", new=AsyncMock()
-    ) as sync, patch.object(
-        SubscriptionService, "upgrade_to_pro", new=AsyncMock()
-    ) as upgrade:
+    ) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
     sync.assert_not_called()
-    upgrade.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_webhook_subscription_deleted_with_metadata_downgrades_to_free():
     ledger = _WebhookDB()
+    ledger.select_execute.return_value = Mock(data={"user_id": "user-1"})
     event = {
         "id": "evt_deleted_meta",
         "type": "customer.subscription.deleted",
@@ -1110,7 +1113,9 @@ async def test_webhook_subscription_deleted_with_metadata_downgrades_to_free():
 
     with patch.multiple(
         settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
-    ), patch.object(stripe.Webhook, "construct_event", return_value=event):
+    ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
+        stripe.Subscription, "retrieve", return_value={**event["data"]["object"], "status": "canceled", "customer": "cus_1"}
+    ), patch.object(stripe.Subscription, "list", return_value={"data": []}):
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
@@ -1146,7 +1151,7 @@ async def test_webhook_subscription_deleted_without_identity_is_skipped():
 
 
 @pytest.mark.asyncio
-async def test_webhook_invoice_payment_failed_marks_row_past_due():
+async def test_webhook_invoice_payment_failed_syncs_the_holder():
     ledger = _WebhookDB()
     ledger.select_execute.return_value = Mock(data={"user_id": "user-1"})
     event = {
@@ -1155,16 +1160,22 @@ async def test_webhook_invoice_payment_failed_marks_row_past_due():
         "data": {"object": {"subscription": "sub_1"}},
     }
 
+    current = {
+        "id": "sub_1",
+        "status": "past_due",
+        "customer": "cus_1",
+        "items": {"data": [{"price": {"id": "price_pro_monthly"}}]},
+    }
     with patch.multiple(
-        settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test"
-    ), patch.object(stripe.Webhook, "construct_event", return_value=event):
+        settings, STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_test",
+        STRIPE_PRO_MONTHLY_PRICE_ID="price_pro_monthly",
+    ), patch.object(stripe.Webhook, "construct_event", return_value=event), patch.object(
+        stripe.Subscription, "retrieve", return_value=current
+    ), patch.object(SubscriptionService, "sync_stripe_subscription", new=AsyncMock()) as sync:
         result = await stripe_webhook(_webhook_request(), ledger.db)
 
     assert result == {"received": True}
-    tbl = ledger.db.table.return_value
-    assert any(
-        call.args[0].get("status") == "past_due" for call in tbl.update.call_args_list
-    )
+    sync.assert_awaited_once_with("user-1", current["id"], ledger.db)
 
 
 @pytest.mark.asyncio

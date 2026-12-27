@@ -15,16 +15,10 @@ _SubscriptionModel _$SubscriptionModelFromJson(Map<String, dynamic> json) =>
       status:
           $enumDecodeNullable(_$SubscriptionStatusEnumMap, json['status']) ??
           SubscriptionStatus.active,
-      currentPeriodStart: json['current_period_start'] == null
-          ? null
-          : DateTime.parse(json['current_period_start'] as String),
-      currentPeriodEnd: json['current_period_end'] == null
-          ? null
-          : DateTime.parse(json['current_period_end'] as String),
+      currentPeriodStart: serverTimestamp(json['current_period_start']),
+      currentPeriodEnd: serverTimestamp(json['current_period_end']),
       cancelAtPeriodEnd: json['cancel_at_period_end'] as bool? ?? false,
-      trialEnd: json['trial_end'] == null
-          ? null
-          : DateTime.parse(json['trial_end'] as String),
+      trialEnd: serverTimestamp(json['trial_end']),
       referralCreditMonths:
           (json['referral_credit_months'] as num?)?.toInt() ?? 0,
       billingProvider: json['billing_provider'] as String? ?? 'stripe',

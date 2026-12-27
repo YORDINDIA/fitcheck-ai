@@ -268,7 +268,6 @@
   "filters.gridView": "Grid view",
   "filters.listView": "List view",
   "filters.active": "Active:",
-  "filters.removeCategory": "Remove category filter",
   "filters.removeColor": "Remove color filter",
   "filters.removeUseCase": "Remove use case filter",
   "filters.removeCondition": "Remove condition filter",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI catalogs each item (studio photos polish in the background)",
   "dashboard.stepOutfit": "3. Outfit",
   "dashboard.stepOutfitBody": "mix pieces and generate looks",
-  "dashboard.aiTools": "AI tools",
   "dashboard.quickActions": "Quick actions",
   "dashboard.recentItems": "Recent items",
-  "dashboard.createOutfit": "Create outfit",
   "dashboard.statItems": "Total Items",
   "dashboard.statOutfits": "Outfits Created",
   "dashboard.statWears": "Total Wears",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Generate one to see this outfit worn.",
   "outfits.lastWorn": "Last worn",
   "outfits.generationFailed": "Generation failed. Use Retry look to try again.",
-  "calendar.upcomingEvents": "Upcoming Events"
+  "calendar.upcomingEvents": "Upcoming Events",
+  "filters.allColors": "All Colors",
+  "filters.allUseCases": "All Use Cases"
 }

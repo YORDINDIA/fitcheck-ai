@@ -28,9 +28,4 @@ class UseCases {
     return normalized;
   }
 
-  static String displayLabel(String value) {
-    final normalized = normalize(value);
-    if (normalized.isEmpty) return '';
-    return '${normalized[0].toUpperCase()}${normalized.substring(1)}';
-  }
 }

@@ -3,11 +3,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../exceptions/app_exceptions.dart';
 
-/// Image utilities for compression, encoding, and thumbnail generation
+/// Image utilities for compression, encoding and validation
 class ImageUtils {
   ImageUtils._();
 
@@ -17,14 +16,8 @@ class ImageUtils {
   /// Default quality for compression
   static const int defaultQuality = 80;
 
-  /// Thumbnail size for preview
-  static const int thumbnailSize = 200;
-
   /// The batch extraction endpoint accepts at most 7 MB of decoded image data.
   static const int maxFileSize = 7 * 1024 * 1024;
-
-  /// Filename prefix used by [generateThumbnail] for generated thumbnails.
-  static const String _thumbnailPrefix = 'thumb_';
 
   /// Compress an image file
   ///
@@ -94,114 +87,6 @@ class ImageUtils {
       throw FileUploadException.fileTooLarge(maxFileSize ~/ (1024 * 1024));
     }
     return base64Encode(bytes);
-  }
-
-  /// Generate a thumbnail for preview
-  ///
-  /// [file] - The image file
-  /// [size] - Thumbnail size in pixels
-  static Future<File?> generateThumbnail(
-    File file, {
-    int size = thumbnailSize,
-  }) async {
-    try {
-      final tempDir = await getTemporaryDirectory();
-      final thumbnailPath =
-          '${tempDir.path}/$_thumbnailPrefix${DateTime.now().millisecondsSinceEpoch}_${file.uri.pathSegments.last}';
-
-      final result = await FlutterImageCompress.compressAndGetFile(
-        file.absolute.path,
-        thumbnailPath,
-        minWidth: size,
-        minHeight: size,
-        quality: 70,
-        keepExif: false,
-      );
-
-      return result != null ? File(result.path) : null;
-    } catch (e) {
-      if (kDebugMode) {
-        print('Thumbnail generation error: $e');
-      }
-      return null;
-    }
-  }
-
-  /// Deletes stale generated thumbnails from the temp directory.
-  ///
-  /// [generateThumbnail] writes files prefixed with [_thumbnailPrefix] into the
-  /// OS temp dir and nothing cleans them up, so they accumulate across
-  /// sessions. Best-effort: any failure is swallowed (debug-printed only in
-  /// debug builds) so pruning can never break startup or a caller.
-  static Future<void> pruneThumbnails({
-    Duration maxAge = const Duration(days: 7),
-  }) async {
-    try {
-      final tempDir = await getTemporaryDirectory();
-      final entities = tempDir.listSync(followLinks: false);
-      final cutoff = DateTime.now().subtract(maxAge).millisecondsSinceEpoch;
-      for (final entity in entities) {
-        if (entity is! File) continue;
-        final name = entity.uri.pathSegments.last;
-        if (!name.startsWith(_thumbnailPrefix)) continue;
-        try {
-          final modified = await entity.lastModified();
-          if (modified.millisecondsSinceEpoch >= cutoff) continue;
-          await entity.delete();
-        } catch (e) {
-          if (kDebugMode) {
-            debugPrint('Failed to prune thumbnail $name: $e');
-          }
-        }
-      }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('Thumbnail pruning failed: $e');
-      }
-    }
-  }
-
-  /// Process multiple images in batches to manage memory
-  ///
-  /// [files] - List of image files
-  /// [batchSize] - Number of images to process at once
-  /// [onProgress] - Callback for progress updates
-  static Future<List<String?>> batchCompressAndEncode(
-    List<File> files, {
-    int batchSize = 5,
-    int maxDimension = defaultMaxDimension,
-    int quality = defaultQuality,
-    void Function(int completed, int total)? onProgress,
-  }) async {
-    final results = <String?>[];
-
-    for (var i = 0; i < files.length; i += batchSize) {
-      final batchEnd = (i + batchSize).clamp(0, files.length);
-      final batch = files.sublist(i, batchEnd);
-
-      // Process batch in parallel
-      final batchResults = await Future.wait(
-        batch.map(
-          (file) => compressAndEncode(
-            file,
-            maxDimension: maxDimension,
-            quality: quality,
-          ),
-        ),
-      );
-
-      results.addAll(batchResults);
-
-      // Report progress
-      onProgress?.call(results.length, files.length);
-
-      // Small delay to allow GC to clean up
-      if (batchEnd < files.length) {
-        await Future.delayed(const Duration(milliseconds: 50));
-      }
-    }
-
-    return results;
   }
 
   /// Validate an image file

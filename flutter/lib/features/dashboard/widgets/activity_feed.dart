@@ -101,7 +101,7 @@ class _ActivityRow extends StatelessWidget {
                 start: AppConstants.spacing8,
               ),
               child: Text(
-                AppDateUtils.formatRelativeTime(at.toLocal()),
+                AppDateUtils.formatRelativeTime(context.l10n, at),
                 style: text.bodySmall?.copyWith(color: tokens.textMuted),
               ),
             ),

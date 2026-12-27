@@ -1,3 +1,5 @@
+import '../../../core/utils/server_timestamp.dart';
+
 class DashboardStats {
   final int totalItems;
   final int totalOutfits;
@@ -85,11 +87,10 @@ class DashboardActivity {
   });
 
   factory DashboardActivity.fromJson(Map<String, dynamic> json) {
-    final timestampRaw = json['timestamp']?.toString();
     return DashboardActivity(
       type: (json['type'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
-      timestamp: timestampRaw != null ? DateTime.tryParse(timestampRaw) : null,
+      timestamp: serverTimestamp(json['timestamp']),
       imageUrl: json['image_url']?.toString(),
       thumbnailUrl: json['thumbnail_url']?.toString(),
       storagePath: json['storage_path']?.toString(),

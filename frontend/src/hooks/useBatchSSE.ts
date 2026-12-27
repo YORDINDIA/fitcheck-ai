@@ -58,6 +58,7 @@ export function useBatchSSE({
   const watchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastEventAtRef = useRef(0);
   const lastEventIdRef = useRef(0);
+  const lastEventJobRef = useRef(jobId);
   // F1-11: wall-clock window (ms) for reconnects of one connection. Even with
   // the heartbeat reset fixed below, a flapping stream could otherwise
   // reconnect forever; once the window lapses, the drop path hands off to
@@ -80,6 +81,13 @@ export function useBatchSSE({
 
   const connect = useCallback(() => {
     if (!jobId) return;
+
+    // Event ids restart at 1 for each job. Sending the previous job's id would
+    // make the backend skip this job's first events.
+    if (lastEventJobRef.current !== jobId) {
+      lastEventJobRef.current = jobId;
+      lastEventIdRef.current = 0;
+    }
 
     // Clear any pending reconnect
     if (reconnectTimeoutRef.current) {

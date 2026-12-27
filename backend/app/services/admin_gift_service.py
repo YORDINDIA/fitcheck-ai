@@ -16,10 +16,7 @@ from app.core.exceptions import NotFoundError, PermissionDeniedError, Validation
 from app.models.gift import AdminGiftCreate, GiftUpdate, presentation_payload
 from app.services.gift_service import CATALOG, GiftService, _rows
 from app.utils.datetime_util import parse_utc_datetime, utcnow, utcnow_iso
-
-
-def _safe_search(value: str) -> str:
-    return "".join(character for character in value if character not in {",", "(", ")"})[:100]
+from app.utils.db import any_contains
 
 
 def _safe_csv_cell(value: Any) -> Any:
@@ -121,8 +118,7 @@ class AdminGiftService:
         table = db.table("gift_vouchers")
         query = table.select("*", count="exact") if count else table.select("*")
         if q:
-            term = _safe_search(q)
-            query = query.or_(f"from_name.ilike.%{term}%,to_name.ilike.%{term}%,client_request_id.ilike.%{term}%")
+            query = query.or_(any_contains(("from_name", "to_name", "client_request_id"), q))
         if source:
             query = query.eq("source", source)
         if duration_months:
@@ -162,7 +158,7 @@ class AdminGiftService:
             count=True,
         )
         result = await asyncio.to_thread(
-            query.order("created_at", desc=True).range(offset, offset + page_size - 1).execute
+            query.order("created_at", desc=True).order("id").range(offset, offset + page_size - 1).execute
         )
         items = [
             GiftService.serialize(row, audience="admin").model_dump(mode="json")
@@ -189,7 +185,7 @@ class AdminGiftService:
         while total is None or len(rows) < total:
             query = cls._list_query(db, count=total is None, **filters)
             result = await asyncio.to_thread(
-                query.order("created_at", desc=True).range(len(rows), len(rows) + batch_size - 1).execute
+                query.order("created_at", desc=True).order("id").range(len(rows), len(rows) + batch_size - 1).execute
             )
             batch = _rows(result)
             if total is None:

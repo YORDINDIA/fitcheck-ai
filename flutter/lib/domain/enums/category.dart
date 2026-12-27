@@ -42,5 +42,4 @@ enum Category {
     );
   }
 
-  static List<String> get allNames => Category.values.map((e) => e.displayName).toList();
 }

@@ -1,5 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 import '../../../domain/enums/category.dart';
+import 'extraction_events.dart';
 
 // ignore_for_file: invalid_annotation_target
 // `@JsonKey` on freezed constructor params is the idiomatic, supported usage
@@ -44,27 +45,6 @@ abstract class BatchImage with _$BatchImage {
 
   factory BatchImage.fromJson(Map<String, dynamic> json) =>
       _$BatchImageFromJson(json);
-}
-
-/// Batch extraction job state
-@freezed
-abstract class BatchExtractionJob with _$BatchExtractionJob {
-  const factory BatchExtractionJob({
-    required String jobId,
-    required BatchJobStatus status,
-    required int totalImages,
-    @Default(0) int extractedCount,
-    @Default(0) int generatedCount,
-    @Default(0) int failedCount,
-    @Default(0) int currentBatch,
-    @Default(0) int totalBatches,
-    String? error,
-    DateTime? startedAt,
-    DateTime? completedAt,
-  }) = _BatchExtractionJob;
-
-  factory BatchExtractionJob.fromJson(Map<String, dynamic> json) =>
-      _$BatchExtractionJobFromJson(json);
 }
 
 /// Extracted item from batch processing with source reference
@@ -114,19 +94,6 @@ abstract class SSEEvent with _$SSEEvent {
 
   factory SSEEvent.fromJson(Map<String, dynamic> json) =>
       _$SSEEventFromJson(json);
-}
-
-/// Request to start batch extraction
-@freezed
-abstract class BatchExtractionRequest with _$BatchExtractionRequest {
-  const factory BatchExtractionRequest({
-    required List<BatchImageInput> images,
-    @JsonKey(name: 'auto_generate') @Default(true) bool autoGenerate,
-    @JsonKey(name: 'generation_batch_size') @Default(5) int generationBatchSize,
-  }) = _BatchExtractionRequest;
-
-  factory BatchExtractionRequest.fromJson(Map<String, dynamic> json) =>
-      _$BatchExtractionRequestFromJson(json);
 }
 
 /// Input image for batch extraction request
@@ -220,6 +187,8 @@ Map<String, dynamic> _normalizeBatchExtractedItemJson(
       normalized['detailed_description'] != null) {
     normalized['description'] = normalized['detailed_description'];
   }
+
+  normalized['generated_image_url'] = generatedImageSource(normalized);
 
   final include = normalized['include_in_wardrobe'];
   if (include is bool) {

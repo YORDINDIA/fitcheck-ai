@@ -1,0 +1,288 @@
+{
+  "batch/evicted_before_subscribing": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: error\r\ndata: {\"error\": \"Job not found\"}\r\n\r\n"
+  },
+  "batch/finished_and_acknowledged": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"failed\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nevent: job_failed\r\ndata: {\"job_id\": \"job-1\", \"status\": \"failed\", \"total_images\": 1, \"extractions_completed\": 0, \"extractions_failed\": 0, \"total_items\": 0, \"generations_completed\": 0, \"generations_failed\": 0, \"items\": [], \"error\": \"it broke\"}\r\n\r\n"
+  },
+  "batch/finished_cancelled": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"cancelled\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nevent: job_cancelled\r\ndata: {\"job_id\": \"job-1\", \"status\": \"cancelled\", \"total_images\": 1, \"extractions_completed\": 0, \"extractions_failed\": 0, \"total_items\": 0, \"generations_completed\": 0, \"generations_failed\": 0, \"items\": [], \"error\": null}\r\n\r\n"
+  },
+  "batch/finished_completed": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"completed\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nevent: job_complete\r\ndata: {\"job_id\": \"job-1\", \"status\": \"completed\", \"total_images\": 1, \"extractions_completed\": 0, \"extractions_failed\": 0, \"total_items\": 0, \"generations_completed\": 0, \"generations_failed\": 0, \"items\": [], \"error\": null}\r\n\r\n"
+  },
+  "batch/finished_failed": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"failed\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nevent: job_failed\r\ndata: {\"job_id\": \"job-1\", \"status\": \"failed\", \"total_images\": 1, \"extractions_completed\": 0, \"extractions_failed\": 0, \"total_items\": 0, \"generations_completed\": 0, \"generations_failed\": 0, \"items\": [], \"error\": \"it broke\"}\r\n\r\n"
+  },
+  "batch/finished_without_a_snapshot": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"completed\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\n"
+  },
+  "batch/heartbeats_then_ended_elsewhere": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nevent: heartbeat\r\ndata: {\"timestamp\": \"<time>\"}\r\n\r\nevent: heartbeat\r\ndata: {\"timestamp\": \"<time>\"}\r\n\r\nevent: job_cancelled\r\ndata: {\"job_id\": \"job-1\", \"status\": \"cancelled\", \"total_images\": 1, \"extractions_completed\": 0, \"extractions_failed\": 0, \"total_items\": 0, \"generations_completed\": 0, \"generations_failed\": 0, \"items\": [], \"error\": null}\r\n\r\n"
+  },
+  "batch/interrupted": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nevent: job_failed\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 1, \"extractions_completed\": 0, \"extractions_failed\": 0, \"total_items\": 0, \"generations_completed\": 0, \"generations_failed\": 0, \"items\": [], \"error\": \"This job was interrupted by a server restart and cannot resume. Please start a new batch.\"}\r\n\r\n"
+  },
+  "batch/invalid_last_event_id": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nid: 1\r\nevent: started\r\ndata: {\"total\": 3}\r\n\r\nid: 2\r\nevent: image_complete\r\ndata: {\"image_base64\": null, \"image_url\": \"https://i/1\", \"note\": \"\\u00e9\\n\"}\r\n\r\nid: 3\r\nevent: image_complete\r\ndata: {\"generated_image_base64\": \"BBB\", \"generated_image_url\": null}\r\n\r\nid: 4\r\nevent: job_failed\r\ndata: {\"error\": \"boom\"}\r\n\r\n"
+  },
+  "batch/replay_then_live": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nid: 1\r\nevent: started\r\ndata: {\"total\": 3}\r\n\r\nid: 2\r\nevent: image_complete\r\ndata: {\"image_base64\": null, \"image_url\": \"https://i/1\", \"note\": \"\\u00e9\\n\"}\r\n\r\nid: 3\r\nevent: image_complete\r\ndata: {\"generated_image_base64\": \"BBB\", \"generated_image_url\": null}\r\n\r\nevent: heartbeat\r\ndata: {\"timestamp\": \"<time>\"}\r\n\r\nid: 4\r\nevent: image_complete\r\ndata: {\"image_base64\": \"LIVE\", \"image_url\": \"https://i/2\"}\r\n\r\nid: 5\r\nevent: job_complete\r\ndata: {\"done\": true}\r\n\r\n"
+  },
+  "batch/resume_after_an_id": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nid: 3\r\nevent: image_complete\r\ndata: {\"generated_image_base64\": \"BBB\", \"generated_image_url\": null}\r\n\r\nid: 4\r\nevent: job_complete\r\ndata: {\"done\": true}\r\n\r\n"
+  },
+  "batch/slow_client_dropped": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nevent: heartbeat\r\ndata: {\"timestamp\": \"<time>\"}\r\n\r\nevent: stream_overflow\r\ndata: {\"error\": \"Event stream fell behind and was dropped.\", \"recoverable\": true}\r\n\r\n"
+  },
+  "batch/unexpected_error": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"completed\", \"total_images\": 1, \"timestamp\": \"<time>\"}\r\n\r\nevent: job_failed\r\ndata: {\"error\": \"Internal error while streaming batch events\", \"timestamp\": \"<time>\"}\r\n\r\n"
+  },
+  "photoshoot/evicted_before_subscribing": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: error\r\ndata: {\"error\": \"Job not found\"}\r\n\r\n"
+  },
+  "photoshoot/finished_and_acknowledged": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"failed\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\n"
+  },
+  "photoshoot/finished_cancelled": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"cancelled\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nid: 1\r\nevent: job_cancelled\r\ndata: {\"job_id\": \"job-1\", \"status\": \"cancelled\", \"generated_count\": 0, \"failed_count\": 0, \"failed_indices\": [], \"partial_success\": false, \"total_count\": 3, \"current_batch\": 0, \"total_batches\": 1, \"images\": [], \"usage\": null, \"error\": null, \"first_error\": null}\r\n\r\n"
+  },
+  "photoshoot/finished_completed": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"completed\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nid: 1\r\nevent: job_complete\r\ndata: {\"job_id\": \"job-1\", \"status\": \"completed\", \"generated_count\": 0, \"failed_count\": 0, \"failed_indices\": [], \"partial_success\": false, \"total_count\": 3, \"current_batch\": 0, \"total_batches\": 1, \"images\": [], \"usage\": null, \"error\": null, \"first_error\": null}\r\n\r\n"
+  },
+  "photoshoot/finished_failed": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"failed\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nid: 1\r\nevent: job_failed\r\ndata: {\"job_id\": \"job-1\", \"status\": \"failed\", \"generated_count\": 0, \"failed_count\": 0, \"failed_indices\": [], \"partial_success\": false, \"total_count\": 3, \"current_batch\": 0, \"total_batches\": 1, \"images\": [], \"usage\": null, \"error\": \"it broke\", \"first_error\": null}\r\n\r\n"
+  },
+  "photoshoot/finished_without_a_snapshot": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"completed\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\n"
+  },
+  "photoshoot/heartbeats_then_ended_elsewhere": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nevent: heartbeat\r\ndata: {\"timestamp\": \"<time>\"}\r\n\r\nevent: heartbeat\r\ndata: {\"timestamp\": \"<time>\"}\r\n\r\nid: 1\r\nevent: job_cancelled\r\ndata: {\"job_id\": \"job-1\", \"status\": \"cancelled\", \"generated_count\": 0, \"failed_count\": 0, \"failed_indices\": [], \"partial_success\": false, \"total_count\": 3, \"current_batch\": 0, \"total_batches\": 1, \"images\": [], \"usage\": null, \"error\": null, \"first_error\": null}\r\n\r\n"
+  },
+  "photoshoot/interrupted": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nevent: job_failed\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"generated_count\": 0, \"failed_count\": 0, \"failed_indices\": [], \"partial_success\": false, \"total_count\": 3, \"current_batch\": 0, \"total_batches\": 1, \"images\": [], \"usage\": null, \"error\": \"This photoshoot was interrupted by a server restart and cannot resume. Please start a new one.\", \"first_error\": null}\r\n\r\n"
+  },
+  "photoshoot/invalid_last_event_id": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nid: 1\r\nevent: started\r\ndata: {\"total\": 3}\r\n\r\nid: 2\r\nevent: image_complete\r\ndata: {\"image_base64\": null, \"image_url\": \"https://i/1\", \"note\": \"\\u00e9\\n\"}\r\n\r\nid: 3\r\nevent: image_complete\r\ndata: {\"generated_image_base64\": \"BBB\", \"generated_image_url\": null}\r\n\r\nid: 4\r\nevent: job_failed\r\ndata: {\"error\": \"boom\"}\r\n\r\n"
+  },
+  "photoshoot/replay_then_live": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nid: 1\r\nevent: started\r\ndata: {\"total\": 3}\r\n\r\nid: 2\r\nevent: image_complete\r\ndata: {\"image_base64\": null, \"image_url\": \"https://i/1\", \"note\": \"\\u00e9\\n\"}\r\n\r\nid: 3\r\nevent: image_complete\r\ndata: {\"generated_image_base64\": \"BBB\", \"generated_image_url\": null}\r\n\r\nevent: heartbeat\r\ndata: {\"timestamp\": \"<time>\"}\r\n\r\nid: 4\r\nevent: image_complete\r\ndata: {\"image_base64\": \"LIVE\", \"image_url\": \"https://i/2\"}\r\n\r\nid: 5\r\nevent: job_complete\r\ndata: {\"done\": true}\r\n\r\n"
+  },
+  "photoshoot/resume_after_an_id": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nid: 3\r\nevent: image_complete\r\ndata: {\"generated_image_base64\": \"BBB\", \"generated_image_url\": null}\r\n\r\nid: 4\r\nevent: job_complete\r\ndata: {\"done\": true}\r\n\r\n"
+  },
+  "photoshoot/slow_client_dropped": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"pending\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nevent: heartbeat\r\ndata: {\"timestamp\": \"<time>\"}\r\n\r\nevent: stream_overflow\r\ndata: {\"error\": \"Event stream fell behind and was dropped.\", \"recoverable\": true}\r\n\r\n"
+  },
+  "photoshoot/unexpected_error": {
+    "status": 200,
+    "headers": [
+      "cache-control: no-cache, no-transform",
+      "connection: keep-alive",
+      "content-type: text/event-stream; charset=utf-8",
+      "x-accel-buffering: no"
+    ],
+    "ping": 15,
+    "body": "event: connected\r\ndata: {\"job_id\": \"job-1\", \"status\": \"completed\", \"total_images\": 3, \"timestamp\": \"<time>\"}\r\n\r\nevent: job_failed\r\ndata: {\"error\": \"Internal error while streaming photoshoot events\", \"timestamp\": \"<time>\"}\r\n\r\n"
+  }
+}

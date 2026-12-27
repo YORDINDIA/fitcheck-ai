@@ -33,6 +33,18 @@ export function getTokens(): AuthTokens | null {
   }
 }
 
+/** User id in the stored access token; null when signed out or unreadable. */
+export function getTokenSubject(): string | null {
+  try {
+    const payload = getTokens()?.access_token.split('.')[1] ?? ''
+    const claims: unknown = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))
+    const sub = (claims as { sub?: unknown }).sub
+    return typeof sub === 'string' ? sub : null
+  } catch {
+    return null
+  }
+}
+
 export function setTokens(tokens: AuthTokens): void {
   localStorage.setItem(STORAGE_KEYS.tokens, JSON.stringify(tokens))
 }

@@ -209,8 +209,6 @@
   "common.termsOfService": "利用規約",
   "common.unsavedChanges": "未保存の変更があります。「設定を保存」で適用してください。",
   "dashboard.addFirstPhotos": "最初の写真を追加",
-  "dashboard.aiTools": "AIツール",
-  "dashboard.createOutfit": "コーデ作成",
   "dashboard.emptySubtitle": "服の写真から始めましょう。AIがアイテムを認識して、今日のコーディネートが作れます。",
   "dashboard.howItWorks": "使い方",
   "dashboard.loadErrorBody": "サーバーに接続できません。通信を確認して、もう一度お試しください。",
@@ -331,7 +329,6 @@
   "filters.listView": "リスト表示",
   "filters.name": "名前",
   "filters.quickFilters": "クイックフィルター",
-  "filters.removeCategory": "カテゴリフィルターを削除",
   "filters.removeColor": "カラーの絞り込みを解除",
   "filters.removeCondition": "状態の絞り込みを解除",
   "filters.removeFavorites": "お気に入りの絞り込みを解除",
@@ -842,5 +839,7 @@
   "welcome.styles": "スタイル",
   "welcome.whatDoYouWearMost": "一番よく着る服は？",
   "welcome.whoAreWeStyling": "誰をスタイリングしますか？",
-  "welcome.whoDescription": "フィッティングと写真撮影のモデルを設定します。プロフィールで変更可能です。"
+  "welcome.whoDescription": "フィッティングと写真撮影のモデルを設定します。プロフィールで変更可能です。",
+  "filters.allColors": "すべてのカラー",
+  "filters.allUseCases": "すべての用途"
 }

@@ -7,7 +7,6 @@ For MVP we provide deterministic, fast recommendations using:
 """
 
 from datetime import date, datetime, time as dt_time
-import asyncio
 import functools
 import re
 from app.utils.datetime_util import parse_utc_datetime, utc_today
@@ -30,7 +29,7 @@ from app.db.connection import get_db
 from app.models.subscription import OperationType
 from app.services.ai_service import AIService
 from app.services.ai_settings_service import AISettingsService
-from app.services import recommendation_service
+from app.services import recommendation_service, user_service
 from app.services.astrology_service import get_astrology_service
 from app.services.item_save_service import normalize_item_images
 from app.services.vector_service import get_vector_service
@@ -268,27 +267,6 @@ async def _get_user_birth_profile(db: Client, user_id: str) -> Tuple[Dict[str, A
     return profile, users_profile_columns_missing
 
 
-async def _get_auth_birth_profile(db: Client, user_id: str) -> Dict[str, Any]:
-    """Read birth fields from Supabase Auth metadata as schema-migration fallback."""
-    try:
-        admin = getattr(db.auth, "admin", None)
-        if not admin or not hasattr(admin, "get_user_by_id"):
-            return {}
-        # admin.get_user_by_id is a blocking network call on the sync client;
-        # run it in a worker thread (same policy as the queries above).
-        auth_user = await asyncio.to_thread(admin.get_user_by_id, user_id)
-        if not auth_user or not getattr(auth_user, "user", None):
-            return {}
-        meta = getattr(auth_user.user, "user_metadata", {}) or {}
-        return {
-            "birth_date": meta.get("birth_date"),
-            "birth_time": meta.get("birth_time"),
-            "birth_place": meta.get("birth_place"),
-        }
-    except Exception:
-        return {}
-
-
 def _score_match(source: Dict[str, Any], candidate: Dict[str, Any]) -> Tuple[float, List[str]]:
     score = 0.5
     reasons: List[str] = []
@@ -323,21 +301,14 @@ def _get_primary_image_url(item: Dict[str, Any]) -> Optional[str]:
     return (primary or {}).get("thumbnail_url") or (primary or {}).get("image_url")
 
 
-async def _materialize_item_images(
-    items: List[Dict], owner_user_id: Optional[str] = None
-) -> List[Dict]:
-    """Regenerate fresh short-lived presigned URLs for each row's nested images.
+async def _sign_item_images(items: List[Dict[str, Any]], owner_user_id: str) -> List[Dict[str, Any]]:
+    """Put fresh short-lived URLs on the nested images of rows about to be returned.
 
-    Private buckets store durable ``storage_path`` keys, never URLs; every read
-    path that surfaces ``image_url`` must materialize at read time (same
-    contract as the items/outfits list endpoints). Legacy rows without
-    ``storage_path`` keep their stored URL unless ``owner_user_id`` enables the
-    URL-derivation fallback (see materialize_image_urls).
+    Signing costs one call per image: rank and cut the list first. The same row
+    can appear twice in ``items`` (two sources matching it) and is signed once.
     """
-    for item in items or []:
-        await materialize_image_urls(
-            item.get("item_images") or [], owner_user_id=owner_user_id
-        )
+    images = {id(img): img for item in items for img in item.get("item_images") or []}
+    await materialize_image_urls(list(images.values()), owner_user_id=owner_user_id)
     return items
 
 
@@ -352,30 +323,29 @@ def _prepare_item_for_response(item: Dict[str, Any]) -> Dict[str, Any]:
     return normalized
 
 
+async def _present_items(items: List[Dict[str, Any]], owner_user_id: str) -> List[Dict[str, Any]]:
+    """Sign and normalize the item rows that go into a response."""
+    return [_prepare_item_for_response(i) for i in await _sign_item_images(items, owner_user_id)]
+
+
 async def _fetch_match_pool(
     db: Client,
     user_id: str,
     source_ids: List[str],
     category: Optional[str] = None,
 ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Fetch source rows + the match candidate pool in one concurrent round.
+    """Fetch the raw source rows and the match candidate pool in one round.
 
-    Shared by ``match_items`` and ``complete_look``: previously ``complete_look``
-    fetched its seeds and then re-invoked ``match_items``, which re-fetched the
-    same source rows plus the whole up-to-500-row pool a second time (with a
-    second presign pass). Both endpoints now call this helper once.
+    Raises:
+        ItemNotFoundError: none of the source items belong to the user.
     """
     sources_res, candidates_res = await recommendation_service.fetch_match_pool(
         db, user_id, source_ids, category=category
     )
-    sources = [
-        _prepare_item_for_response(i)
-        for i in await _materialize_item_images(sources_res.data or [], owner_user_id=user_id)
-    ]
-    candidates = [
-        _prepare_item_for_response(i)
-        for i in await _materialize_item_images(candidates_res.data or [], owner_user_id=user_id)
-    ]
+    sources = sources_res.data or []
+    candidates = candidates_res.data or []
+    if not sources:
+        raise ItemNotFoundError()
     if len(candidates) >= 500:
         logger.warning(
             "Match candidate pool hit the 500-row cap; matches may be incomplete",
@@ -396,9 +366,7 @@ def _rank_candidates(
 ) -> List[Dict[str, Any]]:
     """Score every source x candidate pair, sort by score desc, truncate.
 
-    Shared by ``match_items`` and ``complete_look`` so the two scoring loops
-    cannot drift apart again (complete_look previously re-inlined this loop
-    without reasons or the min_score filter).
+    Shared by every match route so the scoring loops cannot drift apart.
     """
     scored: List[Dict[str, Any]] = []
     for source in sources:
@@ -541,22 +509,7 @@ async def match_items(
     """Find items that match the given item(s)."""
     requested_limit = request.limit or limit
     source_ids = list(dict.fromkeys(request.item_ids or ([request.item_id] if request.item_id else [])))
-    # Guard: when this endpoint is invoked directly by other routes (not via
-    # FastAPI routing), the Query() defaults arrive as ParamInfo instances.
-    # ParamInfo is truthy, so `if category:` in the pool fetch would apply a
-    # bogus `.eq("category", <ParamInfo>)` filter and drop every candidate.
-    if not isinstance(category, str):
-        category = None
-    if not isinstance(min_score, int):
-        min_score = 0
-    if not isinstance(limit, int):
-        limit = 10
-    # One concurrent round for sources + candidate pool (up to 500 rows,
-    # deterministically ordered). Shared with complete_look so the pool is
-    # never fetched twice per request.
     sources, candidates = await _fetch_match_pool(db, user_id, source_ids, category=category)
-    if not sources:
-        raise ItemNotFoundError()
 
     matches = _rank_candidates(
         sources,
@@ -565,6 +518,8 @@ async def match_items(
         include_reasons=True,
         cap=requested_limit,
     )
+    for match, item in zip(matches, await _present_items([m["item"] for m in matches], user_id)):
+        match["item"] = item
 
     # Basic "complete looks" (top+bottom+shoes when possible)
     complete_looks: List[Dict[str, Any]] = []
@@ -620,25 +575,19 @@ async def complete_look(
             details={"field": "item_ids or start_item_id"}
         )
 
-    # One concurrent round for seeds + candidate pool via the shared helper:
-    # previously this fetched the seeds and then re-invoked match_items,
-    # which re-fetched the same source rows plus the whole pool a second
-    # time (with a second presign pass).
     seeds, candidates = await _fetch_match_pool(db, user_id, seed_ids)
-    if not seeds:
-        raise ItemNotFoundError()
-
-    matches = _rank_candidates(seeds, candidates, cap=50)
+    matches = _rank_candidates(seeds, candidates, cap=requested_limit)
+    seed, *companions = await _present_items([seeds[0], *(m["item"] for m in matches)], user_id)
 
     looks: List[Dict[str, Any]] = [
         {
-            "items": [seeds[0], matches[i]["item"]],
-            "match_score": matches[i]["score"],
+            "items": [seed, companion],
+            "match_score": match["score"],
             "description": f"Suggested look for {effective_occasion or 'any occasion'}",
             "style": style,
             "occasion": effective_occasion,
         }
-        for i in range(min(requested_limit, len(matches)))
+        for match, companion in zip(matches, companions)
     ]
 
     logger.debug(
@@ -663,16 +612,10 @@ async def personalized(
 ):
     """Return simple personalized recommendations (favorites + least worn)."""
     items_fav_res = await recommendation_service.fetch_favorite_items(db, user_id, limit)
-    items_fav = [
-        _prepare_item_for_response(i)
-        for i in await _materialize_item_images(items_fav_res.data or [], owner_user_id=user_id)
-    ]
+    items_fav = await _present_items(items_fav_res.data or [], user_id)
 
     items_least_res = await recommendation_service.fetch_least_worn_items(db, user_id, limit)
-    items_least = [
-        _prepare_item_for_response(i)
-        for i in await _materialize_item_images(items_least_res.data or [], owner_user_id=user_id)
-    ]
+    items_least = await _present_items(items_least_res.data or [], user_id)
 
     logger.debug(
         "Personalized recommendations retrieved",
@@ -693,20 +636,6 @@ async def personalized(
 # ============================================================================
 # WEATHER RECOMMENDATIONS (MVP heuristics)
 # ============================================================================
-
-
-def _parse_coordinates(location: str) -> Optional[Tuple[float, float]]:
-    try:
-        parts = [part.strip() for part in location.split(",")]
-        if len(parts) != 2:
-            return None
-        lat = float(parts[0])
-        lon = float(parts[1])
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            return None
-        return lat, lon
-    except ValueError:
-        return None
 
 
 @router.get("/weather", response_model=Dict[str, Any])
@@ -730,12 +659,9 @@ async def weather_recommendations(
 
     service = get_weather_service()
     resolved_location = (location or "New York").strip()
-    coords = _parse_coordinates(resolved_location)
-    if coords:
-        weather = await service.get_weather_by_coordinates(lat=coords[0], lon=coords[1], units="imperial")
-    else:
-        weather = await service.get_weather(location=resolved_location, units="imperial")
-    temp_f = float((weather or {}).get("temperature") or 70)
+    weather = await service.get_weather(location=resolved_location, units="imperial")
+    temp_f = (weather or {}).get("temperature")
+    temp_f = 70.0 if temp_f is None else float(temp_f)
     temp_c = round((temp_f - 32.0) * 5.0 / 9.0, 1)
     state = (weather or {}).get("weather_state") or (weather or {}).get("condition") or "unknown"
     temp_category = (weather or {}).get("temp_category") or "mild"
@@ -833,7 +759,7 @@ async def astrology_recommendations(
         or not user_profile.get("birth_time")
         or not user_profile.get("birth_place")
     ):
-        auth_profile = await _get_auth_birth_profile(db, user_id)
+        auth_profile = await user_service.fetch_auth_metadata(db, user_id)
         user_profile["birth_date"] = user_profile.get("birth_date") or auth_profile.get("birth_date")
         user_profile["birth_time"] = user_profile.get("birth_time") or auth_profile.get("birth_time")
         user_profile["birth_place"] = user_profile.get("birth_place") or auth_profile.get("birth_place")
@@ -903,11 +829,7 @@ async def astrology_recommendations(
         }
 
     try:
-        items_res = await recommendation_service.fetch_astrology_items(db, user_id)
-        items = [
-            _prepare_item_for_response(i)
-            for i in await _materialize_item_images(items_res.data or [], owner_user_id=user_id)
-        ]
+        items = (await recommendation_service.fetch_astrology_items(db, user_id)).data or []
     except Exception:
         # Keep astrology colors usable even if related tables/columns are incomplete.
         items = []
@@ -922,6 +844,10 @@ async def astrology_recommendations(
         user_timezone=effective_timezone,
         limit_per_category=limit_per_category,
     )
+    picks = astrology_data.get("wardrobe_picks") or []
+    await _sign_item_images([item for pick in picks for item in pick["items"]], user_id)
+    for pick in picks:
+        pick["items"] = [_prepare_item_for_response(item) for item in pick["items"]]
 
     logger.debug(
         "Astrology recommendations generated",
@@ -996,8 +922,7 @@ async def similar_items(
                 match_ids = [m["item_id"] for m in matches if m.get("item_id")]
                 if match_ids:
                     items_res = await recommendation_service.fetch_items_with_images_by_ids(db, match_ids)
-                    materialized = await _materialize_item_images(items_res.data or [], owner_user_id=user_id)
-                    by_id = {r["id"]: r for r in materialized}
+                    by_id = {r["id"]: r for r in await _sign_item_images(items_res.data or [], user_id)}
                     results = [
                         _build_similar_item_response(m, by_id[m["item_id"]])
                         for m in matches
@@ -1039,10 +964,7 @@ async def similar_items(
 
     # Fallback: same category + color overlap
     if not results:
-        candidates = await _materialize_item_images(
-            (await recommendation_service.fetch_similar_fallback_candidates(db, user_id, item_id)).data or [],
-            owner_user_id=user_id,
-        )
+        candidates = (await recommendation_service.fetch_similar_fallback_candidates(db, user_id, item_id)).data or []
         src_colors = set((source.data.get("colors") or []))
         scored = []
         for cand in candidates:
@@ -1056,7 +978,9 @@ async def similar_items(
                 score += 0.4
             scored.append((score, cand))
         scored.sort(key=lambda t: t[0], reverse=True)
-        results = [_build_fallback_similar_response(cand, score) for score, cand in scored[:limit]]
+        best = scored[:limit]
+        await _sign_item_images([cand for _score, cand in best], user_id)
+        results = [_build_fallback_similar_response(cand, score) for score, cand in best]
 
     logger.debug(
         "Similar items retrieved",
@@ -1102,27 +1026,16 @@ async def style_analysis(
     if "workout" in tags:
         suggested_occasions.append("workout")
 
-    # Suggested companions: top 3 match results
-    match = await match_items(
-        MatchRequest(item_id=item_id_str, limit=10),
-        # Explicit query-parameter values (see complete_look): FastAPI Query()
-        # defaults are truthy ParamInfo objects and would empty the pool.
-        category=None,
-        limit=10,
-        min_score=0,
-        user_id=user_id,
-        db=db,
-    )
-    matches = (match.get("data") or {}).get("matches") or []
+    sources, candidates = await _fetch_match_pool(db, user_id, [item_id_str])
+    matches = _rank_candidates(sources, candidates, cap=5)
     suggested_companions = [
         {
-            "item_id": it.get("id"),
-            "item_name": it.get("name"),
-            "category": it.get("category"),
-            "confidence": m.get("score", 0) / 100.0,
+            "item_id": m["item"].get("id"),
+            "item_name": m["item"].get("name"),
+            "category": m["item"].get("category"),
+            "confidence": m["score"] / 100.0,
         }
-        for m in matches[:5]
-        if (it := m.get("item"))
+        for m in matches
     ]
 
     logger.debug(
@@ -1216,7 +1129,7 @@ async def capsule_wardrobe(
     items_res = await recommendation_service.fetch_capsule_item_rows(db, user_id, item_count)
     items = [
         _build_complete_look_response(it, idx)
-        for idx, it in enumerate(await _materialize_item_images(items_res.data or []))
+        for idx, it in enumerate(await _sign_item_images(items_res.data or [], user_id))
     ]
 
     logger.debug(

@@ -268,7 +268,6 @@
   "filters.gridView": "Gittervisning",
   "filters.listView": "Listevisning",
   "filters.active": "Aktiv:",
-  "filters.removeCategory": "Fjern kategorifilter",
   "filters.removeColor": "Fjern farvefilter",
   "filters.removeUseCase": "Fjern brugfilter",
   "filters.removeCondition": "Fjern tilstandsfilter",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI katalogiserer hvert item (studiebilleder forbedres i baggrunden)",
   "dashboard.stepOutfit": "3. Outfit",
   "dashboard.stepOutfitBody": "mix tøj og generér looks",
-  "dashboard.aiTools": "AI-værktøjer",
   "dashboard.quickActions": "Hurtige genveje",
   "dashboard.recentItems": "Seneste tøj",
-  "dashboard.createOutfit": "Opret outfit",
   "dashboard.statItems": "Samlet antal",
   "dashboard.statOutfits": "Outfits oprettet",
   "dashboard.statWears": "Brugt i alt",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Generér en for at se den her outfit.",
   "outfits.lastWorn": "Senest båret",
   "outfits.generationFailed": "Generering mislykkedes. Brug Prøv igen for at prøve igen.",
-  "calendar.upcomingEvents": "Kommende begivenheder"
+  "calendar.upcomingEvents": "Kommende begivenheder",
+  "filters.allColors": "Alle farver",
+  "filters.allUseCases": "Alle brugsområder"
 }

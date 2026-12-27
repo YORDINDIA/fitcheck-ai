@@ -18,7 +18,6 @@ vi.mock('@/api/auth', () => ({
   login: vi.fn(),
   register: vi.fn(),
   logout: vi.fn(),
-  refreshAccessToken: vi.fn(),
   syncOAuthProfile: vi.fn(),
   storeUser: vi.fn(),
   clearUser: vi.fn(),
@@ -29,8 +28,6 @@ import { useUserRefresh } from '@/hooks/useUserRefresh'
 import { clearRequestCache } from '@/lib/requestCache'
 import { useAuthStore } from '@/stores/authStore'
 import type { User } from '@/types'
-
-const TOKEN = 'access-token'
 
 const initialUser = {
   id: 'user-1',
@@ -64,7 +61,6 @@ beforeEach(() => {
   clearRequestCache()
   useAuthStore.setState({
     user: initialUser,
-    tokens: { access_token: TOKEN, refresh_token: 'refresh-token' },
     isAuthenticated: true,
     isLoading: false,
     error: null,

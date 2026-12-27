@@ -18,16 +18,10 @@ class SupabaseService {
 
   late final SupabaseClient _client;
 
-  /// Get the Supabase client
-  SupabaseClient get client => _client;
-
   /// Get current auth state
   final currentUser = ValueNotifier<User?>(null);
   final isAuthenticated = ValueNotifier<bool>(false);
   final isInitialized = ValueNotifier<bool>(false);
-
-  /// Get the GoTrue client for auth operations
-  GoTrueClient get auth => _client.auth;
 
   /// Initialize Supabase with environment variables
   /// IMPORTANT: SUPABASE_URL and SUPABASE_ANON_KEY must be provided

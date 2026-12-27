@@ -27,8 +27,6 @@ export function loginSchema(t: TFunction) {
   })
 }
 
-export type LoginSchema = ReturnType<typeof loginSchema>
-
 export function useLogin() {
   return useMutation({
     mutationFn: ({ email, password }: LoginFormValues) =>

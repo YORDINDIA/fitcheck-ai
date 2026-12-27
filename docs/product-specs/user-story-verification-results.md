@@ -178,7 +178,7 @@ listed in the worklist below.
 | B-19 | PASS | `backend/app/api/v1/demo.py:81-84,182-185` (`finally: await ai_service.close()`); `waitlist.py:78` (IP-limited) | Leak fixed |
 | B-20 | PASS | `backend/tests/test_health_liveness.py::test_ready_uses_schema_cache`; `test_health_schema_cache.py` | Tests |
 | B-21 | PASS | `backend/app/api/v1/items.py:459` (`/{item_id:uuid}`) before `/stats:827`, `/search:921`; `outfits.py:476` (`/{outfit_id:uuid}`) before `/stats:1484`, `/recently-worn:1565`, `/favorites:1588` | P1 fixed |
-| B-22 | PASS | `backend/app/utils/db.py::safe_search_term` (strips `[(),*.:]`; used by items/outfits/blog search routes) | P1/P2 fixed |
+| B-22 | PASS | `backend/app/utils/db.py::any_contains` (quotes the typed text; used by every search over several columns, one-column searches use `contains_pattern`) | P1/P2 fixed |
 | B-23 | PASS | `backend/tests/test_batch_overlap_pipeline.py::test_generation_starts_before_all_extractions_complete`; `test_durable_job_state.py` | Tests |
 | B-24 | PASS | `backend/tests/test_sse_error_paths.py`, `test_sse_slow_consumer.py`, `test_wave_b_hardening.py::test_batch_terminal_job_rejects_late_result_mutations` | Tests |
 | B-25 | PASS | `backend/tests/test_outfit_item_references.py::test_scopes_query_to_caller_and_ignores_other_users_items`, `test_outfit_source_reference.py` | Tests |

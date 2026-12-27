@@ -268,7 +268,6 @@
   "filters.gridView": "Vista griglia",
   "filters.listView": "Vista elenco",
   "filters.active": "Attivo:",
-  "filters.removeCategory": "Rimuovi categoria",
   "filters.removeColor": "Rimuovi colore",
   "filters.removeUseCase": "Rimuovi caso d'uso",
   "filters.removeCondition": "Rimuovi stato",
@@ -282,8 +281,8 @@
   "taxonomy.usecase.formal": "Formale",
   "taxonomy.usecase.informal": "Informale",
   "taxonomy.usecase.party": "Festa",
-  "taxonomy.usecase.date": "Cena",
-  "taxonomy.usecase.dinner": "Pranzo",
+  "taxonomy.usecase.date": "Appuntamento",
+  "taxonomy.usecase.dinner": "Cena",
   "taxonomy.usecase.lunch": "Pranzo",
   "taxonomy.usecase.work": "Lavoro",
   "taxonomy.usecase.travel": "Viaggio",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "L'AI cataloga ogni capo (le foto da studio arrivano dopo)",
   "dashboard.stepOutfit": "3. Outfit",
   "dashboard.stepOutfitBody": "combina i pezzi e crea look",
-  "dashboard.aiTools": "Strumenti AI",
   "dashboard.quickActions": "Azioni rapide",
   "dashboard.recentItems": "Ultimi arrivi",
-  "dashboard.createOutfit": "Crea outfit",
   "dashboard.statItems": "Capi Totali",
   "dashboard.statOutfits": "Outfit Creati",
   "dashboard.statWears": "Utilizzi Totali",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Genera uno per vedere questo look indossato.",
   "outfits.lastWorn": "Indossato l'ultima volta",
   "outfits.generationFailed": "Generazione non riuscita. Usa Riprova per rifare il look.",
-  "calendar.upcomingEvents": "Prossimi eventi"
+  "calendar.upcomingEvents": "Prossimi eventi",
+  "filters.allColors": "Tutti i colori",
+  "filters.allUseCases": "Tutte le occasioni"
 }

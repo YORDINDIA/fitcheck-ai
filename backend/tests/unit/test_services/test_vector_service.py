@@ -8,7 +8,6 @@ are injected as Mocks, and the ``pc``/``index`` property tests patch the
 plain Mocks are sufficient for the thread-offloaded calls.
 """
 
-import math
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -86,35 +85,6 @@ async def test_upsert_item_error_returns_false(service):
     service._index.upsert.side_effect = RuntimeError("pinecone down")
 
     assert await service.upsert_item("item-1", [0.1], {"user_id": "u1"}) is False
-
-
-@pytest.mark.asyncio
-async def test_batch_upsert_empty_returns_zero(service):
-    assert await service.batch_upsert([]) == 0
-    service._index.upsert.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_batch_upsert_success(service):
-    items = [
-        ("a", [1.0], {"user_id": "u1"}),
-        ("b", [2.0], {"user_id": "u1", "note": None}),
-    ]
-    assert await service.batch_upsert(items) == 2
-
-    service._index.upsert.assert_called_once_with(
-        vectors=[
-            ("a", [1.0], {"user_id": "u1"}),
-            ("b", [2.0], {"user_id": "u1"}),
-        ]
-    )
-
-
-@pytest.mark.asyncio
-async def test_batch_upsert_error_returns_zero(service):
-    service._index.upsert.side_effect = RuntimeError("boom")
-
-    assert await service.batch_upsert([("a", [1.0], {})]) == 0
 
 
 @pytest.mark.asyncio
@@ -223,13 +193,15 @@ async def test_find_similar_builds_filters_filters_matches_and_slices(service):
 
 
 @pytest.mark.asyncio
-async def test_find_similar_without_filters_passes_none_filter(service):
+async def test_find_similar_never_searches_the_items_of_everyone(service):
     service._index.query.return_value = SimpleNamespace(matches=[])
 
-    assert await service.find_similar([0.5]) == []
+    with pytest.raises(TypeError):
+        await service.find_similar([0.5])
+    assert await service.find_similar([0.5], user_id="") == []
 
     service._index.query.assert_called_once_with(
-        vector=[0.5], filter=None, top_k=20, include_metadata=True
+        vector=[0.5], filter={"user_id": {"$eq": ""}}, top_k=20, include_metadata=True
     )
 
 
@@ -240,128 +212,7 @@ async def test_find_similar_error_raises_vector_store_error(service):
     service._index.query.side_effect = RuntimeError("boom")
 
     with pytest.raises(VectorStoreError):
-        await service.find_similar([0.5])
-
-
-@pytest.mark.asyncio
-async def test_find_matching_items_appends_source_category_and_excludes_self(service):
-    """Each item's $nin filter is built from a copy of the caller's
-    exclude_categories list, so source-category appends never leak into
-    other items' filters (or back into the caller's own list)."""
-    service._index.fetch.return_value = SimpleNamespace(
-        vectors={
-            "item-a": SimpleNamespace(metadata={"category": "tops"}, values=[1.0]),
-            "item-b": SimpleNamespace(metadata={}, values=[2.0]),
-        }
-    )
-    service._index.query.side_effect = [
-        SimpleNamespace(matches=[_match("item-x", 0.9, {}), _match("item-a", 0.8, {})]),
-        SimpleNamespace(matches=[_match("item-y", 0.7, {})]),
-    ]
-
-    excludes = ["bottoms"]
-    result = await service.find_matching_items(
-        ["item-a", "item-b"],
-        user_id="u1",
-        exclude_categories=excludes,
-    )
-
-    # item-a: self-match excluded, source category appended to the $nin list.
-    assert [m["item_id"] for m in result["item-a"]] == ["item-x"]
-    assert [m["item_id"] for m in result["item-b"]] == ["item-y"]
-
-    service._index.fetch.assert_called_once_with(ids=["item-a", "item-b"])
-    assert service._index.query.call_count == 2
-    # item-a filter: exclude_categories + own category.
-    assert service._index.query.call_args_list[0].kwargs["filter"] == {
-        "user_id": {"$eq": "u1"},
-        "category": {"$nin": ["bottoms", "tops"]},
-    }
-    # item-b filter: the caller's list is not aliased, so "tops" must NOT leak in.
-    assert service._index.query.call_args_list[1].kwargs["filter"] == {
-        "user_id": {"$eq": "u1"},
-        "category": {"$nin": ["bottoms"]},
-    }
-    # The caller's list is never mutated.
-    assert excludes == ["bottoms"]
-
-
-@pytest.mark.asyncio
-async def test_find_matching_items_without_excludes_drops_category_filter(service):
-    """With no exclude_categories and no source category, the filter is
-    user_id-only (the `if excluded:` branch is False)."""
-    service._index.fetch.return_value = SimpleNamespace(
-        vectors={
-            "item-a": SimpleNamespace(metadata={"category": "tops"}, values=[1.0]),
-            "item-b": SimpleNamespace(metadata={}, values=[2.0]),
-        }
-    )
-    service._index.query.side_effect = [
-        SimpleNamespace(matches=[_match("item-a", 0.8, {})]),
-        SimpleNamespace(matches=[_match("item-c", 0.7, {})]),
-    ]
-
-    result = await service.find_matching_items(["item-a", "item-b"], user_id="u1")
-
-    assert result["item-a"] == []  # only a self-match: excluded
-    assert [m["item_id"] for m in result["item-b"]] == ["item-c"]
-    assert service._index.query.call_args_list[0].kwargs["filter"] == {
-        "user_id": {"$eq": "u1"},
-        "category": {"$nin": ["tops"]},
-    }
-    assert service._index.query.call_args_list[1].kwargs["filter"] == {
-        "user_id": {"$eq": "u1"}
-    }
-
-
-@pytest.mark.asyncio
-async def test_find_matching_items_error_returns_empty_dict(service):
-    service._index.fetch.side_effect = RuntimeError("boom")
-
-    assert await service.find_matching_items(["a"], user_id="u1") == {}
-
-
-@pytest.mark.asyncio
-async def test_search_by_metadata_builds_all_filters(service):
-    service._index.query.return_value = SimpleNamespace(matches=[_match("a"), _match("b")])
-
-    result = await service.search_by_metadata(
-        "u1", category="tops", colors=["red"], brand="nike", limit=50
-    )
-
-    assert result == ["a", "b"]
-    service._index.query.assert_called_once_with(
-        vector=[0.0] * settings.PINECONE_DIMENSION,
-        filter={
-            "user_id": {"$eq": "u1"},
-            "category": {"$eq": "tops"},
-            "colors": {"$in": ["red"]},
-            "brand": {"$eq": "nike"},
-        },
-        top_k=50,
-        include_metadata=False,
-    )
-
-
-@pytest.mark.asyncio
-async def test_search_by_metadata_only_user_id(service):
-    service._index.query.return_value = SimpleNamespace(matches=[])
-
-    assert await service.search_by_metadata("u1") == []
-
-    service._index.query.assert_called_once_with(
-        vector=[0.0] * settings.PINECONE_DIMENSION,
-        filter={"user_id": {"$eq": "u1"}},
-        top_k=100,
-        include_metadata=False,
-    )
-
-
-@pytest.mark.asyncio
-async def test_search_by_metadata_error_returns_empty(service):
-    service._index.query.side_effect = RuntimeError("boom")
-
-    assert await service.search_by_metadata("u1") == []
+        await service.find_similar([0.5], user_id="u1")
 
 
 # ---------------------------------------------------------------------------
@@ -398,18 +249,6 @@ def test_create_index_error_returns_false(service):
     assert service.create_index() is False
 
 
-def test_get_index_stats_returns_stats(service):
-    service._index.describe_index_stats.return_value = {"totalVectorCount": 5}
-
-    assert service.get_index_stats() == {"totalVectorCount": 5}
-
-
-def test_get_index_stats_error_returns_none(service):
-    service._index.describe_index_stats.side_effect = RuntimeError("boom")
-
-    assert service.get_index_stats() is None
-
-
 # ---------------------------------------------------------------------------
 # UTILITY METHODS
 # ---------------------------------------------------------------------------
@@ -436,22 +275,6 @@ def test_prepare_metadata_drops_none_and_normalizes_types():
         "list": ["1", "x"],
         "dict": "{'nested': True}",
     }
-
-
-def test_calculate_similarity_cosine_value():
-    similarity = VectorService.calculate_similarity([1.0, 2.0], [3.0, 4.0])
-    expected = (3.0 + 8.0) / (math.sqrt(5.0) * math.sqrt(25.0))
-    assert similarity == pytest.approx(expected)
-
-
-def test_calculate_similarity_dimension_mismatch_raises():
-    with pytest.raises(ValueError, match="same dimension"):
-        VectorService.calculate_similarity([1.0], [1.0, 2.0])
-
-
-def test_calculate_similarity_zero_magnitude_returns_zero():
-    assert VectorService.calculate_similarity([0.0, 0.0], [1.0, 1.0]) == 0.0
-    assert VectorService.calculate_similarity([1.0, 1.0], [0.0, 0.0]) == 0.0
 
 
 # ---------------------------------------------------------------------------

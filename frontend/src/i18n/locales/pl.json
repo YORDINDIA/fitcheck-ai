@@ -209,8 +209,6 @@
   "common.termsOfService": "Regulamin",
   "common.unsavedChanges": "Niezapisane zmiany – kliknij Zapisz ustawienia, aby je zastosować.",
   "dashboard.addFirstPhotos": "Dodaj pierwsze zdjęcia",
-  "dashboard.aiTools": "Narzędzia AI",
-  "dashboard.createOutfit": "Stwórz zestaw",
   "dashboard.emptySubtitle": "Dodaj kilka zdjęć ubrań. AI znajdzie każdy element, abyś dzisiaj mógł stworzyć stylizacje.",
   "dashboard.howItWorks": "Jak to działa",
   "dashboard.loadErrorBody": "Brak połączenia z serwerem. Sprawdź połączenie i spróbuj ponownie.",
@@ -331,7 +329,6 @@
   "filters.listView": "Widok listy",
   "filters.name": "Nazwa",
   "filters.quickFilters": "Szybkie filtry",
-  "filters.removeCategory": "Usuń filtr kategorii",
   "filters.removeColor": "Usuń filtr koloru",
   "filters.removeCondition": "Usuń filtr stanu",
   "filters.removeFavorites": "Usuń filtr ulubionych",
@@ -842,5 +839,7 @@
   "welcome.styles": "Style",
   "welcome.whatDoYouWearMost": "Co nosisz najczęściej?",
   "welcome.whoAreWeStyling": "Kogo stylujemy?",
-  "welcome.whoDescription": "Ustawia model do przymierzania i sesji zdjęciowych. Możesz go zmienić w profilu."
+  "welcome.whoDescription": "Ustawia model do przymierzania i sesji zdjęciowych. Możesz go zmienić w profilu.",
+  "filters.allColors": "Wszystkie kolory",
+  "filters.allUseCases": "Wszystkie zastosowania"
 }

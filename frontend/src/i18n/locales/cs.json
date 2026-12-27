@@ -268,7 +268,6 @@
   "filters.gridView": "Mřížka",
   "filters.listView": "Seznam",
   "filters.active": "Aktivní:",
-  "filters.removeCategory": "Odebrat filtr kategorie",
   "filters.removeColor": "Odebrat filtr barvy",
   "filters.removeUseCase": "Odebrat filtr typu",
   "filters.removeCondition": "Odebrat filtr stavu",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI katalogizuje každý kousek (studiové fotky se upraví na pozadí)",
   "dashboard.stepOutfit": "3. Outfit",
   "dashboard.stepOutfitBody": "kombinujte kousky a tvořte vzhledy",
-  "dashboard.aiTools": "Nástroje AI",
   "dashboard.quickActions": "Rychlé akce",
   "dashboard.recentItems": "Nedávné kousky",
-  "dashboard.createOutfit": "Vytvořit outfit",
   "dashboard.statItems": "Celkem kousků",
   "dashboard.statOutfits": "Vytvořené outfity",
   "dashboard.statWears": "Počet nošení",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Vytvořte ho a uvidíte, jak vypadá tento outfit na sobě.",
   "outfits.lastWorn": "Naposledy nošeno",
   "outfits.generationFailed": "Generování selhalo. Zkuste to znovu pomocí Opakovat vzhled.",
-  "calendar.upcomingEvents": "Nadcházející události"
+  "calendar.upcomingEvents": "Nadcházející události",
+  "filters.allColors": "Všechny barvy",
+  "filters.allUseCases": "Všechna použití"
 }

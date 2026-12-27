@@ -86,6 +86,8 @@ def test_build_supabase_client_injects_the_transport(monkeypatch):
 
     assert captured["options"] is not None
     assert captured["options"].httpx_client is http_client
+    assert captured["options"].persist_session is False
+    assert captured["options"].auto_refresh_token is False
     assert http_client._transport._pool._http2 is False
     assert client is not None
     http_client.close()
@@ -101,11 +103,10 @@ def test_rebuild_retires_superseded_transports(monkeypatch):
     monkeypatch.setattr(connection.settings, "SUPABASE_SECRET_KEY", "secret")
 
     old_service_transport = httpx.Client()
-    old_anon_transport = httpx.Client()
+    old_auth_transport = httpx.Client()
     monkeypatch.setattr(SupabaseDB, "_service_instance", object())
     monkeypatch.setattr(SupabaseDB, "_service_http", old_service_transport)
-    monkeypatch.setattr(SupabaseDB, "_instance", object())
-    monkeypatch.setattr(SupabaseDB, "_instance_http", old_anon_transport)
+    monkeypatch.setattr(SupabaseDB, "_auth_http", old_auth_transport)
 
     monkeypatch.setattr(
         connection,
@@ -122,13 +123,12 @@ def test_rebuild_retires_superseded_transports(monkeypatch):
     # Both superseded pools retire on the grace timer instead of closing
     # inline: in-flight calls drain first, then the pool closes. Closing
     # inline is what turned rebuilds into "client has been closed" 500s, and
-    # never retiring the anon pool leaked one client per rebuild.
-    assert retired == [old_service_transport, old_anon_transport]
-    # The anon singleton is reset (its pool heals on the next get_client()).
-    assert SupabaseDB._instance is None
-    assert SupabaseDB._instance_http is None
+    # never retiring the auth pool leaked one client per rebuild.
+    assert retired == [old_service_transport, old_auth_transport]
+    # The auth pool heals on the next get_auth_client().
+    assert SupabaseDB._auth_http is None
     old_service_transport.close()
-    old_anon_transport.close()
+    old_auth_transport.close()
 
 
 def test_retired_transport_grace_covers_worst_case_call():

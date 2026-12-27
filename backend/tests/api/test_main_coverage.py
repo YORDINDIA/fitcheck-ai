@@ -197,10 +197,42 @@ async def test_init_pinecone_survives_failures(monkeypatch):
 async def test_background_startup_logs_step_failures(monkeypatch):
     monkeypatch.setattr(main_module, "_seed_schema_status_in_thread", AsyncMock(side_effect=RuntimeError("seed")))
     monkeypatch.setattr(main_module, "_init_pinecone_in_thread", AsyncMock())
+    monkeypatch.setattr(main_module, "_delete_expired_social_credentials", AsyncMock())
     monkeypatch.setattr("app.utils.process_metrics.log_memory", Mock())
     logger = Mock()
     await main_module._background_startup(logger)
     assert logger.warning.call_count >= 1
+
+
+def _startup_with_db(monkeypatch, db):
+    monkeypatch.setattr(main_module, "_seed_schema_status_in_thread", AsyncMock())
+    monkeypatch.setattr(main_module, "_init_pinecone_in_thread", AsyncMock())
+    monkeypatch.setattr("app.utils.process_metrics.log_memory", Mock())
+    monkeypatch.setattr(main_module.SupabaseDB, "get_service_client", Mock(return_value=db))
+
+
+@pytest.mark.asyncio
+async def test_background_startup_deletes_expired_social_credentials(monkeypatch, fake_db):
+    """Older versions kept them for ever when an import failed, and a restart
+    loses the timers that delete those of an abandoned sign-in."""
+    fake_db.rows["social_import_auth_sessions"] = [
+        {"id": "old", "expires_at": "2026-01-01T00:00:00+00:00"},
+        {"id": "live", "expires_at": "2999-01-01T00:00:00+00:00"},
+    ]
+    _startup_with_db(monkeypatch, fake_db)
+    await main_module._background_startup(Mock())
+    assert [r["id"] for r in fake_db.rows["social_import_auth_sessions"]] == ["live"]
+
+
+@pytest.mark.asyncio
+async def test_background_startup_survives_a_failed_credential_cleanup(monkeypatch):
+    _startup_with_db(monkeypatch, None)
+    main_module.SupabaseDB.get_service_client.side_effect = RuntimeError("no database")
+    logger = Mock()
+    await main_module._background_startup(logger)
+    assert "RuntimeError" in str(logger.warning.call_args)
+    logger.info.assert_called_once()  # "Background startup finished"
+    logger.exception.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -209,6 +241,7 @@ async def test_background_startup_logs_crash_when_logging_itself_fails(monkeypat
     instead of letting the task die silently."""
     monkeypatch.setattr(main_module, "_seed_schema_status_in_thread", AsyncMock(side_effect=RuntimeError("seed")))
     monkeypatch.setattr(main_module, "_init_pinecone_in_thread", AsyncMock())
+    monkeypatch.setattr(main_module, "_delete_expired_social_credentials", AsyncMock())
     monkeypatch.setattr("app.utils.process_metrics.log_memory", Mock(side_effect=RuntimeError("metrics")))
     logger = Mock()
     logger.warning = Mock(side_effect=RuntimeError("logging broke"))

@@ -37,6 +37,7 @@ from app.models.user import (
     UserUpdate,
 )
 from app.services.storage_service import StorageService
+from tests.utils.fake_db import FakeDB as FilteringDB
 
 USER_ID = "11111111-1111-1111-1111-111111111111"
 PROFILE_ID = "22222222-2222-2222-2222-222222222222"
@@ -428,8 +429,8 @@ async def test_get_user_preferences_creates_defaults_on_first_read():
 
 @pytest.mark.asyncio
 async def test_update_user_preferences_updates_an_existing_row():
-    db = _FakeDB(
-        {
+    db = FilteringDB(
+        rows={
             "user_preferences": [
                 {
                     "user_id": USER_ID,
@@ -454,18 +455,18 @@ async def test_update_user_preferences_updates_an_existing_row():
     assert result["message"] == "Updated"
     assert result["data"]["favorite_colors"] == ["rust"]
     assert result["data"]["data_points_collected"] == 3
-    assert db.ops("user_preferences") == ["select", "update"]
+    assert len(db.rows["user_preferences"]) == 1
 
 
 @pytest.mark.asyncio
 async def test_update_user_preferences_inserts_when_no_row_exists():
-    db = _FakeDB({"user_preferences": []})
+    db = FilteringDB()
 
     result = await users_module.update_user_preferences(
         UserPreferencesUpdate(preferred_styles=["workwear"]), user_id=USER_ID, db=db
     )
 
-    assert db.ops("user_preferences") == ["select", "insert"]
+    assert len(db.rows["user_preferences"]) == 1
     assert result["data"]["preferred_styles"] == ["workwear"]
 
 
@@ -515,7 +516,7 @@ async def test_get_user_settings_creates_defaults_on_first_read():
 
 @pytest.mark.asyncio
 async def test_update_user_settings_updates_an_existing_row():
-    db = _FakeDB({"user_settings": [_settings_row()]})
+    db = FilteringDB(rows={"user_settings": [_settings_row(default_location="Pune")]})
 
     result = await users_module.update_user_settings(
         UserSettingsUpdate(measurement_units="metric", dark_mode=True), user_id=USER_ID, db=db
@@ -524,18 +525,19 @@ async def test_update_user_settings_updates_an_existing_row():
     assert result["message"] == "Updated"
     assert result["data"]["measurement_units"] == "metric"
     assert result["data"]["dark_mode"] is True
-    assert db.ops("user_settings") == ["select", "update"]
+    assert result["data"]["default_location"] == "Pune"
+    assert len(db.rows["user_settings"]) == 1
 
 
 @pytest.mark.asyncio
 async def test_update_user_settings_inserts_when_no_row_exists():
-    db = _FakeDB({"user_settings": []})
+    db = FilteringDB()
 
     result = await users_module.update_user_settings(
         UserSettingsUpdate(language="hi"), user_id=USER_ID, db=db
     )
 
-    assert db.ops("user_settings") == ["select", "insert"]
+    assert len(db.rows["user_settings"]) == 1
     assert result["data"]["language"] == "hi"
 
 
@@ -612,12 +614,13 @@ async def test_update_body_profile_raises_for_an_unknown_profile():
 
 @pytest.mark.asyncio
 async def test_delete_body_profile_clears_the_user_link_when_none_remain():
-    db = _FakeDB({"body_profiles": [_body_profile_row()], "users": [_user_row(body_profile_id=PROFILE_ID)]})
+    # FilteringDB: "none remain" depends on the filters _FakeDB ignores.
+    db = FilteringDB(rows={"body_profiles": [_body_profile_row()], "users": [_user_row(body_profile_id=PROFILE_ID)]})
 
     assert await users_module.delete_body_profile(PROFILE_ID, user_id=USER_ID, db=db) is None
 
-    assert "delete" in db.ops("body_profiles")
-    assert db.tables["users"][0]["body_profile_id"] is None
+    assert db.rows["body_profiles"] == []
+    assert db.rows["users"][0]["body_profile_id"] is None
 
 
 @pytest.mark.asyncio

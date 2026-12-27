@@ -414,19 +414,6 @@ Path paperBag(Size s, Offset topCentre, double width) {
   );
 }
 
-/// A wire hanger outline hanging from [topCentre]; paint with a stroke.
-Path paperHanger(Size s, Offset topCentre, double width) {
-  final b = _box(s, topCentre, width, 0.55);
-  final cx = b.center.dx;
-  return Path()
-    ..moveTo(cx + b.width * 0.08, b.top)
-    ..quadraticBezierTo(cx, b.top - b.height * 0.1, cx, b.top + b.height * 0.2)
-    ..lineTo(cx, b.top + b.height * 0.32)
-    ..lineTo(b.right, b.bottom)
-    ..lineTo(b.left, b.bottom)
-    ..close();
-}
-
 /// A cloud cut-out centred on [centre].
 Path paperCloud(Size s, Offset centre, double width) {
   final w = width * s.width;

@@ -8,29 +8,32 @@ import { useShallow } from 'zustand/react/shallow';
 import type { Outfit, OutfitImage, Style, Season, OutfitFilters as ApiOutfitFilters } from '../types';
 import * as outfitsApi from '../api/outfits';
 import { generateOutfit, type OutfitItemInput } from '../api/ai';
-import { skipToast } from '../api/client';
+import { skipToast, toastFailedRequest } from '../api/client';
 import { getApiError, RATE_LIMIT_EXCEEDED, type ApiError } from '../lib/errors';
 import { withRetry } from '../lib/retry';
 import { logger } from '../lib/logger';
+import { useJobUiStore } from '../stores/jobUiStore';
 import { useUpgradePromptStore } from '../stores/upgradePromptStore';
 import {
   request as cacheRequest,
   invalidateRequest,
-  clearRequestCache,
-  __requestCacheInternals,
+  invalidateRequestsByPrefix,
+  trackSaves,
 } from '../lib/requestCache';
-import { getAccessToken } from '../lib/auth';
+import { getTokenUserId } from '../lib/auth';
 
 // ============================================================================
 // REQUEST CACHE KEYS
 // ============================================================================
+
+const outfitSaves = trackSaves();
 
 /**
  * Stable cache key for an outfit list request, scoped to the current user and
  * covering every server-filter dimension that changes the result set.
  */
 function outfitListKey(filters: OutfitState['filters'], page: number, pageSize: number): string {
-  const userId = getAccessToken() || 'anon'
+  const userId = getTokenUserId()
   return [
     `outfits:list:${userId}`,
     `page=${page}`,
@@ -43,7 +46,7 @@ function outfitListKey(filters: OutfitState['filters'], page: number, pageSize: 
 }
 
 export function outfitDetailKey(id: string): string {
-  return `outfits:detail:${getAccessToken() || 'anon'}:${id}`
+  return `outfits:detail:${getTokenUserId()}:${id}`
 }
 
 /**
@@ -52,21 +55,8 @@ export function outfitDetailKey(id: string): string {
  * the store (lib/outfit-from-upload) invalidates the same keys (F1-05).
  */
 export function invalidateOutfitList(): void {
-  const userId = getAccessToken() || 'anon'
-  const { cachedKeys, inFlightKeys } = __requestCacheInternals.debugSnapshot()
-  for (const key of [...cachedKeys, ...inFlightKeys]) {
-    if (key.startsWith(`outfits:list:${userId}|`)) {
-      invalidateRequest(key)
-    }
-  }
-}
-
-/**
- * Clear all request-cache entries for the outfit domain. Called on logout /
- * auth user switch.
- */
-export function resetOutfitRequestCache(): void {
-  clearRequestCache()
+  outfitSaves.saved();
+  invalidateRequestsByPrefix(`outfits:list:${getTokenUserId()}|`)
 }
 
 // ============================================================================
@@ -115,7 +105,6 @@ interface OutfitState {
 
   // Generation state. `generatingOutfits` is the only record: the pane status
   // and the "any job in flight" flag are read from that map.
-  generationId: string | null;
   generatedImageUrl: string | null;
 
   // Per-outfit jobs: pane generate and auto-generate after create
@@ -144,7 +133,6 @@ interface OutfitState {
    */
   isDetailLoading: boolean;
   isGridView: boolean;
-  viewMode: 'all' | 'favorites' | 'recent';
   sortBy: 'name' | 'date_added' | 'times_worn';
   sortOrder: 'asc' | 'desc';
 
@@ -183,7 +171,6 @@ interface OutfitState {
   clearSelectedOutfits: () => void;
   setFilter: <K extends keyof OutfitState['filters']>(filter: K, value: OutfitState['filters'][K]) => void;
   resetFilters: () => void;
-  setViewMode: (mode: 'all' | 'favorites' | 'recent') => void;
   setSortBy: (sortBy: OutfitState['sortBy']) => void;
   setSortOrder: (order: 'asc' | 'desc') => void;
   setGridView: (isGrid: boolean) => void;
@@ -192,7 +179,6 @@ interface OutfitState {
   duplicateOutfit: (outfitId: string) => Promise<Outfit>;
   deleteOutfit: (outfitId: string) => Promise<void>;
   deleteSelectedOutfits: () => Promise<void>;
-  setPage: (page: number) => void;
   /** Reset all in-memory outfit state (logout / user switch). */
   reset: () => void;
 
@@ -342,6 +328,178 @@ function applyFiltersAndSort(
   return filtered;
 }
 
+/** List fields after the server created `outfit`. */
+export function withNewOutfit(state: OutfitState, outfit: Outfit) {
+  return { outfits: [outfit, ...state.outfits], totalOutfits: state.totalOutfits + 1 };
+}
+
+/** State after the server deleted `ids`. An open detail pane must not keep showing one of them. */
+function withoutOutfits(state: OutfitState, ids: Set<string>): Partial<OutfitState> {
+  return {
+    outfits: state.outfits.filter((o) => !ids.has(o.id)),
+    selectedOutfit:
+      state.selectedOutfit && ids.has(state.selectedOutfit.id) ? null : state.selectedOutfit,
+    selectedOutfits: new Set([...state.selectedOutfits].filter((id) => !ids.has(id))),
+    totalOutfits: Math.max(0, state.totalOutfits - ids.size),
+  };
+}
+
+/** State after `image` was attached to an outfit. A new primary look demotes the old one. */
+function withNewLook(state: OutfitState, outfitId: string, image: OutfitImage): Partial<OutfitState> {
+  const attach = (outfit: Outfit): Outfit => ({
+    ...outfit,
+    images: [
+      ...(outfit.images || []).map((img) => ({
+        ...img,
+        is_primary: image.is_primary ? false : img.is_primary,
+      })),
+      image,
+    ],
+  });
+  return {
+    outfits: state.outfits.map((o) => (o.id === outfitId ? attach(o) : o)),
+    selectedOutfit:
+      state.selectedOutfit?.id === outfitId ? attach(state.selectedOutfit) : state.selectedOutfit,
+  };
+}
+
+/**
+ * The only place that asks the backend to render an outfit. Retries transient
+ * failures quietly, then opens the upgrade prompt for the user's own plan limit
+ * and throws. `toastOnFailure` is off for screens that show the error inline.
+ */
+async function renderOutfitImage(
+  promptItems: OutfitItemInput[],
+  options: {
+    style?: string;
+    pose: string;
+    lighting: string;
+    useSourcePhoto?: boolean;
+    toastOnFailure: boolean;
+  }
+): Promise<{ imageUrl: string; meta: { provider: string; model: string; prompt: string } }> {
+  const result = await withRetry(
+    () =>
+      generateOutfit(
+        promptItems,
+        {
+          style: options.style || 'casual',
+          pose: options.pose,
+          lighting: options.lighting,
+          include_model: true,
+          include_user_face: true,
+          use_body_profile: true,
+          useSourcePhoto: options.useSourcePhoto ?? false,
+        },
+        // Without this every attempt would toast.
+        skipToast
+      ),
+    {
+      maxRetries: 3,
+      initialDelayMs: 2000, // AI operations need longer initial delay
+      backoffFactor: 2,
+      onRetry: (attempt, error, delayMs) => {
+        logger.info(`Retrying outfit render, attempt ${attempt}, waiting ${delayMs}ms`, error);
+      },
+    }
+  );
+
+  if (!result.success || !result.data) {
+    const apiError = getApiError(result.error);
+    if (apiError.code === RATE_LIMIT_EXCEEDED) {
+      useUpgradePromptStore.getState().open('rate_limit', apiError.message);
+    } else if (options.toastOnFailure) {
+      toastFailedRequest(result.error);
+    }
+    throw result.error || new Error('AI image generation failed after retries');
+  }
+
+  const { image_url, image_base64, provider, model, prompt } = result.data;
+  if (!image_url && !image_base64) {
+    throw new Error('The render came back empty');
+  }
+  return {
+    imageUrl: image_url || `data:image/png;base64,${image_base64}`,
+    meta: { provider, model, prompt },
+  };
+}
+
+/**
+ * Call before slow work; the answer tells whether that person has signed out
+ * since. What arrives then must not land in the next account's store.
+ */
+export function watchSignOut(): () => boolean {
+  const epoch = useOutfitStore.getState().resetEpoch;
+  return () => useOutfitStore.getState().resetEpoch !== epoch;
+}
+
+/** Render a saved outfit, upload the result as its primary look and show it. */
+async function generateAndAttachLook(
+  outfitId: string,
+  options: {
+    pose: string;
+    lighting: string;
+    useSourcePhoto?: boolean;
+    upload: Omit<Parameters<typeof outfitsApi.uploadOutfitImage>[2], 'isPrimary'>;
+  }
+): Promise<OutfitImage> {
+  const isSignedOut = watchSignOut();
+  const { outfits, selectedOutfit } = useOutfitStore.getState();
+  const outfit =
+    outfits.find((o) => o.id === outfitId) ||
+    (selectedOutfit?.id === outfitId ? selectedOutfit : await outfitsApi.getOutfit(outfitId));
+
+  const itemIds = new Set(outfit.item_ids);
+  const promptItems = (await outfitsApi.getAvailableItems(outfit.item_ids))
+    .filter((it) => itemIds.has(it.id))
+    // item_id lets the backend fetch this item's own image and send it to the
+    // model as a garment reference. it.image_url stays unused on purpose.
+    .map((it) => ({ item_id: it.id, name: it.name, category: it.category, colors: it.colors }));
+  if (promptItems.length === 0) {
+    throw new Error('No outfit items available for generation');
+  }
+
+  const { imageUrl } = await renderOutfitImage(promptItems, {
+    style: outfit.style,
+    pose: options.pose,
+    lighting: options.lighting,
+    useSourcePhoto: options.useSourcePhoto,
+    toastOnFailure: true,
+  });
+  if (isSignedOut()) throw new Error('Signed out');
+  const imageFile = await dataUrlToFile(imageUrl, `outfit-${outfitId}-${Date.now()}.png`);
+  const image = await outfitsApi.uploadOutfitImage(outfitId, imageFile, {
+    ...options.upload,
+    isPrimary: true,
+  });
+  if (isSignedOut()) return image;
+
+  invalidateOutfitList();
+  invalidateRequest(outfitDetailKey(outfitId));
+  useOutfitStore.setState((state) => {
+    // Also clears a `failed` entry left by an earlier attempt.
+    const generatingOutfits = new Map(state.generatingOutfits);
+    generatingOutfits.delete(outfitId);
+    return { ...withNewLook(state, outfitId, image), generatingOutfits };
+  });
+  useJobUiStore.getState().clearJob('outfit-generate');
+  return image;
+}
+
+/**
+ * Generation failures go only into `generatingOutfits` (card and pane show a
+ * retry there). The store's `error` would replace the whole outfit list.
+ */
+function markLookFailed(outfitId: string, message: string): void {
+  useOutfitStore.setState((state) => ({
+    generatingOutfits: withGenerationEntry(state.generatingOutfits, outfitId, {
+      status: 'failed',
+      error: message,
+    }),
+  }));
+  useJobUiStore.getState().clearJob('outfit-generate');
+}
+
 async function dataUrlToFile(dataUrl: string, filename: string): Promise<File> {
   const resp = await fetch(dataUrl);
   const blob = await resp.blob();
@@ -400,7 +558,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
   outfits: [],
   selectedOutfit: null,
   selectedOutfits: new Set(),
-  generationId: null,
   generatedImageUrl: null,
   generatingOutfits: new Map(),
   ...initialCreationState,
@@ -410,7 +567,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
   isLoadingMore: false,
   isDetailLoading: false,
   isGridView: true,
-  viewMode: 'all',
   sortBy: 'date_added',
   sortOrder: 'desc',
   error: null,
@@ -424,13 +580,12 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
   // Reset every piece of in-memory outfit state (F1-04): logout / forced
   // logout / user switch must never leave the previous account's outfits,
   // draft, preview, or generation state visible to the next sign-in. The wire
-  // cache is dropped separately (resetOutfitRequestCache).
+  // cache is dropped separately (clearRequestCache).
   reset: () => {
     set({
       outfits: [],
       selectedOutfit: null,
       selectedOutfits: new Set(),
-      generationId: null,
       generatedImageUrl: null,
       generatingOutfits: new Map(),
       ...initialCreationState,
@@ -440,7 +595,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       isLoadingMore: false,
       isDetailLoading: false,
       isGridView: true,
-      viewMode: 'all',
       sortBy: 'date_added',
       sortOrder: 'desc',
       error: null,
@@ -489,10 +643,12 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       // Coalesce concurrent identical fetches (StrictMode double-mount, two
       // components asking for the same list) onto one wire request, and reuse
       // a fresh result instead of re-requesting on every mount.
-      const response = await cacheRequest(
-        cacheKey,
-        () => outfitsApi.getOutfits(apiFilters),
-        { force: refresh, label: 'outfitStore.fetchOutfits' }
+      const response = await outfitSaves.read(() =>
+        cacheRequest(
+          cacheKey,
+          () => outfitsApi.getOutfits(apiFilters),
+          { force: refresh, label: 'outfitStore.fetchOutfits' }
+        )
       );
       if (get().resetEpoch !== generation) return;
       if (get().listFetchEpoch !== listGeneration) return;
@@ -548,7 +704,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       if (filters.search) apiFilters.search = filters.search;
       if (filters.isFavorite) apiFilters.is_favorite = true;
 
-      const response = await outfitsApi.getOutfits(apiFilters);
+      const response = await outfitSaves.read(() => outfitsApi.getOutfits(apiFilters));
       // F1-01: re-read AFTER the await — a concurrent refresh that resolved
       // meanwhile must not be clobbered by the pre-await snapshot. F1-09:
       // dedupe by id so offset pagination cannot double tiles after a
@@ -595,10 +751,12 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     // F1-11: capture the session generation before the await (see fetchOutfits).
     const generation = get().resetEpoch;
     try {
-      const outfit = await cacheRequest(
-        outfitDetailKey(id),
-        () => outfitsApi.getOutfit(id),
-        { label: 'outfitStore.fetchOutfitById' }
+      const outfit = await outfitSaves.read(() =>
+        cacheRequest(
+          outfitDetailKey(id),
+          () => outfitsApi.getOutfit(id),
+          { label: 'outfitStore.fetchOutfitById' }
+        )
       );
       if (get().resetEpoch !== generation) return;
       const state = get();
@@ -652,11 +810,6 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
   // Reset filters
   resetFilters: () => {
     set({ filters: initialFilters, page: 1 });
-  },
-
-  // Set view mode
-  setViewMode: (mode: 'all' | 'favorites' | 'recent') => {
-    set({ viewMode: mode, page: 1, filters: { ...get().filters, isFavorite: mode === 'favorites' } });
   },
 
   // Set sort by
@@ -729,14 +882,12 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
 
   // Duplicate outfit
   duplicateOutfit: async (outfitId: string) => {
+    const isSignedOut = watchSignOut();
     try {
       const duplicated = await outfitsApi.duplicateOutfit(outfitId);
+      if (isSignedOut()) return duplicated;
       invalidateOutfitList();
-      const state = get();
-      const newOutfits = [duplicated, ...state.outfits];
-      set({
-        outfits: newOutfits,
-      });
+      set((state) => withNewOutfit(state, duplicated));
       return duplicated;
     } catch (error) {
       const apiError = getApiError(error);
@@ -751,16 +902,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       await outfitsApi.deleteOutfit(outfitId);
       invalidateOutfitList();
       invalidateRequest(outfitDetailKey(outfitId));
-      const state = get();
-      const newOutfits = state.outfits.filter((o) => o.id !== outfitId);
-      const newSelected = new Set(state.selectedOutfits);
-      newSelected.delete(outfitId);
-
-      set({
-        outfits: newOutfits,
-        selectedOutfit: state.selectedOutfit?.id === outfitId ? null : state.selectedOutfit,
-        selectedOutfits: newSelected,
-      });
+      set((state) => withoutOutfits(state, new Set([outfitId])));
     } catch (error) {
       const apiError = getApiError(error);
       set({ error: apiError });
@@ -770,29 +912,19 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
 
   // Delete selected outfits
   deleteSelectedOutfits: async () => {
-    const state = get();
-    const { selectedOutfits } = state;
+    const { selectedOutfits } = get();
     if (selectedOutfits.size === 0) return;
 
     try {
       await outfitsApi.batchDeleteOutfits(Array.from(selectedOutfits));
       invalidateOutfitList();
       Array.from(selectedOutfits).forEach((id) => invalidateRequest(outfitDetailKey(id)));
-      const newOutfits = state.outfits.filter((o) => !selectedOutfits.has(o.id));
-      set({
-        outfits: newOutfits,
-        selectedOutfits: new Set(),
-      });
+      set((state) => withoutOutfits(state, selectedOutfits));
     } catch (error) {
       const apiError = getApiError(error);
       set({ error: apiError });
       throw error;
     }
-  },
-
-  // Set page
-  setPage: (page: number) => {
-    set({ page });
   },
 
   /**
@@ -881,74 +1013,33 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     const sourceKey = draftPreviewKey(creationItems, creationStyle);
 
     set({ previewStatus: 'processing', previewError: null });
+    const isSignedOut = watchSignOut();
 
-    // Mirrors the auto-generation options (`startGenerationForNewOutfit`),
-    // so what the user approves is what the old auto-generation would have
-    // produced. Deliberately NO `useSourcePhoto`: the preview lives in the
-    // outfit builder, and the source-photo "as worn" reference is upload-flow
-    // only. No `background`: the backend default owns that prompt fragment
-    // now. `skipToast`: this flow surfaces its own inline `previewError`, so
-    // the global error toast is suppressed — otherwise each withRetry attempt
-    // would also toast.
-    const aiResult = await withRetry(
-      () =>
-        generateOutfit(
-          promptItems,
-          {
-            style: creationStyle || 'casual',
-            pose: 'standing front',
-            lighting: 'studio',
-            include_model: true,
-            include_user_face: true,
-            use_body_profile: true,
-          },
-          skipToast
-        ),
-      {
-        maxRetries: 3,
-        initialDelayMs: 2000,
-        backoffFactor: 2,
-        onRetry: (attempt, error, delayMs) => {
-          logger.info(`Retrying outfit preview, attempt ${attempt}, waiting ${delayMs}ms`, error);
-        },
-      }
-    );
-
-    if (!aiResult.success || !aiResult.data) {
-      const previewApiError = getApiError(aiResult.error);
-      // The request went through `skipToast`, so the axios interceptor's
-      // global handling (including the RATE_LIMIT_EXCEEDED upgrade prompt)
-      // never fires. Surface the prompt here for the user's OWN plan limit —
-      // the one case a bare inline error string under-serves.
-      if (previewApiError.code === RATE_LIMIT_EXCEEDED) {
-        useUpgradePromptStore.getState().open('rate_limit', previewApiError.message);
-      }
+    // Same render as an auto-generated look, except that this flow shows its
+    // own inline `previewError` (no toast) and never uses the source photo:
+    // that "as worn" reference belongs to the upload flow.
+    try {
+      const { imageUrl, meta } = await renderOutfitImage(promptItems, {
+        style: creationStyle,
+        pose: 'standing front',
+        lighting: 'studio',
+        toastOnFailure: false,
+      });
+      if (isSignedOut()) return;
+      set({
+        previewStatus: 'ready',
+        previewImageDataUrl: imageUrl,
+        previewSourceKey: sourceKey,
+        previewError: null,
+        previewMeta: meta,
+      });
+    } catch (error) {
+      if (isSignedOut()) return;
       set({
         previewStatus: 'failed',
-        previewError: previewApiError.message || 'Could not render this look',
+        previewError: getApiError(error).message || 'Could not render this look',
       });
-      return;
     }
-
-    const imageUrl =
-      aiResult.data.image_url || `data:image/png;base64,${aiResult.data.image_base64}`;
-
-    if (!imageUrl) {
-      set({ previewStatus: 'failed', previewError: 'The render came back empty' });
-      return;
-    }
-
-    set({
-      previewStatus: 'ready',
-      previewImageDataUrl: imageUrl,
-      previewSourceKey: sourceKey,
-      previewError: null,
-      previewMeta: {
-        provider: aiResult.data.provider,
-        model: aiResult.data.model,
-        prompt: aiResult.data.prompt,
-      },
-    });
   },
 
   discardOutfitPreview: () => {
@@ -991,6 +1082,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     }
 
     set({ isLoading: true, error: null });
+    const isSignedOut = watchSignOut();
 
     let outfit: Outfit;
     try {
@@ -1005,11 +1097,12 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
         is_favorite: false,
       }, skipToast);
     } catch (error) {
-      set({ error: getApiError(error), isLoading: false });
+      if (!isSignedOut()) set({ error: getApiError(error), isLoading: false });
       throw error;
     }
+    if (isSignedOut()) return outfit;
 
-    set((current) => ({ outfits: [outfit, ...current.outfits], isLoading: false }));
+    set((current) => ({ ...withNewOutfit(current, outfit), isLoading: false }));
     // A new outfit changes list totals; drop the cached list so the next
     // read is authoritative.
     invalidateOutfitList();
@@ -1060,32 +1153,19 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
         throw uploaded.error || new Error('Upload failed after retries');
       }
 
+      if (isSignedOut()) return outfit;
       const image = uploaded.data;
       // Uploading the primary look changes the outfit's images; drop the
       // cached detail + list so the next read shows the new image.
       invalidateOutfitList();
       invalidateRequest(outfitDetailKey(outfit.id));
-      set((current) => ({
-        outfits: current.outfits.map((o) =>
-          o.id === outfit.id
-            ? {
-                ...o,
-                images: [
-                  ...(o.images || []).map((img) => ({
-                    ...img,
-                    is_primary: image.is_primary ? false : img.is_primary,
-                  })),
-                  image,
-                ],
-              }
-            : o
-        ),
-      }));
+      set((current) => withNewLook(current, outfit.id, image));
     } catch (error) {
       // The outfit is KEPT. Losing a saved outfit because its picture failed to
       // upload would be the worse outcome, and the look is regenerable from the
       // detail pane.
       logger.error('Outfit saved but preview upload failed', error);
+      if (isSignedOut()) return outfit;
       set({
         error: {
           message: 'Outfit saved, but the look could not be attached. Generate it again from the outfit.',
@@ -1103,6 +1183,7 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     options: { pose?: string; variations?: number; lighting?: string; body_profile_id?: string } = {}
   ) => {
     let generationId: string | undefined;
+    const isSignedOut = watchSignOut();
     set({
       error: null,
       generatingOutfits: withGenerationEntry(get().generatingOutfits, outfitId, { status: 'pending' }),
@@ -1111,9 +1192,9 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
     try {
       const response = await outfitsApi.generateOutfitVisualization(outfitId, options);
       generationId = response.generation_id;
+      if (isSignedOut()) return;
 
       set({
-        generationId: response.generation_id,
         // Client still does the heavy AI call next — treat as processing
         generatingOutfits: withGenerationEntry(get().generatingOutfits, outfitId, { status: 'processing' }),
       });
@@ -1121,308 +1202,71 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
       // Do not poll generation status in parallel: this path generates and
       // uploads client-side, and concurrent polling can flip the job status
       // to completed/failed before the upload finishes.
-
-      // Generate outfit via backend AI service, then upload to backend to mark completion.
-      const state = get();
-      let outfit =
-        state.outfits.find((o) => o.id === outfitId) ||
-        (state.selectedOutfit?.id === outfitId ? state.selectedOutfit : null);
-
-      if (!outfit) {
-        outfit = await outfitsApi.getOutfit(outfitId);
-      }
-
-      const itemIds = new Set(outfit.item_ids);
-      const availableItems = await outfitsApi.getAvailableItems(outfit.item_ids);
-      const promptItems: Parameters<typeof generateOutfit>[0] = [];
-      for (const it of availableItems) {
-        if (itemIds.has(it.id)) {
-          // item_id lets the backend fetch this item's own image and send it to
-          // the model as a garment reference. it.image_url stays unused on
-          // purpose: the id is the contract, the backend resolves the image.
-          promptItems.push({ item_id: it.id, name: it.name, category: it.category, colors: it.colors });
-        }
-      }
-
-      if (promptItems.length === 0) {
-        throw new Error('No outfit items available for generation');
-      }
-
-      // Generate outfit using backend AI service with retry
-      const aiResult = await withRetry(
-        () =>
-          generateOutfit(promptItems, {
-            style: outfit.style || 'casual',
-            pose: mapPoseToPrompt(options.pose),
-            lighting: options.lighting || 'studio',
-            include_model: true,
-            // Match the auto-generation options (`startGenerationForNewOutfit`)
-            // so a Regenerate from the detail pane produces the same style of
-            // look (avatar face + body profile) as the original create/upload
-            // render, instead of a faceless generic model.
-            include_user_face: true,
-            use_body_profile: true,
-          }),
-        {
-          maxRetries: 3,
-          initialDelayMs: 2000, // AI operations need longer initial delay
-          backoffFactor: 2,
-          onRetry: (attempt, error, delayMs) => {
-            logger.info(`Retrying outfit generation, attempt ${attempt}, waiting ${delayMs}ms`, error);
-          },
-        }
-      );
-
-      if (!aiResult.success || !aiResult.data) {
-        throw aiResult.error || new Error('AI image generation failed after retries');
-      }
-
-      // Get the image URL - either direct URL or convert base64 to data URL
-      const imageUrl = aiResult.data.image_url || `data:image/png;base64,${aiResult.data.image_base64}`;
-
-      if (!imageUrl) {
-        throw new Error('AI image generation returned no image');
-      }
-
-      const imageFile = await dataUrlToFile(
-        imageUrl,
-        `outfit-${outfitId}-${Date.now()}.png`
-      );
-
-      // F1-07: the generation_id is unique per generation, so it doubles as
-      // the idempotency key — retries of this upload replay the original
-      // row instead of inserting a duplicate outfit image.
-      const uploaded = await outfitsApi.uploadOutfitImage(outfitId, imageFile, {
-        isPrimary: true,
-        pose: options.pose || 'front',
-        lighting: options.lighting,
-        body_profile_id: options.body_profile_id,
-        generation_id: response.generation_id,
-        client_request_id: response.generation_id,
+      const image = await generateAndAttachLook(outfitId, {
+        pose: mapPoseToPrompt(options.pose),
+        lighting: options.lighting || 'studio',
+        upload: {
+          pose: options.pose || 'front',
+          lighting: options.lighting,
+          body_profile_id: options.body_profile_id,
+          generation_id: response.generation_id,
+          // F1-07: unique per generation, so a retried upload replays the
+          // original row instead of inserting a duplicate outfit image.
+          client_request_id: response.generation_id,
+        },
       });
-
-      // A new look changes the outfit's images; drop cached list + detail.
-      invalidateOutfitList();
-      invalidateRequest(outfitDetailKey(outfitId));
-
-      // Update local outfits list with the new image
-      const current = get();
-      const updatedOutfits = current.outfits.map((o) => {
-        if (o.id !== outfitId) return o;
-
-        const existingImages = (o.images || []).map((img) => ({
-          ...img,
-          is_primary: uploaded.is_primary ? false : img.is_primary,
-        }));
-
-        const images: OutfitImage[] = [...existingImages, uploaded];
-        return { ...o, images };
-      });
-
-      // A successful manual generation must also clear this outfit's
-      // fire-and-forget map entry: without this, a look that auto-gen had
-      // marked `failed` stays a "Generation failed" card (and pane notice)
-      // forever, even after the user successfully regenerates from the pane.
-      const successMap = new Map(current.generatingOutfits);
-      successMap.delete(outfitId);
-
-      set({
-        outfits: updatedOutfits,
-        selectedOutfit:
-          current.selectedOutfit?.id === outfitId
-            ? { ...current.selectedOutfit, images: [...(current.selectedOutfit.images || []).map((img) => ({ ...img, is_primary: uploaded.is_primary ? false : img.is_primary })), uploaded] }
-            : current.selectedOutfit,
-        generatedImageUrl: uploaded.image_url,
-        generatingOutfits: successMap,
-      });
-      try {
-        const { useJobUiStore } = await import('@/stores/jobUiStore');
-        useJobUiStore.getState().clearJob('outfit-generate');
-      } catch {
-        logger.error('Failed to clear outfit-generate job from jobUiStore');
-      }
+      if (!isSignedOut()) set({ generatedImageUrl: image.image_url });
     } catch (error) {
-      const apiError = getApiError(error);
+      if (isSignedOut()) return;
+      const { message } = getApiError(error);
       if (generationId) {
-        void outfitsApi.failOutfitGeneration(outfitId, generationId, apiError.message).catch((failureError) => {
+        void outfitsApi.failOutfitGeneration(outfitId, generationId, message).catch((failureError) => {
           logger.error('Failed to persist outfit generation failure', failureError);
         });
       }
-      // Mirror the failure into the map so the grid card (and the pane notice
-      // built from `generatingOutfits`) shows the retry state consistently.
-      const failedMap = new Map(get().generatingOutfits);
-      failedMap.set(outfitId, { status: 'failed', error: apiError.message });
-      // F2b-03: generation failures must NOT clobber the store's list-level
-      // `error` — OutfitsPage swaps the whole list for the "Couldn't load
-      // outfits" ErrorState whenever it is set. The failedMap entry above is
-      // the designed channel for generation failures.
-      set({ generatingOutfits: failedMap });
-      try {
-        const { useJobUiStore } = await import('@/stores/jobUiStore');
-        useJobUiStore.getState().clearJob('outfit-generate');
-      } catch {
-        logger.error('Failed to clear outfit-generate job from jobUiStore');
-      }
+      markLookFailed(outfitId, message);
     }
   },
 
   // Reset generation state
   resetGeneration: () => {
     set({
-      generationId: null,
       generatedImageUrl: null,
     });
   },
 
   // Start generation for newly created outfit (fire-and-forget, updates generatingOutfits map)
   startGenerationForNewOutfit: (outfitId: string, options?: { useSourcePhoto?: boolean }) => {
-    // Run async generation in background
-    (async () => {
-      try {
-        // Update status to processing
-        const state = get();
-        const newMap = new Map(state.generatingOutfits);
-        newMap.set(outfitId, { status: 'processing' });
-        set({ generatingOutfits: newMap });
+    const isSignedOut = watchSignOut();
+    const { generatingOutfits, outfits } = get();
+    set({
+      generatingOutfits: withGenerationEntry(generatingOutfits, outfitId, { status: 'processing' }),
+    });
+    // Surface pill even if OutfitsPage effect has not run yet
+    const name = outfits.find((o) => o.id === outfitId)?.name;
+    useJobUiStore.getState().setJob({
+      id: 'outfit-generate',
+      label: name ? `Generating look · ${name}` : 'Generating outfit look…',
+      isActive: true,
+      href: '/outfits',
+    });
 
-        // Surface pill even if OutfitsPage effect has not run yet
-        try {
-          const outfit = state.outfits.find((o) => o.id === outfitId);
-          const { useJobUiStore } = await import('@/stores/jobUiStore');
-          useJobUiStore.getState().setJob({
-            id: 'outfit-generate',
-            label: outfit?.name
-              ? `Generating look · ${outfit.name}`
-              : 'Generating outfit look…',
-            isActive: true,
-            href: '/outfits',
-          });
-        } catch {
-          logger.error('Failed to set outfit-generate job from jobUiStore');
-        }
-
-        // Get outfit data
-        let outfit = state.outfits.find((o) => o.id === outfitId);
-        if (!outfit) {
-          outfit = await outfitsApi.getOutfit(outfitId);
-        }
-
-        // Get items for generation
-        const itemIds = new Set(outfit.item_ids);
-        const availableItems = await outfitsApi.getAvailableItems(outfit.item_ids);
-        const promptItems: Parameters<typeof generateOutfit>[0] = [];
-        for (const it of availableItems) {
-          if (itemIds.has(it.id)) {
-            // See startGeneration: item_id is how the backend resolves this
-            // item's image into a garment reference for the model.
-            promptItems.push({ item_id: it.id, name: it.name, category: it.category, colors: it.colors });
-          }
-        }
-
-        if (promptItems.length === 0) {
-          throw new Error('No outfit items available for generation');
-        }
-
-        // Generate outfit using backend AI service with retry
-        const aiResult = await withRetry(
-          () =>
-            generateOutfit(promptItems, {
-              style: outfit.style || 'casual',
-              pose: 'standing front',
-              lighting: 'studio',
-              include_model: true,
-              include_user_face: true,
-              use_body_profile: true,
-              // Upload flow only: the outfit came from one uploaded photo, so
-              // the backend sends that photo as an "as worn" reference.
-              useSourcePhoto: options?.useSourcePhoto ?? false,
-            }),
-          {
-            maxRetries: 3,
-            initialDelayMs: 2000,
-            backoffFactor: 2,
-            onRetry: (attempt, error, delayMs) => {
-              logger.info(`Retrying auto outfit generation, attempt ${attempt}, waiting ${delayMs}ms`, error);
-            },
-          }
-        );
-
-        if (!aiResult.success || !aiResult.data) {
-          throw aiResult.error || new Error('AI image generation failed after retries');
-        }
-
-        // Get the image URL
-        const imageUrl = aiResult.data.image_url || `data:image/png;base64,${aiResult.data.image_base64}`;
-        if (!imageUrl) {
-          throw new Error('AI image generation returned no image');
-        }
-
-        // Convert to file and upload. F1-07: stable key per upload attempt —
-        // the transport interceptor re-issues the identical multipart body,
-        // and the backend replays the original row for a repeated key
-        // instead of inserting a duplicate outfit image.
-        const imageFile = await dataUrlToFile(
-          imageUrl,
-          `outfit-${outfitId}-${Date.now()}.png`
-        );
-
-        // The backend caps client_request_id at 64 chars (outfits.py:
-        // `client_request_id: str = Form(None, max_length=64)`), and
-        // `outfitId` is a 36-char UUID, so the suffix uses base36 timestamps
-        // and a short random — the previous decimal `Date.now()` (13 chars)
-        // pushed the key to exactly 64 with zero headroom.
-        const clientRequestId = `auto-${outfitId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-        const uploaded = await outfitsApi.uploadOutfitImage(outfitId, imageFile, {
-          isPrimary: true,
-          pose: 'front',
-          client_request_id: clientRequestId,
-        });
-
-        invalidateOutfitList();
-        invalidateRequest(outfitDetailKey(outfitId));
-
-        // Update outfits with new image and remove from generatingOutfits
-        const current = get();
-        const updatedOutfits = current.outfits.map((o) => {
-          if (o.id !== outfitId) return o;
-          const images: OutfitImage[] = [...(o.images || []), uploaded];
-          return { ...o, images };
-        });
-
-        const finalMap = new Map(current.generatingOutfits);
-        finalMap.delete(outfitId);
-
-        set({
-          outfits: updatedOutfits,
-          generatingOutfits: finalMap,
-        });
-
-        // Clear pill if OutfitsPage is not mounted (user left after create).
-        try {
-          const { useJobUiStore } = await import('@/stores/jobUiStore');
-          useJobUiStore.getState().clearJob('outfit-generate');
-        } catch {
-          logger.error('Failed to clear outfit-generate job from jobUiStore');
-        }
-
-      } catch (error) {
-        logger.error('Auto generation failed for outfit', outfitId, error);
-        // Mark as failed in the map
-        const current = get();
-        const failedMap = new Map(current.generatingOutfits);
-        failedMap.set(outfitId, {
-          status: 'failed',
-          error: getApiError(error).message || 'Generation failed',
-        });
-        set({ generatingOutfits: failedMap });
-        try {
-          const { useJobUiStore } = await import('@/stores/jobUiStore');
-          useJobUiStore.getState().clearJob('outfit-generate');
-        } catch {
-          logger.error('Failed to clear outfit-generate job from jobUiStore');
-        }
-      }
-    })();
+    generateAndAttachLook(outfitId, {
+      pose: 'standing front',
+      lighting: 'studio',
+      useSourcePhoto: options?.useSourcePhoto,
+      upload: {
+        pose: 'front',
+        // F1-07: one key per upload, so a re-sent body cannot insert a duplicate
+        // image. The backend caps it at 64 chars; `outfitId` is a 36-char UUID,
+        // so the suffix is a base36 timestamp and a short random.
+        client_request_id: `auto-${outfitId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      },
+    }).catch((error) => {
+      if (isSignedOut()) return;
+      logger.error('Auto generation failed for outfit', outfitId, error);
+      markLookFailed(outfitId, getApiError(error).message || 'Generation failed');
+    });
   },
 
   // Clear error
@@ -1433,34 +1277,18 @@ export const useOutfitStore = create<OutfitState>((set, get) => ({
 // SELECTORS
 // ============================================================================
 
-export const selectOutfits = (state: OutfitState) => state.outfits;
 export const selectFilteredOutfits = (state: OutfitState) =>
   applyFiltersAndSort(state.outfits, state.filters, state.sortBy, state.sortOrder);
-export const selectSelectedOutfit = (state: OutfitState) => state.selectedOutfit;
 
 // ============================================================================
 // HOOKS
 // ============================================================================
 
 /**
- * Hook to get all outfits
- */
-export function useOutfits(): Outfit[] {
-  return useOutfitStore(selectOutfits);
-}
-
-/**
  * Hook to get filtered outfits
  */
 export function useFilteredOutfits(): Outfit[] {
   return useOutfitStore(useShallow(selectFilteredOutfits));
-}
-
-/**
- * Hook to get selected outfit
- */
-export function useSelectedOutfit(): Outfit | null {
-  return useOutfitStore(selectSelectedOutfit);
 }
 
 /**

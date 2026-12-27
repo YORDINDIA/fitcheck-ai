@@ -4,10 +4,9 @@ Item Pydantic models for validation and serialization.
 
 from pydantic import BaseModel, Field, field_validator
 from typing import Any, Dict, List, Optional
-from uuid import UUID
 from datetime import datetime
 
-from app.models.common import sent_fields
+from app.models.common import StoredUrl, sent_fields
 
 
 # Valid categories for items
@@ -51,23 +50,13 @@ def normalize_tag_list(value: Any) -> List[str]:
 
 
 class ItemImageBase(BaseModel):
-    """Base model for item images."""
-    image_url: str
-    thumbnail_url: Optional[str] = None
-    storage_path: Optional[str] = None
+    """An image a client sends with a new item."""
+    image_url: StoredUrl
+    thumbnail_url: Optional[StoredUrl] = None
+    storage_path: Optional[StoredUrl] = None
     is_primary: bool = False
     width: Optional[int] = None
     height: Optional[int] = None
-
-
-class ItemImage(ItemImageBase):
-    """Complete item image model."""
-    id: UUID
-    item_id: UUID
-    created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 # ============================================================================
@@ -78,12 +67,7 @@ class ItemImage(ItemImageBase):
 class ItemBase(BaseModel):
     """Base item model with common fields.
 
-    Deliberately carries no rejecting validators: ItemResponse reuses this
-    base for serialization, so a legacy row must never 500 a read (same
-    documented pattern as OutfitBase/OutfitCreate). Input strictness —
-    category/condition whitelists, price bounds — lives on ItemCreate and
-    ItemUpdate. Tag-list normalization below is lenient (never raises), so it
-    is safe for both input and response sides.
+    The category and condition whitelists live on ItemCreate and ItemUpdate.
     """
     name: str = Field(..., min_length=1, max_length=255)
     category: str
@@ -124,8 +108,8 @@ class ItemCreate(ItemBase):
     # Original source photo reference (set by AI extraction flows; optional for
     # manual creation). Used as the reference image for product-image
     # regeneration so the exact garment (pattern, texture, branding) is preserved.
-    source_image_url: Optional[str] = None
-    source_image_storage_path: Optional[str] = None
+    source_image_url: Optional[StoredUrl] = None
+    source_image_storage_path: Optional[StoredUrl] = None
     # Client-generated idempotency key (F1-07): transport retries re-issue the
     # same body, and the create endpoint replays the original row for a
     # repeated key instead of inserting a duplicate item.
@@ -229,31 +213,9 @@ def sent_item_fields(update: BaseModel) -> Dict[str, Any]:
     return sent_fields(update, ItemBase, _NULL_RESETS)
 
 
-class ItemResponse(ItemBase):
-    """Model for item response with all fields."""
-    id: UUID
-    user_id: UUID
+class ItemRow(ItemBase):
+    """What clients may rely on in a stored item: ``fill_nulls`` uses the defaults."""
     usage_times_worn: int = 0
-    usage_last_worn: Optional[datetime] = None
-    cost_per_wear: Optional[float] = None
-    created_at: datetime
-    updated_at: datetime
-    images: List[ItemImage] = Field(default_factory=list)
-    source_image_url: Optional[str] = None
-    source_image_storage_path: Optional[str] = None
-
-    class Config:
-        from_attributes = True
-
-
-class ItemListResponse(BaseModel):
-    """Model for paginated item list response."""
-    items: List[ItemResponse]
-    total: int
-    page: int
-    total_pages: int
-    has_next: bool = False
-    has_prev: bool = False
 
 
 class BatchSaveEntry(BaseModel):

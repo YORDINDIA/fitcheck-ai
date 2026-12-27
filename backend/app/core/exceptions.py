@@ -60,24 +60,6 @@ class AuthenticationError(FitCheckException):
         super().__init__(message, details, error_code)
 
 
-class TokenExpiredError(AuthenticationError):
-    """Raised when an access token has expired."""
-    
-    error_code = "AUTH_TOKEN_EXPIRED"
-    
-    def __init__(self, message: str = "Access token has expired"):
-        super().__init__(message)
-
-
-class InvalidTokenError(AuthenticationError):
-    """Raised when a token is invalid or malformed."""
-    
-    error_code = "AUTH_TOKEN_INVALID"
-    
-    def __init__(self, message: str = "Invalid or malformed token"):
-        super().__init__(message)
-
-
 class EmailAlreadyExistsError(FitCheckException):
     """Raised when trying to register with an existing email."""
 
@@ -317,11 +299,12 @@ class ServiceError(FitCheckException):
         message: str = "Service temporarily unavailable",
         service_name: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
+        error_code: Optional[str] = None,
     ):
         _details = details or {}
         if service_name:
             _details["service"] = service_name
-        super().__init__(message, _details)
+        super().__init__(message, _details, error_code)
 
 
 class BillingNotConfiguredError(ServiceError):

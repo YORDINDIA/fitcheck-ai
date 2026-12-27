@@ -11,6 +11,7 @@ import '../../../domain/enums/condition.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/constants/api_constants.dart';
 import '../../../core/exceptions/app_exceptions.dart';
+import '../../../core/network/job_start.dart';
 import '../../../core/services/sse_service.dart';
 import '../models/batch_extraction_models.dart';
 import '../../../core/utils/error_handler.dart';
@@ -370,7 +371,6 @@ class ItemRepository {
         StagedImage(
           sourcePath: file.path,
           storagePath: raw['storage_path']?.toString(),
-          imageUrl: raw['image_url']?.toString(),
         ),
       );
     }
@@ -405,13 +405,16 @@ class ItemRepository {
     });
   }
 
-  /// Update item
-  Future<ItemModel> updateItem(String itemId, UpdateItemRequest request) async {
+  /// Update item. [changes] is the request body: a field it leaves out keeps
+  /// its value, a null clears it.
+  Future<ItemModel> updateItem(
+    String itemId,
+    Map<String, Object?> changes,
+  ) async {
     return runDioRequest(() async {
-      final payload = _normalizeUpdateItemPayload(request.toJson());
       final response = await _apiClient.put(
         '${ApiConstants.items}/$itemId',
-        data: payload,
+        data: changes,
       );
       return _parseItem(response.data);
     });
@@ -618,55 +621,18 @@ class ItemRepository {
   }
 
   /// Delete item image
+  ///
+  /// A photo that is already gone counts as deleted.
   Future<void> deleteItemImage(String itemId, String imageId) async {
-    await runDioRequest(() async {
-      await _apiClient.delete('${ApiConstants.items}/$itemId/images/$imageId');
-    });
-  }
-
-  /// Check for duplicates
-  Future<List<ItemModel>> checkDuplicates(CreateItemRequest request) async {
-    return runDioRequest(() async {
-      final payload = _normalizeCreateItemPayload(request.toJson());
-      final response = await _apiClient.post(
-        '${ApiConstants.items}/check-duplicates',
-        data: payload,
-      );
-      final data = _extractDataMap(response.data);
-      final duplicates = data['duplicates'];
-      if (duplicates is! List) {
-        return [];
-      }
-      final ids = duplicates
-          .whereType<Map<String, dynamic>>()
-          .map((item) => item['id']?.toString())
-          .whereType<String>()
-          .toList();
-      final results = <ItemModel>[];
-      for (final id in ids) {
-        results.add(await getItem(id));
-      }
-      return results;
-    });
-  }
-
-  /// Find similar items
-  Future<List<ItemModel>> findSimilarItems(String itemId) async {
-    return runDioRequest(() async {
-      final response = await _apiClient.get(
-        '${ApiConstants.items}/$itemId/similar',
-      );
-      final data = _extractDataMap(response.data);
-      final items = data['items'];
-      if (items is! List) {
-        return [];
-      }
-      return items
-          .whereType<Map<String, dynamic>>()
-          .map(_normalizeItemJson)
-          .map(ItemModel.fromJson)
-          .toList();
-    });
+    try {
+      await runDioRequest(() async {
+        await _apiClient.delete(
+          '${ApiConstants.items}/$itemId/images/$imageId',
+        );
+      });
+    } on NotFoundException {
+      return;
+    }
   }
 
   /// Get item statistics
@@ -677,40 +643,20 @@ class ItemRepository {
     });
   }
 
-  /// Extract items from image using AI (SYNCHRONOUS)
-  /// Backend returns items immediately - no polling needed for single item extraction
-  /// Use batch extraction endpoints for async processing with multiple images
-  Future<SyncExtractionResponse> extractItemsFromImage(File image) async {
-    try {
-      final bytes = await image.readAsBytes();
-      final imageBase64 = base64Encode(bytes);
-
-      final response = await _apiClient.postWithExtendedTimeout(
-        ApiConstants.aiExtractItems,
-        data: {'image': imageBase64},
-      );
-
-      // Backend returns { "data": { "items": [...], "overall_confidence": 0.8, ... }, "message": "..." }
-      final data = _extractDataMap(response.data);
-
-      return SyncExtractionResponse.fromJson(data);
-    } on DioException catch (e) {
-      throw handleDioException(e);
-    } catch (e) {
-      rethrow;
-    }
-  }
-
   /// Start async extraction for a single image (with SSE progress updates)
   /// Returns job info to connect to SSE stream for real-time updates
-  Future<SingleExtractionJob> extractItemsFromImageAsync(File image) async {
+  Future<SingleExtractionJob> extractItemsFromImageAsync(
+    File image, {
+    JobStart? start,
+  }) async {
     return runDioRequest(() async {
       final bytes = await image.readAsBytes();
       final imageBase64 = base64Encode(bytes);
 
-      final response = await _apiClient.post(
+      final response = await _apiClient.postJobStart(
         ApiConstants.aiSingleExtract,
         data: {'image': imageBase64, 'auto_generate': true},
+        start: start,
       );
 
       final data = _extractDataMap(response.data);
@@ -746,123 +692,6 @@ class ItemRepository {
       );
       return (response.data as Map).cast<String, dynamic>();
     });
-  }
-
-  /// Generate a product image for a detected clothing item
-  /// This creates an isolated product-style image of just the clothing item
-  /// without the person/background, suitable for catalog display
-  Future<ProductImageGenerationResponse> generateProductImage({
-    required String itemDescription,
-    required String category,
-    String? subCategory,
-    List<String>? colors,
-    String? material,
-    String? pattern,
-    String background = 'white',
-    String viewAngle = 'front',
-    bool includeShadows = false,
-    // URL-first by default: the backend persists the render and returns
-    // image_url; the inline base64 fallback only appears on storage failure.
-    bool saveToStorage = true,
-  }) async {
-    try {
-      final response = await _apiClient.postWithExtendedTimeout(
-        ApiConstants.aiGenerateProductImage,
-        data: {
-          'item_description': itemDescription,
-          'category': category,
-          if (subCategory != null) 'sub_category': subCategory,
-          'colors': colors ?? [],
-          if (material != null) 'material': material,
-          if (pattern != null) 'pattern': pattern,
-          'background': background,
-          'view_angle': viewAngle,
-          'include_shadows': includeShadows,
-          'save_to_storage': saveToStorage,
-        },
-      );
-
-      final data = _extractDataMap(response.data);
-      final result = ProductImageGenerationResponse.fromJson(data);
-
-      return result;
-    } on DioException catch (e) {
-      throw handleDioException(e);
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  /// Generate product images for all detected items sequentially
-  /// Returns a list of DetectedItemDataWithImage with generated images
-  Future<List<DetectedItemDataWithImage>> generateProductImagesForItems(
-    List<DetectedItemData> items,
-  ) async {
-    final results = <DetectedItemDataWithImage>[];
-
-    // Process items sequentially to avoid overwhelming the API
-    // (parallel processing could be added later with rate limiting)
-    for (final item in items) {
-      try {
-        final response = await generateProductImage(
-          itemDescription:
-              item.detailedDescription ?? item.subCategory ?? item.category,
-          category: item.category,
-          subCategory: item.subCategory,
-          colors: item.colors,
-          material: item.material,
-          pattern: item.pattern,
-        );
-
-        // Convert base64 to data URL for display
-        final dataUrl = 'data:image/png;base64,${response.imageBase64}';
-
-        results.add(
-          DetectedItemDataWithImage(
-            tempId: item.tempId,
-            category: item.category,
-            subCategory: item.subCategory,
-            colors: item.colors,
-            material: item.material,
-            pattern: item.pattern,
-            brand: item.brand,
-            confidence: item.confidence,
-            detailedDescription: item.detailedDescription,
-            personId: item.personId,
-            personLabel: item.personLabel,
-            isCurrentUserPerson: item.isCurrentUserPerson,
-            includeInWardrobe: item.includeInWardrobe,
-            status: 'generated',
-            generatedImageUrl: dataUrl,
-            name: item.subCategory ?? item.category,
-          ),
-        );
-      } catch (e) {
-        // Add item with error status
-        results.add(
-          DetectedItemDataWithImage(
-            tempId: item.tempId,
-            category: item.category,
-            subCategory: item.subCategory,
-            colors: item.colors,
-            material: item.material,
-            pattern: item.pattern,
-            brand: item.brand,
-            confidence: item.confidence,
-            detailedDescription: item.detailedDescription,
-            personId: item.personId,
-            personLabel: item.personLabel,
-            isCurrentUserPerson: item.isCurrentUserPerson,
-            includeInWardrobe: item.includeInWardrobe,
-            status: 'generation_failed',
-            generationError: ErrorHandler.extractMessage(e),
-            name: item.subCategory ?? item.category,
-          ),
-        );
-      }
-    }
-
-    return results;
   }
 
   Map<String, dynamic> _extractDataMap(dynamic payload) {
@@ -1003,47 +832,8 @@ class ItemRepository {
     return normalized;
   }
 
-  /// Optional fields the edit form manages; an explicit null means the user
-  /// cleared the field and must reach the backend so the column is nulled
-  /// (the update endpoint uses exclude_unset, so an absent key would keep
-  /// the old value).
-  static const _clearableOptionalKeys = <String>{
-    'notes',
-    'brand',
-    'size',
-    'material',
-    'pattern',
-    'price',
-    'purchase_location',
-    'colors',
-    'tags',
-    'occasion_tags',
-  };
-
-  Map<String, dynamic> _normalizeUpdateItemPayload(
-    Map<String, dynamic> payload,
-  ) {
-    final normalized = Map<String, dynamic>.from(payload);
-    if (normalized.containsKey('purchaseDate')) {
-      normalized['purchase_date'] = normalized.remove('purchaseDate');
-    }
-    _remapKey(normalized, 'location', 'purchase_location');
-    _remapKey(normalized, 'description', 'notes');
-    // Forward explicit nulls only for optional fields the edit form manages,
-    // so clearing a field clears the column. Required fields (name, category,
-    // condition) and fields the form never sends (purchase_date) keep the
-    // old null-stripping so they can never be wiped incidentally.
-    normalized.removeWhere(
-      (key, value) => value == null && !_clearableOptionalKeys.contains(key),
-    );
-    return normalized;
-  }
-
   void _remapKey(Map<String, dynamic> payload, String from, String to) {
     if (!payload.containsKey(from)) return;
-    // Transfer null values too: the update path forwards explicit nulls for
-    // clearable optional fields. The create path strips them afterwards, so
-    // create behavior is unchanged.
     payload[to] = payload.remove(from);
   }
 
@@ -1088,12 +878,10 @@ class StagedImage {
   const StagedImage({
     required this.sourcePath,
     this.storagePath,
-    this.imageUrl,
   });
 
   final String sourcePath;
   final String? storagePath;
-  final String? imageUrl;
 }
 
 /// One entry the batch route could not save.

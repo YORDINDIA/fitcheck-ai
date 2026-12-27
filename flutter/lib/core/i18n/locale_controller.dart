@@ -27,11 +27,6 @@ class LocaleSelection {
   Locale resolve(List<Locale> deviceLocales) =>
       LocaleRegistry.resolve(preferredAsc: asc, deviceLocales: deviceLocales);
 
-  LocaleSelection copyWith({String? asc, bool clearAsc = false, bool? loaded}) =>
-      LocaleSelection(
-        asc: clearAsc ? null : (asc ?? this.asc),
-        loaded: loaded ?? this.loaded,
-      );
 }
 
 /// Reads, applies and persists the app language.
@@ -77,14 +72,15 @@ class LocaleController extends Notifier<LocaleSelection> {
     }
 
     // Best-effort backend sync: the settings endpoint carries the same value
-    // and is what AI prompts read. A failure here must not revert the UI.
+    // and is what AI prompts read. Null clears the stored choice, so the
+    // backend follows Accept-Language again; any code would count as the
+    // user's pick. A failure here must not revert the UI.
     try {
       await ref
           .read(_settingsRepositoryProvider)
-          .updateSettings({'language': asc ?? 'en'});
+          .updateSettings({'language': asc});
     } catch (_) {
-      // Offline or signed out. The local choice still applies, and the next
-      // successful settings load carries it up.
+      // Offline or signed out: the local choice still applies.
     }
   }
 }

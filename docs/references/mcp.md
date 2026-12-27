@@ -1,6 +1,6 @@
 # MCP server & ChatGPT app (agent surface)
 
-Last updated: 2026-09-13
+Last updated: 2026-12-24
 
 FitCheck exposes its API to AI agents through **MCP** (Model Context
 Protocol, streamable HTTP). One codebase in `backend/app/mcp/`, two mounts:
@@ -104,7 +104,7 @@ Regenerate after widget changes: `cd widgets && npm run build`.
 | Variable | Meaning |
 |---|---|
 | `PUBLIC_API_BASE_URL` | Public origin of the backend (metadata URLs) |
-| `MCP_OAUTH_ISSUER` | OAuth issuer URL; **setting it enables** `/oauth/*` (blank = OAuth disabled, 503) |
+| `MCP_OAUTH_ISSUER` | OAuth issuer URL; **setting it enables** `/oauth/*` (blank = OAuth disabled, 503). Spaces and a trailing slash are ignored |
 | `MCP_JWT_SECRET` | HS256 key for MCP tokens (falls back to `SUPABASE_JWT_SECRET`) |
 | `MCP_REDIRECT_URI_ALLOWLIST` | Comma-separated redirect URI roots for DCR. Each root matches its exact scheme, host, and port; a path root matches that path or a child path. Blank disables registration. |
 

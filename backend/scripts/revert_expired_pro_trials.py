@@ -224,6 +224,7 @@ def main() -> int:
                 "trial_end": None,
                 "current_period_end": None,
                 "cancel_at_period_end": False,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
             }
             if include_paid:
                 # INCLUDE_PAID is only permitted after the operator has

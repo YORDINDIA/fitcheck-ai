@@ -10,11 +10,18 @@ on:
       - main
     paths:
       - 'frontend/**'
+      # frontend/src/lib/__tests__/widget-openai.test.ts covers widgets/src.
+      - 'widgets/**'
+      - 'backend/app/mcp/static/**'
+      - '.github/workflows/frontend-ci.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'frontend/**'
+      - 'widgets/**'
+      - 'backend/app/mcp/static/**'
+      - '.github/workflows/frontend-ci.yml'
 
 jobs:
   lint-and-build:
@@ -46,3 +53,31 @@ jobs:
 
       - name: Test
         run: npm run test
+
+  widgets:
+    name: Widgets Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: widgets
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: widgets/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # The backend serves the committed bundles, not this build.
+      - name: Check that the committed bundles are current
+        run: test -z "$(git status --porcelain -- ../backend/app/mcp/static)"

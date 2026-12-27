@@ -16,10 +16,9 @@ the key lives under the TEMP layout (``tmp/{user}/batch/{uuid}.webp``). Two
 things make a bare key write insufficient:
 
 1. ``materialize_image_urls`` can re-mint a ``tmp/`` key (it is servable),
-   but the weekly temp cleanup (``scripts/cleanup_temp_assets.py``) deletes
-   the object, so the row would break again at the next cleanup.
+   but ``tmp/`` is staging: the job that made the object may delete it.
 2. ``scripts/backfill_storage_paths.py`` deliberately refuses preview keys —
-   by design, preview keys are never DB-referenced.
+   by design, a saved image never lives under a preview key.
 
 The durable fix is what the social-import save flow already does at save
 time: PROMOTE the temp object to a canonical ``{user}/items/...`` object

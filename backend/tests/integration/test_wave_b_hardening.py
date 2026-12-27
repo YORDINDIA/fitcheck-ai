@@ -372,12 +372,15 @@ async def test_stripe_webhook_duplicate_event_is_acknowledged_without_reprocessi
 
     with patch("app.api.v1.subscription.settings.STRIPE_SECRET_KEY", "sk_test"), patch(
         "app.api.v1.subscription.settings.STRIPE_WEBHOOK_SECRET", "whsec_test"
-    ), patch("app.api.v1.subscription.stripe.Webhook.construct_event", return_value=event):
+    ), patch("app.api.v1.subscription.stripe.Webhook.construct_event", return_value=event), patch(
+        "app.api.v1.subscription.SubscriptionService.refresh_stripe_subscription", new=AsyncMock()
+    ) as refresh:
         first = await stripe_webhook(Request(), db)
         second = await stripe_webhook(Request(), db)
 
     assert first == {"received": True}
     assert second == {"received": True, "duplicate": True}
+    refresh.assert_awaited_once()
 
 
 @pytest.mark.asyncio

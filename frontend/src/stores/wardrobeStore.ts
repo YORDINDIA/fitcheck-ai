@@ -16,14 +16,16 @@ import { getApiError, type ApiError } from '../lib/errors';
 import {
   request as cacheRequest,
   invalidateRequest,
-  clearRequestCache,
-  __requestCacheInternals,
+  invalidateRequestsByPrefix,
+  trackSaves,
 } from '../lib/requestCache';
-import { getAccessToken } from '../lib/auth';
+import { getTokenUserId } from '../lib/auth';
 
 // ============================================================================
 // REQUEST CACHE KEYS
 // ============================================================================
+
+const closetSaves = trackSaves();
 
 /**
  * Stable cache key for a wardrobe list request, scoped to the current user so
@@ -31,7 +33,7 @@ import { getAccessToken } from '../lib/auth';
  * cover every server-filter dimension that changes the result set.
  */
 function closetListKey(filters: ClosetState['filters'], page: number, pageSize: number): string {
-  const userId = getAccessToken() || 'anon'
+  const userId = getTokenUserId()
   const parts = [
     `items:list:${userId}`,
     `page=${page}`,
@@ -47,7 +49,7 @@ function closetListKey(filters: ClosetState['filters'], page: number, pageSize: 
 }
 
 function closetDetailKey(id: string): string {
-  return `items:detail:${getAccessToken() || 'anon'}:${id}`
+  return `items:detail:${getTokenUserId()}:${id}`
 }
 
 /**
@@ -56,30 +58,8 @@ function closetDetailKey(id: string): string {
  * it only ever drops entries for the signed-in user.
  */
 function invalidateClosetList(): void {
-  const userId = getAccessToken() || 'anon'
-  const snapshot = __requestCacheInternals.debugSnapshot().cachedKeys
-  for (const key of snapshot) {
-    if (key.startsWith(`items:list:${userId}|`)) {
-      invalidateRequest(key)
-    }
-  }
-  const inFlightSnapshot = __requestCacheInternals.debugSnapshot().inFlightKeys
-  for (const key of inFlightSnapshot) {
-    if (key.startsWith(`items:list:${userId}|`)) {
-      // A list request in flight when a mutation lands will resolve with
-      // pre-mutation data; drop it so the next read re-fetches.
-      invalidateRequest(key)
-    }
-  }
-}
-
-/**
- * Clear all request-cache entries for the wardrobe domain. Called on logout
- * / auth user switch so one account's cached items can never leak into
- * another account's session.
- */
-export function resetWardrobeRequestCache(): void {
-  clearRequestCache()
+  closetSaves.saved();
+  invalidateRequestsByPrefix(`items:list:${getTokenUserId()}|`)
 }
 
 // ============================================================================
@@ -96,7 +76,8 @@ interface ClosetState {
   // Filters
   filters: {
     category: Category | 'all';
-    color: string | 'all';
+    /** Empty means every color. */
+    color: string;
     occasion: string;
     condition: Condition | 'all';
     search: string;
@@ -125,7 +106,6 @@ interface ClosetState {
    */
   isDetailLoading: boolean;
   isGridView: boolean;
-  viewMode: 'all' | 'favorites' | 'recent';
   sortBy: 'name' | 'category' | 'date_added' | 'times_worn' | 'cost_per_wear';
   sortOrder: 'asc' | 'desc';
 
@@ -154,6 +134,8 @@ interface ClosetState {
    * only guards logout/reset, not same-session query races.
    */
   listFetchEpoch: number;
+  /** The filters `items` was fetched with; `filters` can already be ahead of it. */
+  loadedFilters: ClosetState['filters'];
   // Actions
   fetchItems: (refresh?: boolean) => Promise<void>;
   /** Append the next page (Load-more). No-op while a fetch is in flight or the list is exhausted. */
@@ -164,7 +146,11 @@ interface ClosetState {
   clearSelectedItems: () => void;
   setFilter: <K extends keyof ClosetState['filters']>(filter: K, value: ClosetState['filters'][K]) => void;
   resetFilters: () => void;
-  setViewMode: (mode: 'all' | 'favorites' | 'recent') => void;
+  /**
+   * The closet page closed. Every other page reads `items` as the whole closet,
+   * so filters end here and a narrowed list is dropped for the next page to load.
+   */
+  leaveClosetPage: () => void;
   setSortBy: (sortBy: ClosetState['sortBy']) => void;
   setSortOrder: (order: 'asc' | 'desc') => void;
   setGridView: (isGrid: boolean) => void;
@@ -176,7 +162,6 @@ interface ClosetState {
   markItemAsWorn: (itemId: string) => Promise<Item>;
   deleteItem: (itemId: string) => Promise<void>;
   deleteSelectedItems: () => Promise<void>;
-  setPage: (page: number) => void;
   clearError: () => void;
 }
 
@@ -186,7 +171,7 @@ interface ClosetState {
 
 const initialFilters: ClosetState['filters'] = {
   category: 'all',
-  color: 'all',
+  color: '',
   occasion: '',
   condition: 'all',
   search: '',
@@ -208,12 +193,16 @@ function buildItemApiFilters(
     page_size: pageSize,
   };
   if (filters.category !== 'all') apiFilters.category = filters.category;
-  if (filters.color !== 'all') apiFilters.color = filters.color;
+  if (filters.color) apiFilters.color = filters.color;
   if (filters.occasion) apiFilters.occasion = filters.occasion;
   if (filters.condition !== 'all') apiFilters.condition = filters.condition;
   if (filters.search) apiFilters.search = filters.search;
   if (filters.isFavorite) apiFilters.is_favorite = true;
   return apiFilters;
+}
+
+function isWholeCloset(filters: ClosetState['filters']): boolean {
+  return Object.keys(buildItemApiFilters(filters, 1, 1)).every((k) => k === 'page' || k === 'page_size');
 }
 
 function applyFiltersAndSort(
@@ -230,11 +219,10 @@ function applyFiltersAndSort(
   }
 
   // Apply color filter
-  if (filters.color !== 'all') {
+  if (filters.color) {
+    const wanted = filters.color.toLowerCase();
     filtered = filtered.filter((item) =>
-      item.colors.some((color) =>
-        color.toLowerCase() === (filters.color as string).toLowerCase()
-      )
+      item.colors.some((color) => color.toLowerCase() === wanted)
     );
   }
 
@@ -293,6 +281,18 @@ function applyFiltersAndSort(
   return filtered;
 }
 
+/** State after the server deleted `ids`. An open detail pane must not keep showing one of them. */
+function withoutItems(state: ClosetState, ids: Set<string>): Partial<ClosetState> {
+  const items = state.items.filter((item) => !ids.has(item.id));
+  return {
+    items,
+    filteredItems: applyFiltersAndSort(items, state.filters, state.sortBy, state.sortOrder),
+    selectedItem: state.selectedItem && ids.has(state.selectedItem.id) ? null : state.selectedItem,
+    selectedItems: new Set([...state.selectedItems].filter((id) => !ids.has(id))),
+    totalItems: Math.max(0, state.totalItems - ids.size),
+  };
+}
+
 // ============================================================================
 // WARDROBE STORE
 // ============================================================================
@@ -309,7 +309,6 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
   isLoadingMore: false,
   isDetailLoading: false,
   isGridView: true,
-  viewMode: 'all',
   sortBy: 'date_added',
   sortOrder: 'desc',
   error: null,
@@ -319,11 +318,12 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
   hasMore: true,
   resetEpoch: 0,
   listFetchEpoch: 0,
+  loadedFilters: initialFilters,
 
   // Reset every piece of in-memory wardrobe state (F1-04): logout / forced
   // logout / user switch must never leave the previous account's items,
   // filters, or pagination visible to the next sign-in. The wire cache is
-  // dropped separately (resetWardrobeRequestCache).
+  // dropped separately (clearRequestCache).
   reset: () => {
     set({
       items: [],
@@ -336,7 +336,6 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
       isLoadingMore: false,
       isDetailLoading: false,
       isGridView: true,
-      viewMode: 'all',
       sortBy: 'date_added',
       sortOrder: 'desc',
       error: null,
@@ -377,10 +376,12 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
     set({ listFetchEpoch: listGeneration });
 
     try {
-      const response = await cacheRequest(
-        cacheKey,
-        () => itemsApi.getItems(apiFilters),
-        { force: refresh, label: 'wardrobe.fetchItems' }
+      const response = await closetSaves.read(() =>
+        cacheRequest(
+          cacheKey,
+          () => itemsApi.getItems(apiFilters),
+          { force: refresh, label: 'wardrobe.fetchItems' }
+        )
       );
       if (get().resetEpoch !== generation) return;
       if (get().listFetchEpoch !== listGeneration) return;
@@ -394,6 +395,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
         page: newPage,
         isLoading: false,
         hasLoaded: true,
+        loadedFilters: filters,
       });
 
       // Apply filters and sort after items are set
@@ -439,7 +441,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
       // made page 2+ an unfiltered continuation of a search-filtered page 1,
       // stranding matching items past the unfiltered offset.
       const apiFilters = buildItemApiFilters(state.filters, nextPage, state.pageSize);
-      const response = await itemsApi.getItems(apiFilters);
+      const response = await closetSaves.read(() => itemsApi.getItems(apiFilters));
       // F1-11: drop the response if a logout/reset happened while in flight.
       if (get().resetEpoch !== generation) return;
       // Drop a stale page-2 response from a superseded query. Clear the
@@ -496,10 +498,12 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
     try {
       // Coalesce concurrent detail fetches for the same item (deep link
       // effect + detail pane) onto one request.
-      const item = await cacheRequest(
-        closetDetailKey(id),
-        () => itemsApi.getItem(id),
-        { label: 'wardrobe.fetchItemById' }
+      const item = await closetSaves.read(() =>
+        cacheRequest(
+          closetDetailKey(id),
+          () => itemsApi.getItem(id),
+          { label: 'wardrobe.fetchItemById' }
+        )
       );
       if (get().resetEpoch !== generation) return;
       const state = get();
@@ -507,7 +511,8 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
       const newItems = [...state.items];
       if (index !== -1) {
         newItems[index] = item;
-      } else {
+      } else if (state.hasLoaded) {
+        // Into an unloaded list, one item would pass for the whole closet.
         newItems.push(item);
       }
 
@@ -567,9 +572,23 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
     });
   },
 
-  // Set view mode
-  setViewMode: (mode: 'all' | 'favorites' | 'recent') => {
-    set({ viewMode: mode, page: 1, filters: { ...get().filters, isFavorite: mode === 'favorites' } });
+  leaveClosetPage: () => {
+    const state = get();
+    const isWhole = isWholeCloset(state.filters) && isWholeCloset(state.loadedFilters);
+    if (isWhole && !state.isLoading) return;
+    set({
+      filters: initialFilters,
+      loadedFilters: initialFilters,
+      items: [],
+      filteredItems: [],
+      totalItems: 0,
+      hasMore: true,
+      page: 1,
+      hasLoaded: false,
+      isLoading: false,
+      // A request still in flight may be a filtered one: it must not refill the list.
+      listFetchEpoch: state.listFetchEpoch + 1,
+    });
   },
 
   // Set sort by
@@ -671,6 +690,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
   markItemAsWorn: async (itemId: string) => {
     try {
       const result = await itemsApi.markItemAsWorn(itemId);
+      invalidateClosetList();
       invalidateRequest(closetDetailKey(itemId));
       const state = get();
       const wornAt = new Date().toISOString();
@@ -708,18 +728,7 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
       await itemsApi.deleteItem(itemId);
       invalidateClosetList();
       invalidateRequest(closetDetailKey(itemId));
-      const state = get();
-      const newItems = state.items.filter((i) => i.id !== itemId);
-      const newSelected = new Set(state.selectedItems);
-      newSelected.delete(itemId);
-
-      set({
-        items: newItems,
-        filteredItems: applyFiltersAndSort(newItems, state.filters, state.sortBy, state.sortOrder),
-        selectedItem: state.selectedItem?.id === itemId ? null : state.selectedItem,
-        selectedItems: newSelected,
-        totalItems: Math.max(0, state.totalItems - 1),
-      });
+      set((state) => withoutItems(state, new Set([itemId])));
     } catch (error) {
       const apiError = getApiError(error);
       set({ error: apiError });
@@ -729,27 +738,14 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
 
   // Delete selected items
   deleteSelectedItems: async () => {
-    const state = get();
-    const { selectedItems } = state;
+    const { selectedItems } = get();
     if (selectedItems.size === 0) return;
 
     try {
       await itemsApi.batchDeleteItems(Array.from(selectedItems));
       invalidateClosetList();
       Array.from(selectedItems).forEach((id) => invalidateRequest(closetDetailKey(id)));
-      const newItems = state.items.filter((i) => !selectedItems.has(i.id));
-      set({
-        items: newItems,
-        filteredItems: applyFiltersAndSort(newItems, state.filters, state.sortBy, state.sortOrder),
-        selectedItems: new Set(),
-        // If the open detail item was bulk-deleted, clear the pane selection
-        // too — otherwise the detail surface keeps showing a deleted garment.
-        selectedItem:
-          state.selectedItem && selectedItems.has(state.selectedItem.id)
-            ? null
-            : state.selectedItem,
-        totalItems: Math.max(0, state.totalItems - selectedItems.size),
-      });
+      set((state) => withoutItems(state, selectedItems));
     } catch (error) {
       const apiError = getApiError(error);
       set({ error: apiError });
@@ -757,63 +753,6 @@ export const useClosetStore = create<ClosetState>((set, get) => ({
     }
   },
 
-  // Set page
-  setPage: (page: number) => {
-    set({ page });
-  },
-
   // Clear error
   clearError: () => set({ error: null }),
 }));
-
-// ============================================================================
-// SELECTORS
-// ============================================================================
-
-export const selectItems = (state: ClosetState) => state.items;
-export const selectFilteredItems = (state: ClosetState) => state.filteredItems;
-export const selectSelectedItem = (state: ClosetState) => state.selectedItem;
-export const selectSelectedItems = (state: ClosetState) => state.selectedItems;
-export const selectFilters = (state: ClosetState) => state.filters;
-export const selectIsLoading = (state: ClosetState) => state.isLoading;
-export const selectError = (state: ClosetState) => state.error;
-export const selectHasMore = (state: ClosetState) => state.hasMore;
-
-// ============================================================================
-// HOOKS
-// ============================================================================
-
-/**
- * Hook to get all items
- */
-export function useItems(): Item[] {
-  return useClosetStore(selectItems);
-}
-
-/**
- * Hook to get filtered items
- */
-export function useFilteredItems(): Item[] {
-  return useClosetStore(selectFilteredItems);
-}
-
-/**
- * Hook to get selected item
- */
-export function useSelectedItem(): Item | null {
-  return useClosetStore(selectSelectedItem);
-}
-
-/**
- * Hook to get selected items count
- */
-export function useSelectedItemsCount(): number {
-  return useClosetStore((state) => state.selectedItems.size);
-}
-
-/**
- * Hook to check if item is selected
- */
-export function useIsItemSelected(itemId: string): boolean {
-  return useClosetStore((state) => state.selectedItems.has(itemId));
-}

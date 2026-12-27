@@ -177,37 +177,31 @@ async def test_sync_stripe_subscription_persists_price_status_period_and_cancel_
     }
     result = Mock(data=stale_row)
     db.table.return_value.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value = result
-    # The existing-row path uses a conditional UPDATE (A1-05 write-time
-    # current-rail guard) so a live store entitlement that commits after the
-    # snapshot read is not clobbered. The sync tail builds its response from
-    # that update result (which carries the NEW state), not a re-read.
+    # The response is built from the updated row, not from a re-read.
     updated_row = {
         **stale_row,
         "plan_type": "pro_yearly",
         "stripe_subscription_id": "sub_stripe",
         "current_period_end": (now + timedelta(days=365)).isoformat(),
     }
-    db.table.return_value.update.return_value.eq.return_value.or_.return_value.execute.return_value = Mock(data=[updated_row])
-    # The insert path (no existing row) still falls back to upsert.
-    db.table.return_value.upsert.return_value.execute.return_value = Mock(data=[updated_row])
+    db.table.return_value.update.return_value.eq.return_value.is_.return_value.execute.return_value = Mock(data=[updated_row])
 
     with patch.multiple(settings, **_stripe_settings()):
-        synced = await SubscriptionService.sync_stripe_subscription(
-            "11111111-1111-1111-1111-111111111111",
-            {
-                "id": "sub_stripe",
-                "customer": "cus_1",
-                "status": "active",
-                "current_period_start": int(now.timestamp()) + 60,
-                "current_period_end": int((now + timedelta(days=365)).timestamp()),
-                "trial_end": None,
-                "cancel_at_period_end": True,
-                "items": {"data": [{"price": {"id": settings.STRIPE_PRO_YEARLY_PRICE_ID}}]},
-            },
-            db,
-        )
+        reported = {
+            "id": "sub_stripe",
+            "customer": "cus_1",
+            "status": "active",
+            "current_period_start": int(now.timestamp()) + 60,
+            "current_period_end": int((now + timedelta(days=365)).timestamp()),
+            "trial_end": None,
+            "cancel_at_period_end": True,
+            "items": {"data": [{"price": {"id": settings.STRIPE_PRO_YEARLY_PRICE_ID}}]},
+        }
+        with patch("stripe.Subscription.retrieve", return_value=reported):
+            synced = await SubscriptionService.sync_stripe_subscription(
+                "11111111-1111-1111-1111-111111111111", "sub_stripe", db
+            )
 
-    # The existing-row path writes via conditional UPDATE (not upsert).
     payload = db.table.return_value.update.call_args.args[0]
     assert payload["plan_type"] == "pro_yearly"
     assert payload["status"] == "active"

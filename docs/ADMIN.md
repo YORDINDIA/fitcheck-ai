@@ -1,6 +1,6 @@
 # Admin console
 
-Last updated: 2026-09-18
+Last updated: 2026-12-24
 
 Internal admin console for FitCheck AI founder + ops/content/support staff,
 under `admin/`. A React 19 SPA deployed to `admin.fitcheckaiapp.com`, separate
@@ -21,10 +21,10 @@ file is the docs/-level entry point and intentionally does not duplicate
   `frontend/` (`/admin/blog/*` routes removed; blog editing is now the admin
   app's content feature).
 - A pure HTTP client of the backend: no direct DB access, no backend code
-  imports; the only network entry point is the typed openapi-fetch client.
+  imports; the only network entry point is the typed client in `shared/api/client.ts`.
 - RBAC is server-authoritative: roles → permissions live in
-  `backend/app/core/permissions.py`; the app mirrors the map only to shape UI
-  (`admin/src/shared/lib/permissions.ts`). A non-admin Google account gets 403
+  `backend/app/core/permissions.py`; the app shapes its UI from the permission
+  list in `/api/v1/admin/me` (`admin/src/shared/lib/permissions.ts`). A non-admin Google account gets 403
   from `/api/v1/admin/me` and is bounced.
 
 ## User detail: generations + context
@@ -59,7 +59,7 @@ The user detail page is a full support surface, not just profile + counts:
 | Forms | react-hook-form 7 + zod 4 |
 | Routing | react-router-dom 7 (library mode) |
 | i18n | i18next (`src/shared/i18n/en/*.json`, 20 namespaces) |
-| API types | openapi-typescript + openapi-fetch (codegen from `contracts/openapi.json`) |
+| API types | openapi-typescript (codegen from `contracts/openapi.json`) |
 | Unit tests | Vitest 3 + Testing Library + MSW + vitest-axe |
 | E2E | Playwright (chromium) |
 
@@ -72,7 +72,7 @@ language + OpenAPI codegen, never shared code).
 ```text
 src/
 ├── app/          providers, route manifest + guards, layout (Sidebar/Topbar/UserMenu), 403/404
-├── config/       env.ts (zod-validated), feature flags (build-time)
+├── config/       env.ts (zod-validated, incl. build-time flags)
 ├── features/     auth, dashboard, users, subscriptions, gifts, quotas, content,
 │                 promo, feedback, ops, audit, search, settings
 ├── shared/       api/ (typed client + generated schema), hooks/, i18n/, lib/,
@@ -81,7 +81,7 @@ src/
 ```
 
 - Layer rule: `pages → features/<feature>/{components,hooks,api} →
-  shared/{ui,lib,hooks,api,stores} → openapi-fetch client`.
+  shared/{ui,lib,hooks,api,stores} → shared/api/client.ts`.
 - **Feature isolation is enforced by ESLint** (`admin/eslint.config.js`,
   `import-x/no-restricted-paths`): a feature may import itself, `shared/`,
   `config/`, `app/`, `test/` — never another feature; promote to `shared/`
@@ -113,14 +113,33 @@ from `GET /api/v1/admin/me`.
 - Tokens: bearer JWT from Supabase; 401 → silent refresh → retry once →
   logout with `returnTo` (session store). End-to-end refresh verification is
   still pending the hardening wave (see `../admin/README.md`).
+- Tokens are dropped only when the server refuses the session (401/403). When
+  `/admin/me` or the refresh call fails for another reason (network, 5xx, 429),
+  the tokens stay, and the route guard shows an error with "Try again" and
+  "Sign in again". A failed sign-in clears the pair it stored itself, never one
+  from another tab.
+- Tabs share the stored tokens. A refusal only ends the session it was given to:
+  when another tab has stored a new pair meanwhile, the page checks that pair.
+  A sign-out or another admin's sign-in in one tab makes the others check the
+  session again at once (`storage` event). The query cache is emptied whenever
+  the signed-in admin changes or signs out.
+- Idle: a warning toast at 25 minutes of each idle period, sign-out at 30
+  minutes. The session store owns the sign-out.
 - CORS: `https://admin.fitcheckaiapp.com` + `http://localhost:5173` are in the
   backend's `BACKEND_CORS_ORIGINS` defaults (`backend/app/core/config.py`);
   no wildcard.
 
+## CSV exports
+
+`shared/lib/csv.ts` builds every client-side export. Text that a spreadsheet
+would run as a formula (it starts with `=`, `+`, `-` or `@` after optional
+whitespace, or with a tab or line break) gets a leading apostrophe, the same
+rule as `_safe_csv_cell` in the backend's gift export. Numbers stay numeric.
+
 ## RBAC contract
 
-Roles (`backend/app/core/permissions.py` is authoritative; the registry in
-`admin/src/shared/lib/permissions.ts` mirrors it for UI shaping only):
+Roles (`backend/app/core/permissions.py` is authoritative; the app
+reads the resulting list from `/api/v1/admin/me`):
 
 | Permission | super_admin | admin | ops | support | content_editor |
 |------------|:-----------:|:-----:|:---:|:-------:|:--------------:|
@@ -153,6 +172,8 @@ Roles (`backend/app/core/permissions.py` is authoritative; the registry in
   row (actor, action, entity, payload, ip, user-agent) via
   `backend/app/services/audit_service.py` — best-effort writes that never fail
   the action they document, RLS service-role only (migration 038).
+- The audit page's date filters mean whole UTC days, `to` included. Its search
+  box filters the loaded page only.
 - Self-demotion / last-admin guards, refund idempotency, and quota-override
   logic are enforced server-side in `backend/app/services/admin_service.py`.
 - Gift mutations use explicit endpoints and are audited. Paid value cannot be

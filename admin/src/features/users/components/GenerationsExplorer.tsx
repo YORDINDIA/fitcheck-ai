@@ -78,7 +78,7 @@ export function GenerationsExplorer({ userId }: { userId: string }) {
               })
             }
           >
-            <TabsList className="h-7 max-w-full flex-wrap">
+            <TabsList className="h-auto min-h-7 max-w-full flex-wrap">
               <TabsTrigger value="all" className="px-2.5 py-0.5 text-xs">
                 {t('detail.genTabsAll')}
               </TabsTrigger>

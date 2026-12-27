@@ -32,15 +32,9 @@ _ItemModel _$ItemModelFromJson(Map<String, dynamic> json) => _ItemModel(
       ?.map((e) => ItemImage.fromJson(e as Map<String, dynamic>))
       .toList(),
   wornCount: (json['worn_count'] as num?)?.toInt() ?? 0,
-  lastWornAt: json['last_worn_at'] == null
-      ? null
-      : DateTime.parse(json['last_worn_at'] as String),
-  createdAt: json['created_at'] == null
-      ? null
-      : DateTime.parse(json['created_at'] as String),
-  updatedAt: json['updated_at'] == null
-      ? null
-      : DateTime.parse(json['updated_at'] as String),
+  lastWornAt: serverTimestamp(json['last_worn_at']),
+  createdAt: serverTimestamp(json['created_at']),
+  updatedAt: serverTimestamp(json['updated_at']),
 );
 
 Map<String, dynamic> _$ItemModelToJson(_ItemModel instance) =>
@@ -153,48 +147,6 @@ Map<String, dynamic> _$CreateItemRequestToJson(_CreateItemRequest instance) =>
       'occasion_tags': instance.occasionTags,
     };
 
-_UpdateItemRequest _$UpdateItemRequestFromJson(Map<String, dynamic> json) =>
-    _UpdateItemRequest(
-      name: json['name'] as String?,
-      description: json['description'] as String?,
-      category: $enumDecodeNullable(_$CategoryEnumMap, json['category']),
-      colors: (json['colors'] as List<dynamic>?)
-          ?.map((e) => e as String)
-          .toList(),
-      brand: json['brand'] as String?,
-      size: json['size'] as String?,
-      material: json['material'] as String?,
-      pattern: json['pattern'] as String?,
-      condition: $enumDecodeNullable(_$ConditionEnumMap, json['condition']),
-      price: (json['price'] as num?)?.toDouble(),
-      purchaseDate: json['purchaseDate'] == null
-          ? null
-          : DateTime.parse(json['purchaseDate'] as String),
-      location: json['location'] as String?,
-      tags: (json['tags'] as List<dynamic>?)?.map((e) => e as String).toList(),
-      occasionTags: (json['occasion_tags'] as List<dynamic>?)
-          ?.map((e) => e as String)
-          .toList(),
-    );
-
-Map<String, dynamic> _$UpdateItemRequestToJson(_UpdateItemRequest instance) =>
-    <String, dynamic>{
-      'name': instance.name,
-      'description': instance.description,
-      'category': _$CategoryEnumMap[instance.category],
-      'colors': instance.colors,
-      'brand': instance.brand,
-      'size': instance.size,
-      'material': instance.material,
-      'pattern': instance.pattern,
-      'condition': _$ConditionEnumMap[instance.condition],
-      'price': instance.price,
-      'purchaseDate': instance.purchaseDate?.toIso8601String(),
-      'location': instance.location,
-      'tags': instance.tags,
-      'occasion_tags': instance.occasionTags,
-    };
-
 _ItemsListResponse _$ItemsListResponseFromJson(Map<String, dynamic> json) =>
     _ItemsListResponse(
       items: (json['items'] as List<dynamic>)
@@ -214,72 +166,3 @@ Map<String, dynamic> _$ItemsListResponseToJson(_ItemsListResponse instance) =>
       'limit': instance.limit,
       'has_more': instance.hasMore,
     };
-
-_ExtractedItem _$ExtractedItemFromJson(Map<String, dynamic> json) =>
-    _ExtractedItem(
-      name: json['name'] as String,
-      category: $enumDecode(_$CategoryEnumMap, json['category']),
-      colors: (json['colors'] as List<dynamic>?)
-          ?.map((e) => e as String)
-          .toList(),
-      material: json['material'] as String?,
-      pattern: json['pattern'] as String?,
-      description: json['description'] as String?,
-      boundingBox: json['bounding_box'] as Map<String, dynamic>?,
-    );
-
-Map<String, dynamic> _$ExtractedItemToJson(_ExtractedItem instance) =>
-    <String, dynamic>{
-      'name': instance.name,
-      'category': _$CategoryEnumMap[instance.category]!,
-      'colors': instance.colors,
-      'material': instance.material,
-      'pattern': instance.pattern,
-      'description': instance.description,
-      'bounding_box': instance.boundingBox,
-    };
-
-_BoundingBox _$BoundingBoxFromJson(Map<String, dynamic> json) => _BoundingBox(
-  x: (json['x'] as num).toDouble(),
-  y: (json['y'] as num).toDouble(),
-  width: (json['width'] as num).toDouble(),
-  height: (json['height'] as num).toDouble(),
-);
-
-Map<String, dynamic> _$BoundingBoxToJson(_BoundingBox instance) =>
-    <String, dynamic>{
-      'x': instance.x,
-      'y': instance.y,
-      'width': instance.width,
-      'height': instance.height,
-    };
-
-_ProductImageGenerationRequest _$ProductImageGenerationRequestFromJson(
-  Map<String, dynamic> json,
-) => _ProductImageGenerationRequest(
-  itemDescription: json['itemDescription'] as String,
-  category: json['category'] as String,
-  subCategory: json['subCategory'] as String?,
-  colors: (json['colors'] as List<dynamic>?)?.map((e) => e as String).toList(),
-  material: json['material'] as String?,
-  pattern: json['pattern'] as String?,
-  background: json['background'] as String? ?? 'white',
-  viewAngle: json['viewAngle'] as String? ?? 'front',
-  includeShadows: json['includeShadows'] as bool? ?? false,
-  saveToStorage: json['saveToStorage'] as bool? ?? false,
-);
-
-Map<String, dynamic> _$ProductImageGenerationRequestToJson(
-  _ProductImageGenerationRequest instance,
-) => <String, dynamic>{
-  'itemDescription': instance.itemDescription,
-  'category': instance.category,
-  'subCategory': instance.subCategory,
-  'colors': instance.colors,
-  'material': instance.material,
-  'pattern': instance.pattern,
-  'background': instance.background,
-  'viewAngle': instance.viewAngle,
-  'includeShadows': instance.includeShadows,
-  'saveToStorage': instance.saveToStorage,
-};

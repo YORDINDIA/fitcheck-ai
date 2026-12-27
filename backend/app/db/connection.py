@@ -5,9 +5,10 @@ The FastAPI backend is a trusted server and should use the Supabase service-role
 key for database/storage operations. Authentication is still enforced at the API
 layer via Supabase JWT verification (see app.core.security).
 
-We also expose an "anon" client for operations that must be performed with the
-publishable key (e.g., certain Auth flows), but most route handlers should use
-the service client.
+Supabase Auth flows (sign-up, sign-in, password reset, refresh) need the
+publishable key instead. The SDK keeps the signed-in user's session on the client
+object, so each auth request gets its own client (`get_anon_db`); only the httpx
+connection pool underneath is shared.
 
 NOTE on async: `Client` here is supabase-py's *synchronous* client, called
 directly inside `async def` route handlers/services throughout the app -
@@ -23,6 +24,7 @@ authenticated request, without changing the client architecture.
 """
 
 import httpx
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from supabase import create_client, Client
 from supabase.lib.client_options import SyncClientOptions
 from app.core.config import settings
@@ -93,8 +95,11 @@ def _build_http_client() -> httpx.Client:
     accumulate; the timeout bounds how long a hung call can hold a worker
     thread. ``follow_redirects`` matches postgrest's/storage3's own default so
     passing our client changes only the transport, not the redirect behavior.
+    The cookie jar accepts nothing: every user's requests share this pool, so a
+    cookie set in answer to one of them must not be sent with the next.
     """
     return httpx.Client(
+        cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
         http2=False,
         follow_redirects=True,
         timeout=SUPABASE_HTTP_TIMEOUT,
@@ -102,19 +107,26 @@ def _build_http_client() -> httpx.Client:
     )
 
 
-def _build_supabase_client(url: str, key: str) -> Tuple[Client, httpx.Client]:
-    """Build a Supabase client plus the httpx transport it owns.
+def _build_supabase_client(
+    url: str, key: str, http_client: Optional[httpx.Client] = None
+) -> Tuple[Client, httpx.Client]:
+    """Build a Supabase client plus the httpx transport it uses.
 
     supabase-py forwards ``options.httpx_client`` to postgrest, storage, auth
     and functions, so ONE transport is shared by all four - which is also why
     the transport handle is returned and kept: rebuilding the client must close
     the old pool or every rebuild leaks one.
+
+    The SDK defaults to persisting sessions and refreshing them from a timer
+    thread. A server has no "current user", so both are off.
     """
-    http_client = _build_http_client()
-    return (
-        create_client(url, key, options=SyncClientOptions(httpx_client=http_client)),
-        http_client,
+    http_client = http_client or _build_http_client()
+    options = SyncClientOptions(
+        httpx_client=http_client,
+        persist_session=False,
+        auto_refresh_token=False,
     )
+    return create_client(url, key, options=options), http_client
 
 
 def _close_http_client(http_client: Optional[httpx.Client]) -> None:
@@ -155,34 +167,34 @@ def _retire_http_client(http_client: Optional[httpx.Client]) -> None:
 
 
 class SupabaseDB:
-    """Singleton Supabase client for database operations."""
+    """Singleton service client, plus per-request auth clients on a shared pool."""
 
-    _instance: Optional[Client] = None
     _service_instance: Optional[Client] = None
-    # The httpx transport each singleton owns (see _build_supabase_client):
-    # kept so a rebuild can close the superseded pool instead of leaking it.
-    _instance_http: Optional[httpx.Client] = None
+    # The httpx transports (see _build_supabase_client): kept so a rebuild can
+    # close the superseded pools instead of leaking them.
+    _auth_http: Optional[httpx.Client] = None
     _service_http: Optional[httpx.Client] = None
     # Monotonic timestamp of the last service-client rebuild (rebuild coalescing).
     _last_service_rebuild_at: float = 0.0
 
     @classmethod
-    def get_client(cls) -> Client:
-        """Get or create the Supabase client singleton."""
-        if cls._instance is None:
-            with _client_lock:
-                # Double-check: another waiter may have created it while we
-                # blocked on the lock. The false arc only exists during a
-                # concurrent-creation race.
-                if cls._instance is None:  # pragma: no cover - only a creation race hits this
-                    if not settings.SUPABASE_URL or not settings.SUPABASE_PUBLISHABLE_KEY:
-                        raise ValueError("SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY must be set")
+    def get_auth_client(cls) -> Client:
+        """Build a publishable-key client for ONE auth flow; never share it.
 
-                    cls._instance, cls._instance_http = _build_supabase_client(
-                        settings.SUPABASE_URL, settings.SUPABASE_PUBLISHABLE_KEY
-                    )
-                    logger.info("Supabase client initialized")
-        return cls._instance
+        Signing in stores the session on the client and points its PostgREST
+        Authorization header at that user, so a shared client would hand one
+        user's session to the next caller.
+        """
+        if not settings.SUPABASE_URL or not settings.SUPABASE_PUBLISHABLE_KEY:
+            raise ValueError("SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY must be set")
+        with _client_lock:
+            if cls._auth_http is None:
+                cls._auth_http = _build_http_client()
+            http_client = cls._auth_http
+        client, _ = _build_supabase_client(
+            settings.SUPABASE_URL, settings.SUPABASE_PUBLISHABLE_KEY, http_client
+        )
+        return client
 
     @classmethod
     def get_service_client(cls) -> Client:
@@ -206,11 +218,10 @@ class SupabaseDB:
     def reset(cls):
         """Reset the singleton instance (useful for testing)."""
         with _client_lock:
-            _close_http_client(cls._instance_http)
+            _close_http_client(cls._auth_http)
             _close_http_client(cls._service_http)
-            cls._instance = None
             cls._service_instance = None
-            cls._instance_http = None
+            cls._auth_http = None
             cls._service_http = None
             cls._last_service_rebuild_at = 0.0
 
@@ -245,12 +256,12 @@ class SupabaseDB:
           ``RuntimeError: ... client has been closed``, which
           ``app.utils.db`` treats as a retryable pooled-connection error and
           replays through the fresh client.
-        - The ANON singleton is reset (so a gateway blip that killed its pool
-          heals on the next ``get_client()``) and its transport is retired on
-          the same grace timer as the service one: retirement closes the pool
-          only after in-flight calls drain, so anon auth calls (which do not
-          go through the retry helper) are not closed under, while the
-          abandoned pool no longer leaks one client per rebuild.
+        - The AUTH transport is dropped (so a gateway blip that killed its pool
+          heals on the next ``get_auth_client()``) and retired on the same
+          grace timer as the service one: retirement closes the pool only after
+          in-flight calls drain, so auth calls (which do not go through the
+          retry helper) are not closed under, while the abandoned pool does
+          not leak.
         - A rebuild inside ``SUPABASE_REBUILD_MIN_INTERVAL_SECONDS`` of the
           previous one is coalesced (the current client is returned
           unchanged). With HTTP/1.1 a dead connection is discarded and
@@ -288,15 +299,14 @@ class SupabaseDB:
                 settings.SUPABASE_URL, settings.SUPABASE_SECRET_KEY
             )
             retired_service_http = cls._service_http
-            retired_anon_http = cls._instance_http
+            retired_auth_http = cls._auth_http
             cls._service_instance = new_service_instance
             cls._service_http = new_service_http
-            cls._instance = None
-            cls._instance_http = None
+            cls._auth_http = None
             cls._last_service_rebuild_at = time.monotonic()
             logger.info("Supabase service client rebuilt (pooled connection recovery)")
             _retire_http_client(retired_service_http)
-            _retire_http_client(retired_anon_http)
+            _retire_http_client(retired_auth_http)
             return cls._service_instance
 
 
@@ -311,17 +321,5 @@ async def get_db() -> Client:
 
 
 async def get_anon_db() -> Client:
-    """Dependency function to get the Supabase "anon/publishable" client.
-
-    Use for Auth endpoints when a publishable key is required.
-    """
-    return SupabaseDB.get_client()
-
-
-async def get_service_db() -> Client:
-    """Dependency function to get the Supabase service client with elevated privileges.
-
-    Usage in FastAPI routes:
-        db: Client = Depends(get_service_db)
-    """
-    return SupabaseDB.get_service_client()
+    """Dependency: a fresh publishable-key client for this request's auth flow."""
+    return SupabaseDB.get_auth_client()

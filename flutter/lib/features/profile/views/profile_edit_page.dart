@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/i18n/l10n.dart';
 import '../../../core/utils/error_handler.dart';
+import '../../../core/utils/form_validation.dart';
 import '../../../core/widgets/app_ui.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../repositories/profile_repository.dart';
@@ -33,6 +34,13 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
   late final TextEditingController _birthDateController;
   late final TextEditingController _birthTimeController;
   late final TextEditingController _birthPlaceController;
+
+  /// What the server is known to hold for each field.
+  final Map<TextEditingController, String> _loaded = {};
+
+  /// Fields sent by a save that failed here. The server may hold either value,
+  /// so they are sent again whether they differ or not.
+  final Set<TextEditingController> _unconfirmed = {};
   File? _newAvatar;
   bool _saving = false;
   String? _currentAvatarUrl;
@@ -47,6 +55,14 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
       text: _toTimeInput(user?.birthTime),
     );
     _birthPlaceController = TextEditingController(text: user?.birthPlace ?? '');
+    for (final c in [
+      _nameController,
+      _birthDateController,
+      _birthTimeController,
+      _birthPlaceController,
+    ]) {
+      _loaded[c] = c.text;
+    }
     _currentAvatarUrl = user?.avatarUrl;
     _loadProfileDetails();
   }
@@ -60,6 +76,21 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
     super.dispose();
   }
 
+  /// Takes a server value, but keeps what the user already typed.
+  void _fill(TextEditingController c, String value) {
+    if (c.text == _loaded[c]) c.text = value;
+    _loaded[c] = value;
+  }
+
+  /// The text to send, or null when the user did not change it. A field whose
+  /// server value never loaded must not be cleared because it looks empty.
+  String? _edited(TextEditingController c) {
+    final text = c.text.trim();
+    if (text == _loaded[c]?.trim() && !_unconfirmed.contains(c)) return null;
+    _unconfirmed.add(c);
+    return text;
+  }
+
   Future<void> _loadProfileDetails() async {
     try {
       final profile = await _repository.getProfile();
@@ -68,13 +99,14 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
       final avatarUrl = profile['avatar_url']?.toString();
       setState(() {
         if (fullName != null && fullName.isNotEmpty) {
-          _nameController.text = fullName;
+          _fill(_nameController, fullName);
         }
-        _birthDateController.text = profile['birth_date']?.toString() ?? '';
-        _birthTimeController.text = _toTimeInput(
-          profile['birth_time']?.toString(),
+        _fill(_birthDateController, profile['birth_date']?.toString() ?? '');
+        _fill(
+          _birthTimeController,
+          _toTimeInput(profile['birth_time']?.toString()),
         );
-        _birthPlaceController.text = profile['birth_place']?.toString() ?? '';
+        _fill(_birthPlaceController, profile['birth_place']?.toString() ?? '');
         if (avatarUrl != null && avatarUrl.isNotEmpty) {
           _currentAvatarUrl = avatarUrl;
         }
@@ -97,7 +129,7 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
   }
 
   Future<void> _saveChanges() async {
-    if (_saving || !_formKey.currentState!.validate()) return;
+    if (_saving || !validateAndReveal(_formKey)) return;
     // Captured before the first await: the snackbar outlives the widget.
     final l10n = context.l10n;
     if (_birthDateController.text.trim().isEmpty &&
@@ -110,23 +142,37 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
     }
     setState(() => _saving = true);
     try {
-      var avatarUrl = _currentAvatarUrl;
+      String? avatarUrl;
       if (_newAvatar case final file?) {
         avatarUrl = await _repository.uploadAvatar(file);
       }
-      // An empty field is sent as '' (clear); null would mean "unchanged".
+      final name = _edited(_nameController);
+      final birthDate = _edited(_birthDateController);
+      final birthTime = _edited(_birthTimeController);
+      final birthPlace = _edited(_birthPlaceController);
       final result = await _repository.updateProfile(
-        fullName: _nameController.text.trim(),
+        fullName: name,
         avatarUrl: avatarUrl,
-        birthDate: _birthDateController.text.trim(),
-        birthTime: _toApiTimeOrClear(_birthTimeController.text),
-        birthPlace: _birthPlaceController.text.trim(),
+        birthDate: birthDate,
+        birthTime: _toApiTime(birthTime),
+        birthPlace: birthPlace,
       );
       final meta = result['meta'];
       final skipped =
           meta is Map<String, dynamic> && meta['skipped_fields'] is List
           ? (meta['skipped_fields'] as List).map((e) => e.toString()).toSet()
           : const <String>{};
+      _unconfirmed.clear();
+      for (final (field, controller, sent) in [
+        ('full_name', _nameController, name),
+        ('birth_date', _birthDateController, birthDate),
+        ('birth_time', _birthTimeController, birthTime),
+        ('birth_place', _birthPlaceController, birthPlace),
+      ]) {
+        if (sent != null && !skipped.contains(field)) {
+          _loaded[controller] = sent;
+        }
+      }
       await ref.read(authProvider.notifier).refreshUser();
       if (!mounted) return;
       if (skipped.any(
@@ -329,14 +375,9 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
     return TimeOfDay(hour: hour, minute: minute);
   }
 
-  /// API format (HH:mm:ss), or '' — the repository's clear sentinel when the
-  /// field was emptied.
-  String _toApiTimeOrClear(String value) {
-    final trimmed = value.trim();
-    if (trimmed.isEmpty) return '';
-    if (trimmed.length == 5) return '$trimmed:00';
-    return trimmed;
-  }
+  /// API format (HH:mm:ss). Null (unchanged) and '' (clear) pass through.
+  String? _toApiTime(String? value) =>
+      value?.length == 5 ? '$value:00' : value;
 
   String _toTimeInput(String? value) {
     if (value == null || value.isEmpty) return '';

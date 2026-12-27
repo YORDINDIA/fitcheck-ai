@@ -62,7 +62,6 @@ class RecommendationSelection extends Notifier<List<ItemModel>> {
     return true;
   }
 
-  void clear() => state = const [];
 }
 
 /// Capitalises each word. Safe for empty strings and repeated spaces.

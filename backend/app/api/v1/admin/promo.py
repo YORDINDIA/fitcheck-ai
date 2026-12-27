@@ -56,7 +56,7 @@ async def create_admin_promo_code(
     user: Dict[str, Any] = Depends(require_permission("content.write")),
 ) -> Dict[str, Any]:
     """Create a promo code (validates format + duplicates). Audit: promo.created."""
-    created = await create_promo_code(db, body.model_dump(exclude_unset=True))
+    created = await create_promo_code(db, body.model_dump(mode="json", exclude_unset=True))
     await record_audit(
         db,
         actor_id=user.get("id"),

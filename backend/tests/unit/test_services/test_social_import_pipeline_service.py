@@ -1,6 +1,8 @@
 import pytest
 
-from app.core.exceptions import SocialImportError, SocialImportJobNotFoundError
+import app.services.social_import_pipeline_service as pipeline_mod
+
+from app.core.exceptions import ServiceError, SocialImportError, SocialImportJobNotFoundError
 from app.services.ai_settings_service import AISettingsService
 from app.services.social_import_event_service import SocialImportEventService
 from app.services.social_import_job_store import SocialImportJobStore
@@ -152,6 +154,10 @@ async def test_try_resume_rate_limited_job_when_limits_reset(monkeypatch):
     monkeypatch.setattr(SocialImportEventService, "publish", staticmethod(fake_publish))
     monkeypatch.setattr(SocialImportPipelineService, "schedule_job", classmethod(fake_schedule_job))
 
+    async def fake_list_photos(db, **kwargs):  # noqa: ANN001
+        return []
+
+    monkeypatch.setattr(SocialImportJobStore, "list_photos", staticmethod(fake_list_photos))
     service = SocialImportPipelineService(user_id="user-1", db=object())
     resumed = await service._try_resume_rate_limited_job("job-1")
 
@@ -220,15 +226,18 @@ async def test_approve_photo_continues_when_one_item_save_fails(monkeypatch):
     async def fake_get_photo(db, *, job_id, user_id, photo_id):  # noqa: ANN001
         return {"id": photo_id, "status": "awaiting_review"}
 
-    async def fake_list_items_for_photo(db, *, job_id, photo_id, user_id):  # noqa: ANN001
-        return [
-            {"id": "item-1", "status": "generated"},
-            {"id": "item-2", "status": "generated"},
-        ]
+    rows = {
+        item_id: {"id": item_id, "status": "generated", "generated_storage_path": f"gen/{item_id}"}
+        for item_id in ("item-1", "item-2")
+    }
 
-    async def fake_update_item(db, *, job_id, photo_id, item_id, user_id, updates):  # noqa: ANN001
+    async def fake_list_items_for_photo(db, *, job_id, photo_id, user_id):  # noqa: ANN001
+        return [dict(row) for row in rows.values()]
+
+    async def fake_update_item(db, *, job_id, photo_id, item_id, user_id, updates, only_statuses=None):  # noqa: ANN001
         update_item_calls.append({"item_id": item_id, "updates": dict(updates)})
-        return {"id": item_id, **updates}
+        rows[item_id].update(updates)
+        return dict(rows[item_id])
 
     async def fake_noop(*args, **kwargs):  # noqa: ANN001
         return {}
@@ -242,6 +251,7 @@ async def test_approve_photo_continues_when_one_item_save_fails(monkeypatch):
         return "saved-item-2"
 
     monkeypatch.setattr(SocialImportJobStore, "get_photo", staticmethod(fake_get_photo))
+    monkeypatch.setattr(SocialImportJobStore, "get_job", staticmethod(fake_noop))
     monkeypatch.setattr(
         SocialImportJobStore,
         "list_items_for_photo",
@@ -256,12 +266,13 @@ async def test_approve_photo_continues_when_one_item_save_fails(monkeypatch):
     monkeypatch.setattr(service, "_promote_buffered_if_available", fake_noop)
     monkeypatch.setattr(service, "_sync_job_counters", fake_noop)
     monkeypatch.setattr(service, "_save_item_from_social_item", fake_save)
+    monkeypatch.setattr(pipeline_mod.StorageService, "cleanup_temp_images", staticmethod(fake_noop))
 
-    result = await service.approve_photo("job-1", "photo-1")
+    with pytest.raises(ServiceError, match="1 of 2 items"):
+        await service.approve_photo("job-1", "photo-1")
 
-    assert result["saved_count"] == 1
     failed_item = next(call for call in update_item_calls if call["item_id"] == "item-1")
-    assert failed_item["updates"]["status"] == "failed"
+    assert failed_item["updates"] == {"generation_error": "Save failed: storage error"}
     saved_item = next(call for call in update_item_calls if call["item_id"] == "item-2")
     assert saved_item["updates"]["status"] == "saved"
 

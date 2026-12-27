@@ -32,9 +32,7 @@ _AchievementModel _$AchievementModelFromJson(Map<String, dynamic> json) =>
       progress: (json['progress'] as num?)?.toInt() ?? 0,
       target: (json['target'] as num?)?.toInt() ?? 1,
       isUnlocked: json['isUnlocked'] as bool? ?? false,
-      unlockedAt: json['unlocked_at'] == null
-          ? null
-          : DateTime.parse(json['unlocked_at'] as String),
+      unlockedAt: serverTimestamp(json['unlocked_at']),
     );
 
 Map<String, dynamic> _$AchievementModelToJson(_AchievementModel instance) =>

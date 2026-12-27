@@ -54,7 +54,6 @@ despill composite plus a handful of 1-byte-per-pixel L masks (~40MB worst case a
 refcount the moment each stage finishes). No numpy, no temp files.
 """
 
-import base64
 import io
 from typing import NamedTuple, Optional
 
@@ -62,7 +61,7 @@ from PIL import Image, ImageChops, ImageFilter, ImageOps
 
 # Imported for format detection ONLY. Do not reach for anything else in that
 # module from here - see this file's header.
-from app.utils.image_processing import EXTENSION_BY_MIME, sniff_image_mime
+from app.utils.image_processing import sniff_image_mime
 
 # =============================================================================
 # CONSTANTS
@@ -245,12 +244,6 @@ class _Backdrop(NamedTuple):
 def matte_content_type() -> str:
     """MIME type of successfully matted output."""
     return f"image/{MATTE_FORMAT}"
-
-
-def matte_extension() -> str:
-    """File extension matching `matte_content_type()` (e.g. '.webp')."""
-    # Fallback only fires if the webp MIME entry is ever removed from the map.
-    return EXTENSION_BY_MIME.get(matte_content_type(), f".{MATTE_FORMAT}")  # pragma: no cover - MIME map always has webp
 
 
 # =============================================================================
@@ -853,20 +846,3 @@ def remove_white_background(
     except Exception:
         # Best-effort: the caller keeps the image it already had.
         return _unchanged(STATUS_ERROR)
-
-
-def remove_white_background_base64(image_base64: str) -> tuple[str, str]:
-    """base64 -> (base64, status) wrapper around `remove_white_background`.
-
-    Echoes the input verbatim on every non-`matted` status (including a decode
-    failure), so callers can treat this as a transparent best-effort filter.
-    """
-    try:
-        raw = base64.b64decode(image_base64)
-    except Exception:
-        return image_base64, STATUS_ERROR
-
-    result = remove_white_background(raw)
-    if result.status != STATUS_MATTED:
-        return image_base64, result.status
-    return base64.b64encode(result.image_bytes).decode("utf-8"), result.status

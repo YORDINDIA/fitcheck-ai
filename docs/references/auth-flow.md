@@ -212,10 +212,10 @@ JWKS keys are cached in-process (~1 hour). On unknown `kid`, the client is reset
 **FastAPI usage:**
 
 ```python
-from app.core.security import verify_token, get_current_user_id
+from app.api.v1.deps import get_active_user_id
 
 @router.get("/items")
-async def get_items(user_id: str = Depends(get_current_user_id)):
+async def get_items(user_id: str = Depends(get_active_user_id)):
     # Fetch items for user_id
     pass
 ```

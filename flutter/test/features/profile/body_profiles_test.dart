@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/recording_api.dart';
+
 BodyProfileModel _profile(String id, {bool isDefault = false}) =>
     BodyProfileModel(
       id: id,
@@ -62,6 +64,39 @@ Future<void> _pump(WidgetTester tester, _Repo repo) async {
 }
 
 void main() {
+  // The columns are NOT NULL, so a null for a field the user did not touch
+  // fails the whole update.
+  test('an update sends only the fields that are set', () async {
+    final api = RecordingApi.install((_) => _profile('p').toJson());
+    final repository = BodyProfileRepository();
+
+    await repository.updateBodyProfile(
+      'p',
+      const UpdateBodyProfileRequest(isDefault: true),
+    );
+    await repository.updateBodyProfile(
+      'p',
+      const UpdateBodyProfileRequest(
+        name: 'Me',
+        heightCm: 170,
+        weightKg: 65,
+        bodyShape: 'Regular',
+        skinTone: 'Medium',
+      ),
+    );
+
+    expect(api.putBodies, [
+      {'is_default': true},
+      {
+        'name': 'Me',
+        'height_cm': 170.0,
+        'weight_kg': 65.0,
+        'body_shape': 'Regular',
+        'skin_tone': 'Medium',
+      },
+    ]);
+  });
+
   testWidgets('a failed load shows an error with retry, not the empty state', (
     tester,
   ) async {

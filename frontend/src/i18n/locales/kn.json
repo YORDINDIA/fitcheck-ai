@@ -209,8 +209,6 @@
   "common.termsOfService": "ಸೇವಾ ನಿಯಮಗಳು",
   "common.unsavedChanges": "ಉಳಿಸದ ಬದಲಾವಣೆಗಳು — ಅನ್ವಯಿಸಲು ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ಉಳಿಸಿ ಕ್ಲಿಕ್ ಮಾಡಿ.",
   "dashboard.addFirstPhotos": "ನಿಮ್ಮ ಮೊದಲ ಫೋಟೋಗಳನ್ನು ಸೇರಿಸಿ",
-  "dashboard.aiTools": "AI ಉಪಕರಣಗಳು",
-  "dashboard.createOutfit": "ಉಡುಪು ರಚಿಸಿ",
   "dashboard.emptySubtitle": "ಕೆಲವು ಬಟ್ಟೆಯ ಫೋಟೋಗಳೊಂದಿಗೆ ಪ್ರಾರಂಭಿಸಿ. AI ಪ್ರತಿ ವಸ್ತುವನ್ನು ಹುಡುಕುತ್ತದೆ ಇದರಿಂದ ನೀವು ಇಂದು ಉಡುಪುಗಳನ್ನು ರಚಿಸಬಹುದು.",
   "dashboard.howItWorks": "ಇದು ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ",
   "dashboard.loadErrorBody": "ನಮಗೆ ಸರ್ವರ್ ತಲುಪಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ ಮತ್ತು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
@@ -331,7 +329,6 @@
   "filters.listView": "ಸೂಚಿ ಪೀಠ",
   "filters.name": "ಹೆಸರು",
   "filters.quickFilters": "ಫಾಸ್ಟ್ ಫಿಲ್ಟರ್‌ಗಳು",
-  "filters.removeCategory": "ವರ್ಗ ಫಿಲ್ಟರ್ ತೆಗೆದುಹಾಕಿ",
   "filters.removeColor": "ಬಣ್ಣ ಫಿಲ್ಟರ್ ತೆಗೆದುಹಾಕಿ",
   "filters.removeCondition": "ಸ್ಥಿತಿ ಫಿಲ್ಟರ್ ತೆಗೆದುಹಾಕಿ",
   "filters.removeFavorites": "ಗುಂಡಿಗೆ ಫಿಲ್ಟರ್ ತೆಗೆದುಹಾಕಿ",
@@ -842,5 +839,7 @@
   "welcome.styles": "ತರಹಗಳು",
   "welcome.whatDoYouWearMost": "ನೀವು ಹೆಚ್ಚಾಗಿ ಏನು ಧರಿಸುತ್ತೀರಿ?",
   "welcome.whoAreWeStyling": "ನಾವು ಯಾರ ಸ್ಟೈಲ್ ಮಾಡುತ್ತೇವೆ?",
-  "welcome.whoDescription": "ಟ್ರೈ-ಆನ್ ಮತ್ತು ಫೋಟೋಶೂಟ್‌ಗಳಿಗಾಗಿ ಮಾದರಿಯನ್ನು ಹೊಂದಿಸುತ್ತದೆ. ನೀವು ನಿಮ್ಮ ಪ್ರೊಫೈಲ್‌ನಲ್ಲಿ ಇದನ್ನು ಬದಲಾಯಿಸಬಹುದು."
+  "welcome.whoDescription": "ಟ್ರೈ-ಆನ್ ಮತ್ತು ಫೋಟೋಶೂಟ್‌ಗಳಿಗಾಗಿ ಮಾದರಿಯನ್ನು ಹೊಂದಿಸುತ್ತದೆ. ನೀವು ನಿಮ್ಮ ಪ್ರೊಫೈಲ್‌ನಲ್ಲಿ ಇದನ್ನು ಬದಲಾಯಿಸಬಹುದು.",
+  "filters.allColors": "ಎಲ್ಲಾ ಬಣ್ಣಗಳು",
+  "filters.allUseCases": "ಎಲ್ಲಾ ಬಳಕೆಗಳು"
 }

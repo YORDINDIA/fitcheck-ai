@@ -391,12 +391,12 @@ async def test_head_reraises_non_missing_errors(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_delete_many_empty_returns_zero(monkeypatch):
+async def test_delete_many_of_nothing_calls_nothing(monkeypatch):
     client = _fake_client()
     _install_fake_session(monkeypatch, client)
     backend = S3StorageBackend()
 
-    assert await backend.delete_many([]) == 0
+    assert await backend.delete_many([]) == []
     client.delete_objects.assert_not_awaited()
 
 
@@ -408,7 +408,7 @@ async def test_delete_many_batches_at_1000_object_limit(monkeypatch):
     backend = S3StorageBackend()
 
     keys = [f"key-{i}" for i in range(1001)]
-    assert await backend.delete_many(keys) == 1001
+    assert await backend.delete_many(keys) == keys
 
     assert client.delete_objects.await_count == 2
     first_chunk = client.delete_objects.await_args_list[0].kwargs["Delete"]["Objects"]
@@ -422,7 +422,7 @@ async def test_delete_many_batches_at_1000_object_limit(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_delete_many_counts_reported_errors(monkeypatch):
+async def test_delete_many_leaves_out_what_the_provider_refused(monkeypatch):
     client = _fake_client()
     client.delete_objects.return_value = {
         "Errors": [{"Key": "key-1", "Code": "NoSuchKey"}]
@@ -430,7 +430,32 @@ async def test_delete_many_counts_reported_errors(monkeypatch):
     _install_fake_session(monkeypatch, client)
     backend = S3StorageBackend()
 
-    assert await backend.delete_many(["key-1", "key-2", "key-3"]) == 2
+    assert await backend.delete_many(["key-1", "key-2", "key-3"]) == ["key-2", "key-3"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing", [0, 1, 2])
+async def test_delete_many_reports_the_other_batches_when_a_request_fails(monkeypatch, failing):
+    client = _fake_client()
+    answers = [{}, {}, {}]
+    answers[failing] = RuntimeError("SlowDown")
+    client.delete_objects.side_effect = answers
+    _install_fake_session(monkeypatch, client)
+    keys = [f"key-{i:04d}" for i in range(2500)]
+
+    deleted = await S3StorageBackend().delete_many(keys)
+
+    assert deleted == [key for i, key in enumerate(keys) if i // 1000 != failing]
+
+
+@pytest.mark.asyncio
+async def test_delete_many_raises_when_no_request_worked(monkeypatch):
+    client = _fake_client()
+    client.delete_objects.side_effect = RuntimeError("SlowDown")
+    _install_fake_session(monkeypatch, client)
+
+    with pytest.raises(RuntimeError, match="SlowDown"):
+        await S3StorageBackend().delete_many([f"key-{i}" for i in range(1500)])
 
 
 # ---------------------------------------------------------------------------
@@ -489,12 +514,15 @@ async def test_scan_keys_maps_metadata_and_breaks_at_max_pages(monkeypatch):
                 {"Key": "k2"},
             ]
         },
-        {"Contents": [{"Key": "k3", "Size": 5, "LastModified": None}]},
+        {"Contents": [{"Key": "k3", "Size": 5, "LastModified": None}], "IsTruncated": False},
     )
     _install_fake_session(monkeypatch, client)
     backend = S3StorageBackend()
 
-    scanned = await backend.scan_keys(prefix="tmp/", max_pages=2)
+    scanned, truncated = await backend.scan_keys(prefix="tmp/", max_pages=2)
+
+    # The page limit was reached, but it was also the last page.
+    assert truncated is False
 
     # Both pages scanned (pages < max_pages after the first), then the
     # max_pages guard fired at the second page boundary.
@@ -511,13 +539,16 @@ async def test_scan_keys_maps_metadata_and_breaks_at_max_pages(monkeypatch):
 async def test_scan_keys_halts_at_max_pages(monkeypatch):
     client = _fake_client()
     client.get_paginator.return_value = _paginator_for(
-        {"Contents": [{"Key": "k1", "Size": 1, "LastModified": None}]},
+        {"Contents": [{"Key": "k1", "Size": 1, "LastModified": None}], "IsTruncated": True},
         {"Contents": [{"Key": "k2", "Size": 2, "LastModified": None}]},
     )
     _install_fake_session(monkeypatch, client)
     backend = S3StorageBackend()
 
-    scanned = await backend.scan_keys(max_pages=1)
+    scanned, truncated = await backend.scan_keys(max_pages=1)
+
+    # A page may hold fewer than 1000 keys, so the count cannot tell.
+    assert truncated is True
 
     assert [entry["key"] for entry in scanned] == ["k1"]
 
@@ -531,7 +562,9 @@ async def test_scan_keys_exhausts_paginator_naturally(monkeypatch):
     _install_fake_session(monkeypatch, client)
     backend = S3StorageBackend()
 
-    scanned = await backend.scan_keys()
+    scanned, truncated = await backend.scan_keys()
+
+    assert truncated is False
 
     assert [entry["key"] for entry in scanned] == ["k1"]
 

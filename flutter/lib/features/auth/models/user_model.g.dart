@@ -14,12 +14,8 @@ _UserModel _$UserModelFromJson(Map<String, dynamic> json) => _UserModel(
   birthDate: json['birthDate'] as String?,
   birthTime: json['birthTime'] as String?,
   birthPlace: json['birthPlace'] as String?,
-  createdAt: json['created_at'] == null
-      ? null
-      : DateTime.parse(json['created_at'] as String),
-  updatedAt: json['updated_at'] == null
-      ? null
-      : DateTime.parse(json['updated_at'] as String),
+  createdAt: serverTimestamp(json['created_at']),
+  updatedAt: serverTimestamp(json['updated_at']),
   preferences: json['preferences'] == null
       ? null
       : UserPreferences.fromJson(json['preferences'] as Map<String, dynamic>),

@@ -50,8 +50,9 @@ class PhotoshootGeneratingStep extends ConsumerWidget {
                           : s.status.isEmpty
                           ? context.l10n.photoshootStarting
                           : s.status,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      // A failure is a sentence the user must be able to read.
+                      maxLines: failedRun ? null : 1,
+                      overflow: failedRun ? null : TextOverflow.ellipsis,
                       style: text.titleMedium?.copyWith(
                         color: tokens.textPrimary,
                         fontWeight: FontWeight.w600,
@@ -128,7 +129,7 @@ class PhotoshootGeneratingStep extends ConsumerWidget {
         else
         Center(
           child: TextButton(
-            onPressed: s.jobId.isEmpty || s.cancelling
+            onPressed: s.cancelling
                 ? null
                 : () => ref.read(photoshootProvider.notifier).cancel(),
             style: TextButton.styleFrom(minimumSize: const Size(120, 48)),

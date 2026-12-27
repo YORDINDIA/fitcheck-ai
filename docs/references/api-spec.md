@@ -132,7 +132,6 @@ Common domain error codes (full set in `backend/app/core/exceptions.py`):
 |------|--------|---------|
 | `AUTH_UNAUTHORIZED` | 401 | Missing/invalid credentials |
 | `AUTH_TOKEN_EXPIRED` | 401 | Access token has expired |
-| `AUTH_TOKEN_INVALID` | 401 | Access token is invalid or malformed |
 | `AUTH_EMAIL_EXISTS` | 409 | Email already registered |
 | `PERMISSION_DENIED` | 403 | User lacks permission (admin RBAC) |
 | `VALIDATION_ERROR` | 422 | Request body/query validation failed |
@@ -162,7 +161,7 @@ Common domain error codes (full set in `backend/app/core/exceptions.py`):
 | 204 | No Content — success with no body. |
 | 207 | Multi-Status — partial success (photoshoot sync mode). |
 | 400 | Bad Request — error envelope with a domain code. |
-| 401 | Unauthorized — `AUTH_UNAUTHORIZED` / `AUTH_TOKEN_EXPIRED` / `AUTH_TOKEN_INVALID`. |
+| 401 | Unauthorized — `AUTH_UNAUTHORIZED` / `AUTH_TOKEN_EXPIRED`. |
 | 403 | Forbidden — `PERMISSION_DENIED` (admin routes re-check RBAC server-side). |
 | 404 | Not Found — `NOT_FOUND` family (`ITEM_NOT_FOUND`, `OUTFIT_NOT_FOUND`, ...). |
 | 409 | Conflict — e.g. `AUTH_EMAIL_EXISTS`, `SOCIAL_IMPORT_MFA_REQUIRED`. |
@@ -447,10 +446,9 @@ Returns JWT tokens and user data.
 Logout user by invalidating the session.
 
 With a Bearer access token, POSTs to Supabase /auth/v1/logout so the
-session's refresh token is revoked server-side. Without one, falls back
-to the legacy best-effort sign_out() on the anon client. Always
-best-effort: a failure is logged and 204 is still returned — the client
-discards its tokens regardless.
+session's refresh token is revoked server-side. Without one there is
+nothing to revoke. Always best-effort: a failure is logged and 204 is
+still returned — the client discards its tokens regardless.
 
 **Auth:** required — `Authorization: Bearer <jwt>`
 
@@ -491,6 +489,9 @@ Returns new access and refresh tokens.
 
 Uses deduplication to prevent "Invalid Refresh Token: Already Used" errors
 when multiple concurrent requests arrive with the same refresh token.
+
+401 means the token was rejected: sign in again. 503 means there was no
+verdict: keep the session and try again later.
 
 **Auth:** none (public endpoint)
 
@@ -4941,8 +4942,11 @@ returned for display.
 Delete temp objects up to a per-call safety cap (5,000). Audit logged.
 
 Deletes the oldest-first subset of the found temp keys, capped by
-``TEMP_DELETE_MAX_OBJECTS``; ``truncated`` is true when more temp objects
-remain (call again to continue).
+``TEMP_DELETE_MAX_OBJECTS``. Referenced and recent objects are kept and
+not counted: ``truncated`` is true when another call can delete more (call
+again to continue). ``scan_truncated`` is true when the bucket holds more
+objects than one call looks at. ``failed`` counts objects the storage
+provider refused to delete.
 
 **Auth:** required — `Authorization: Bearer <jwt>`
 
@@ -4954,7 +4958,9 @@ remain (call again to continue).
 |---|---|---|---|
 | `bytes_freed` | integer | yes |  |
 | `deleted` | integer | yes |  |
+| `failed` | integer (nullable) | no |  |
 | `remaining` | integer | yes |  |
+| `scan_truncated` | boolean (nullable) | no |  |
 | `truncated` | boolean | no |  |
 
 
@@ -5845,7 +5851,9 @@ DELETE /admin/ops/storage/temp.
 |---|---|---|---|
 | `bytes_freed` | integer | yes |  |
 | `deleted` | integer | yes |  |
+| `failed` | integer (nullable) | no |  |
 | `remaining` | integer | yes |  |
+| `scan_truncated` | boolean (nullable) | no |  |
 | `truncated` | boolean | no |  |
 
 ### `AdminStorageResponse`
@@ -6573,7 +6581,7 @@ Model for creating a new item.
 
 ### `ItemImageBase`
 
-Base model for item images.
+An image a client sends with a new item.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

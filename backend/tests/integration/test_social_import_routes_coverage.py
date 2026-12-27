@@ -36,7 +36,7 @@ from app.api.v1.social_import import (
     submit_scraper_login,
 )
 from app.core.config import settings
-from app.core.exceptions import SocialImportJobNotFoundError
+from app.core.exceptions import SocialImportError, SocialImportJobNotFoundError
 from app.models.social_import import (
     SocialImportItemPatchRequest,
     SocialImportOAuthAuthRequest,
@@ -44,6 +44,7 @@ from app.models.social_import import (
     SocialImportStartRequest,
     SocialPlatform,
 )
+from app.services.social_auth_service import SocialAuthService
 from app.services.social_import_event_service import SocialImportEventService
 from app.services.social_import_job_store import SocialImportJobStore
 from app.services.social_import_pipeline_service import SocialImportPipelineService
@@ -478,6 +479,80 @@ async def test_events_client_disconnect_cancels_generator(monkeypatch, fake_db):
     remove.assert_awaited_once()
 
 
+async def _stream(fake_db, **kwargs):
+    response = await social_import_events(
+        job_id="job-1", user_id="user-1", db=fake_db, **{"last_event_id": None, **kwargs}
+    )
+    return [chunk async for chunk in response.body_iterator]
+
+
+@pytest.mark.asyncio
+async def test_events_are_sent_once_when_published_during_the_replay(monkeypatch, fake_db):
+    """Event 9 is in the replay and in the live queue. Event 8 committed late:
+    it missed the replay although its id is lower, so it must still be sent. It
+    carries id 9: a client resumes after the last id it saw, and 8 would make
+    the server repeat event 9."""
+    _enable_social_import(monkeypatch)
+    fake_db.rows["social_import_jobs"] = [_job_row()]
+    _patch_service(monkeypatch, SimpleNamespace(get_status=AsyncMock(return_value=_status_payload())))
+
+    async def _add_subscriber(job_id, queue):
+        for event_id, kind in ((9, "job_updated"), (8, "photo_approved"), (10, "job_completed")):
+            queue.put_nowait(({"id": event_id, "type": kind, "data": {}}, 1))
+
+    monkeypatch.setattr(SocialImportEventService, "add_subscriber", AsyncMock(side_effect=_add_subscriber))
+    monkeypatch.setattr(
+        SocialImportEventService,
+        "replay",
+        AsyncMock(return_value=[{"id": 9, "type": "job_updated", "data": {}}]),
+    )
+    monkeypatch.setattr(SocialImportEventService, "remove_subscriber", AsyncMock())
+
+    chunks = await _stream(fake_db)
+
+    assert [(chunk["event"], chunk.get("id")) for chunk in chunks] == [
+        ("connected", None),
+        ("job_updated", "9"),
+        ("photo_approved", "9"),
+        ("job_completed", "10"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, event",
+    [("completed", "job_completed"), ("failed", "job_failed"), ("cancelled", "job_cancelled")],
+)
+@pytest.mark.parametrize("ends", ["before_connect", "while_idle"])
+async def test_events_close_for_a_finished_job(monkeypatch, fake_db, status, event, ends):
+    """Reconnecting with the id of the last event replays nothing; the stream
+    must still end instead of sending heartbeats for ever."""
+    _enable_social_import(monkeypatch)
+    fake_db.rows["social_import_jobs"] = [_job_row()]
+    finished = _status_payload(status=status, error_message="boom")
+    first = finished if ends == "before_connect" else _status_payload()
+    _patch_service(
+        monkeypatch, SimpleNamespace(get_status=AsyncMock(side_effect=[first, finished]))
+    )
+    monkeypatch.setattr(SocialImportEventService, "add_subscriber", AsyncMock())
+    monkeypatch.setattr(SocialImportEventService, "replay", AsyncMock(return_value=[]))
+    remove = AsyncMock()
+    monkeypatch.setattr(SocialImportEventService, "remove_subscriber", remove)
+
+    async def _idle(awaitable, timeout):
+        awaitable.close()
+        raise asyncio.TimeoutError
+
+    with patch("app.api.v1.social_import.asyncio.wait_for", new=_idle):
+        chunks = await _stream(fake_db, last_event_id=40)
+
+    assert [chunk["event"] for chunk in chunks] == ["connected", event]
+    data = json.loads(chunks[1]["data"])
+    assert data["job_id"] == "job-1" and data["status"] == status
+    assert data.get("error") == ("boom" if status == "failed" else None)
+    remove.assert_awaited_once()
+
+
 # =============================================================================
 # create_oauth_connect_url
 # =============================================================================
@@ -602,7 +677,7 @@ async def test_oauth_callback_missing_code(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_oauth_callback_exchange_failure(monkeypatch):
+async def test_oauth_callback_exchange_failure(monkeypatch, fake_db):
     _enable_social_import(monkeypatch)
     monkeypatch.setattr(
         SocialOAuthService, "parse_state", Mock(return_value=_state_payload())
@@ -614,13 +689,13 @@ async def test_oauth_callback_exchange_failure(monkeypatch):
     )
     response = await social_oauth_callback(
         request=_callback_request(), state="state-1", code="code-1", error=None,
-        error_description=None, db=Mock(),
+        error_description=None, db=fake_db,
     )
     assert "exchange failed" in response.body.decode()
 
 
 @pytest.mark.asyncio
-async def test_oauth_callback_success_mobile_redirect(monkeypatch):
+async def test_oauth_callback_success_mobile_redirect(monkeypatch, fake_db):
     _enable_social_import(monkeypatch)
     monkeypatch.setattr(
         SocialOAuthService,
@@ -642,7 +717,7 @@ async def test_oauth_callback_success_mobile_redirect(monkeypatch):
 
     response = await social_oauth_callback(
         request=_callback_request(), state="state-1", code="code-1", error=None,
-        error_description=None, db=Mock(),
+        error_description=None, db=fake_db,
     )
 
     assert response.status_code == 302
@@ -655,7 +730,7 @@ async def test_oauth_callback_success_mobile_redirect(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_oauth_callback_success_web_popup(monkeypatch):
+async def test_oauth_callback_success_web_popup(monkeypatch, fake_db):
     _enable_social_import(monkeypatch)
     monkeypatch.setattr(
         SocialOAuthService,
@@ -677,7 +752,7 @@ async def test_oauth_callback_success_web_popup(monkeypatch):
 
     response = await social_oauth_callback(
         request=_callback_request(), state="state-1", code="code-1", error=None,
-        error_description=None, db=Mock(),
+        error_description=None, db=fake_db,
     )
 
     body = response.body.decode()
@@ -685,6 +760,39 @@ async def test_oauth_callback_success_web_popup(monkeypatch):
     assert "Social account connected. Import resumed." in body
     assert "https://fitcheckaiapp.com" in body
     service.accept_auth.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
+async def test_oauth_callback_stores_no_token_for_a_finished_import(monkeypatch, fake_db, status):
+    """With several accounts the token is stored while the user picks one. A
+    finished import has nothing left that would delete it."""
+    _enable_social_import(monkeypatch)
+    fake_db.rows["social_import_jobs"] = [_job_row(status=status)]
+    monkeypatch.setattr(SocialOAuthService, "parse_state", Mock(return_value=_state_payload()))
+    exchange = AsyncMock(return_value={"provider_access_token": "token-1", "expires_at": None})
+    monkeypatch.setattr(SocialOAuthService, "exchange_code_for_token", exchange)
+    monkeypatch.setattr(
+        SocialOAuthService,
+        "resolve_platform_identity",
+        AsyncMock(
+            side_effect=SocialImportError(
+                "pick one",
+                details={"requires_page_selection": True, "accounts": [{"provider_page_id": "1"}]},
+            )
+        ),
+    )
+    store = AsyncMock()
+    monkeypatch.setattr(SocialAuthService, "store_selection_pending_session", store)
+
+    response = await social_oauth_callback(
+        request=_callback_request(), state="state-1", code="code-1", error=None,
+        error_description=None, db=fake_db,
+    )
+
+    assert "already ended" in response.body.decode()
+    exchange.assert_not_awaited()
+    store.assert_not_awaited()
 
 
 # =============================================================================

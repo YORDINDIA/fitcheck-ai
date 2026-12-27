@@ -28,7 +28,6 @@ from app.api.v1.recommendations import (
     _coerce_date,
     _coerce_time,
     _extract_missing_users_column,
-    _get_auth_birth_profile,
     _get_user_birth_profile,
     _prepare_item_for_response,
     _score_match,
@@ -455,23 +454,12 @@ async def test_personalized_returns_favorites_and_least_worn():
 # ---------------------------------------------------------------------------
 
 
-def test_parse_coordinates_accepts_valid_and_rejects_bad_input():
-    assert recs_module._parse_coordinates("40.7128, -74.0060") == (40.7128, -74.006)
-    assert recs_module._parse_coordinates("  12.3 , 45.6 ") == (12.3, 45.6)
-    assert recs_module._parse_coordinates("New York") is None
-    assert recs_module._parse_coordinates("a,b,c") is None
-    assert recs_module._parse_coordinates("91.0,0.0") is None
-    assert recs_module._parse_coordinates("0.0,181.0") is None
-    assert recs_module._parse_coordinates("abc,def") is None
-
-
 @pytest.mark.asyncio
 async def test_weather_uses_default_location_and_hot_rainy_rules(monkeypatch):
     service = Mock()
     service.get_weather = AsyncMock(
         return_value={"temperature": 95.0, "weather_state": "rainy", "temp_category": "hot"}
     )
-    service.get_weather_by_coordinates = AsyncMock(return_value={})
     monkeypatch.setattr(recs_module, "get_weather_service", lambda: service)
     db = FakeDB(rows={"user_settings": [{"user_id": USER_ID, "default_location": "Pune"}]})
 
@@ -492,17 +480,14 @@ async def test_weather_uses_default_location_and_hot_rainy_rules(monkeypatch):
 @pytest.mark.asyncio
 async def test_weather_uses_coordinates_and_cold_rules(monkeypatch):
     service = Mock()
-    service.get_weather = AsyncMock(return_value={})
-    service.get_weather_by_coordinates = AsyncMock(return_value={"temperature": 30.0})
+    service.get_weather = AsyncMock(return_value={"temperature": 30.0})
     monkeypatch.setattr(recs_module, "get_weather_service", lambda: service)
 
     result = await recs_module.weather_recommendations(
         location="40.7128,-74.0060", user_id=USER_ID, db=FakeDB()
     )
 
-    service.get_weather_by_coordinates.assert_awaited_once_with(
-        lat=40.7128, lon=-74.006, units="imperial"
-    )
+    service.get_weather.assert_awaited_once_with(location="40.7128,-74.0060", units="imperial")
     data = result["data"]
     assert data["temperature"] == -1.1
     assert data["preferred_categories"][0] == "outerwear"
@@ -517,7 +502,6 @@ async def test_weather_mild_branch_and_stormy_state(monkeypatch):
     service.get_weather = AsyncMock(
         return_value={"temperature": 50.0, "condition": "stormy", "temp_category": "cool"}
     )
-    service.get_weather_by_coordinates = AsyncMock(return_value={})
     monkeypatch.setattr(recs_module, "get_weather_service", lambda: service)
 
     result = await recs_module.weather_recommendations(
@@ -536,7 +520,6 @@ async def test_weather_mild_branch_and_stormy_state(monkeypatch):
 async def test_weather_falls_back_to_new_york_when_settings_query_fails(monkeypatch):
     service = Mock()
     service.get_weather = AsyncMock(return_value={})
-    service.get_weather_by_coordinates = AsyncMock(return_value={})
     monkeypatch.setattr(recs_module, "get_weather_service", lambda: service)
     db = _RaisingTableDB(FakeDB(), "user_settings")
 
@@ -550,7 +533,6 @@ async def test_weather_falls_back_to_new_york_when_settings_query_fails(monkeypa
 async def test_weather_treats_unparseable_coordinates_as_city_name(monkeypatch):
     service = Mock()
     service.get_weather = AsyncMock(return_value={"temperature": 70.0})
-    service.get_weather_by_coordinates = AsyncMock(return_value={})
     monkeypatch.setattr(recs_module, "get_weather_service", lambda: service)
 
     result = await recs_module.weather_recommendations(
@@ -565,7 +547,6 @@ async def test_weather_treats_unparseable_coordinates_as_city_name(monkeypatch):
 async def test_weather_wraps_unexpected_errors(monkeypatch):
     service = Mock()
     service.get_weather = AsyncMock(side_effect=RuntimeError("provider down"))
-    service.get_weather_by_coordinates = AsyncMock()
     monkeypatch.setattr(recs_module, "get_weather_service", lambda: service)
     db = FakeDB(rows={"user_settings": [{"user_id": USER_ID, "default_location": "Pune"}]})
 
@@ -855,51 +836,6 @@ async def test_get_user_birth_profile_re_raises_unexpected_per_column_errors():
 
     with pytest.raises(RuntimeError):
         await _get_user_birth_profile(db, USER_ID)
-
-
-@pytest.mark.asyncio
-async def test_get_auth_birth_profile_returns_empty_without_admin_api():
-    assert await _get_auth_birth_profile(SimpleNamespace(auth=SimpleNamespace(admin=None)), USER_ID) == {}
-
-
-@pytest.mark.asyncio
-async def test_get_auth_birth_profile_returns_empty_without_get_user_by_id():
-    admin = Mock(spec=[])
-    db = SimpleNamespace(auth=SimpleNamespace(admin=admin))
-    assert await _get_auth_birth_profile(db, USER_ID) == {}
-
-
-@pytest.mark.asyncio
-async def test_get_auth_birth_profile_returns_empty_when_user_missing():
-    admin = Mock()
-    admin.get_user_by_id = Mock(return_value=None)
-    db = SimpleNamespace(auth=SimpleNamespace(admin=admin))
-    assert await _get_auth_birth_profile(db, USER_ID) == {}
-
-
-@pytest.mark.asyncio
-async def test_get_auth_birth_profile_reads_user_metadata():
-    auth_user = SimpleNamespace(
-        user=SimpleNamespace(user_metadata={"birth_date": "1990-06-15", "birth_time": "08:00:00", "birth_place": "Mumbai"})
-    )
-    admin = Mock()
-    admin.get_user_by_id = Mock(return_value=auth_user)
-    db = SimpleNamespace(auth=SimpleNamespace(admin=admin))
-
-    assert await _get_auth_birth_profile(db, USER_ID) == {
-        "birth_date": "1990-06-15",
-        "birth_time": "08:00:00",
-        "birth_place": "Mumbai",
-    }
-
-
-@pytest.mark.asyncio
-async def test_get_auth_birth_profile_swallows_admin_errors():
-    admin = Mock()
-    admin.get_user_by_id = Mock(side_effect=RuntimeError("auth down"))
-    db = SimpleNamespace(auth=SimpleNamespace(admin=admin))
-
-    assert await _get_auth_birth_profile(db, USER_ID) == {}
 
 
 def test_extract_missing_users_column_recognizes_42703_and_pgrst_codes():

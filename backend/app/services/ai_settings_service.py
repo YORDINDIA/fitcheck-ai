@@ -26,10 +26,12 @@ from app.services.ai_provider_service import (
 )
 from app.services.ai_provider_interface import AIProviderClient, get_provider_class
 from app.utils.crypto import derive_fernet_key, legacy_derive_fernet_key
+from app.utils.datetime_util import utc_today
 from app.utils.db import (
     QUOTA_UNAVAILABLE_CLIENT_MESSAGE,
     execute_with_reconnect,
     is_pgrst202_missing_rpc,
+    is_request_not_sent_error,
     maybe_single_data,
     missing_rpc_log_hint,
     unwrap_rpc_bool,
@@ -157,6 +159,23 @@ def decrypt_api_key(encrypted_key: str) -> Optional[str]:
 # =============================================================================
 
 
+def effective_daily_limits(custom_daily_quota: Any) -> Dict[str, int]:
+    """Daily limit per operation for a ``users.custom_daily_quota`` value.
+
+    NULL or an unreadable value means the plan default. The write endpoint
+    requires >= 1; the floor keeps a legacy value from going negative.
+    """
+    defaults = {
+        "extraction": settings.AI_DAILY_EXTRACTION_LIMIT,
+        "generation": settings.AI_DAILY_GENERATION_LIMIT,
+        "embedding": settings.AI_DAILY_EMBEDDING_LIMIT,
+    }
+    try:
+        return dict.fromkeys(defaults, max(0, int(custom_daily_quota)))
+    except (TypeError, ValueError):
+        return defaults
+
+
 def _default_settings_row(user_id: str) -> Dict[str, Any]:
     """Default user_ai_settings row, shared by read-path provisioning and the
     lightweight reservation pre-check."""
@@ -167,7 +186,7 @@ def _default_settings_row(user_id: str) -> Dict[str, Any]:
         "daily_extraction_count": 0,
         "daily_generation_count": 0,
         "daily_embedding_count": 0,
-        "last_reset_date": date.today().isoformat(),
+        "last_reset_date": utc_today().isoformat(),
         "total_extractions": 0,
         "total_generations": 0,
         "total_embeddings": 0,
@@ -196,47 +215,32 @@ class AISettingsService:
                 extra={"operation": "get_user_ai_settings.select", "user_id": user_id},
             )
 
-            if result.data and len(result.data) > 0:
+            if result.data:
                 settings_row = result.data[0]
-
-                # Check if daily reset is needed
                 last_reset = settings_row.get("last_reset_date")
-                if last_reset:
-                    if isinstance(last_reset, str):
-                        last_reset = date.fromisoformat(last_reset)
-                    if last_reset < date.today():
-                        # Reset daily counts
-                        await execute_with_reconnect(
-                            lambda d: d.table("user_ai_settings").update({
-                                "daily_extraction_count": 0,
-                                "daily_generation_count": 0,
-                                "daily_embedding_count": 0,
-                                "last_reset_date": date.today().isoformat(),
-                            }).eq("user_id", user_id).execute(),
-                            db,
-                            extra={"operation": "get_user_ai_settings.reset", "user_id": user_id},
-                        )
-                        settings_row["daily_extraction_count"] = 0
-                        settings_row["daily_generation_count"] = 0
-                        settings_row["daily_embedding_count"] = 0
+                if not last_reset or date.fromisoformat(str(last_reset)) >= utc_today():
+                    return settings_row
 
-                return settings_row
+                # New day. Reset only if the row still carries the stale date we
+                # read: reserve_ai_usage resets the row too, and an
+                # unconditional write here would erase what it just reserved.
+                reset = await execute_with_reconnect(
+                    lambda d: d.table("user_ai_settings").update({
+                        "daily_extraction_count": 0,
+                        "daily_generation_count": 0,
+                        "daily_embedding_count": 0,
+                        "last_reset_date": utc_today().isoformat(),
+                    }).eq("user_id", user_id).eq("last_reset_date", last_reset).execute(),
+                    db,
+                    extra={"operation": "get_user_ai_settings.reset", "user_id": user_id},
+                )
+                if reset.data:
+                    return reset.data[0]
+            else:
+                await AISettingsService._insert_default_row(user_id, db)
 
-            # Create default settings if not exists. Must be an upsert (not a
-            # plain insert): get_user_settings and ensure_ai_settings_row run
-            # concurrently on a user's first admission (observed 2026-08-03:
-            # duplicate key user_ai_settings_pkey 23505 -> 503 from a
-            # select-miss race). The upsert is exact-once on the PK; re-select
-            # so the row reflects whatever the winning writer stored.
-            default_settings = _default_settings_row(user_id)
-
-            await execute_with_reconnect(
-                lambda d: d.table("user_ai_settings")
-                .upsert(default_settings, on_conflict="user_id")
-                .execute(),
-                db,
-                extra={"operation": "get_user_ai_settings.upsert_default", "user_id": user_id},
-            )
+            # Another writer reset or created the row first, or we just created
+            # it: read what is stored now.
             row = await execute_with_reconnect(
                 lambda d: d.table("user_ai_settings")
                 .select("*")
@@ -244,13 +248,33 @@ class AISettingsService:
                 .maybe_single()
                 .execute(),
                 db,
-                extra={"operation": "get_user_ai_settings.reselect_default", "user_id": user_id},
+                extra={"operation": "get_user_ai_settings.reselect", "user_id": user_id},
             )
-            return maybe_single_data(row) or default_settings
+            return maybe_single_data(row) or _default_settings_row(user_id)
 
         except Exception as e:
             logger.error("Failed to get user AI settings", user_id=user_id, error=str(e))
             raise AIServiceError(f"Failed to get AI settings: {str(e)}")
+
+    @staticmethod
+    async def _insert_default_row(user_id: str, db) -> None:
+        """Create the settings row unless it exists.
+
+        ``ignore_duplicates`` (DO NOTHING) matters: concurrent first requests
+        both miss the row, and a merging upsert would write these zeroes over
+        whatever the other request has already reserved.
+        """
+        await execute_with_reconnect(
+            lambda d: d.table("user_ai_settings")
+            .upsert(
+                _default_settings_row(user_id),
+                on_conflict="user_id",
+                ignore_duplicates=True,
+            )
+            .execute(),
+            db,
+            extra={"operation": "user_ai_settings.insert_default", "user_id": user_id},
+        )
 
     @staticmethod
     async def update_user_settings(
@@ -449,12 +473,8 @@ class AISettingsService:
         return get_provider_class(provider)(config)
 
     @staticmethod
-    async def _effective_daily_limit(
-        user_id: str,
-        operation_type: str,
-        db,
-    ) -> int:
-        """Daily limit for an operation, honoring the admin per-user override.
+    async def _effective_daily_limits(user_id: str, db) -> Dict[str, int]:
+        """Daily limit per operation, honoring the admin per-user override.
 
         ``users.custom_daily_quota`` (migration 037) is the per-user daily AI
         usage limit override; NULL means the plan default (A1-08: the admin
@@ -462,12 +482,6 @@ class AISettingsService:
         The read is best-effort: any failure falls back to the plan default
         so admission is never blocked (or loosened) by an override lookup.
         """
-        defaults = {
-            "extraction": settings.AI_DAILY_EXTRACTION_LIMIT,
-            "generation": settings.AI_DAILY_GENERATION_LIMIT,
-            "embedding": settings.AI_DAILY_EMBEDDING_LIMIT,
-        }
-        default_limit = defaults[operation_type]
         try:
             result = await asyncio.to_thread(
                 db.table("users")
@@ -478,13 +492,8 @@ class AISettingsService:
             )
             override = (maybe_single_data(result) or {}).get("custom_daily_quota")
         except Exception:  # pragma: no cover - defensive
-            return default_limit
-        if override is None:
-            return default_limit
-        try:
-            return max(0, int(override))
-        except (TypeError, ValueError):
-            return default_limit
+            override = None
+        return effective_daily_limits(override)
 
     @staticmethod
     async def check_rate_limit(
@@ -513,7 +522,7 @@ class AISettingsService:
             current = user_settings.get("daily_embedding_count", 0)
         else:  # generation
             current = user_settings.get("daily_generation_count", 0)
-        limit = await AISettingsService._effective_daily_limit(user_id, operation_type, db)
+        limit = (await AISettingsService._effective_daily_limits(user_id, db))[operation_type]
 
         requested = max(0, int(count))
         return {
@@ -545,16 +554,7 @@ class AISettingsService:
             )
             if result and result.data:
                 return
-            # Upsert on the PK: extraction + generation reservations run
-            # concurrently, so a user's very first admission can race two
-            # select-misses into a duplicate-key insert.
-            await execute_with_reconnect(
-                lambda d: d.table("user_ai_settings")
-                .upsert(_default_settings_row(user_id), on_conflict="user_id")
-                .execute(),
-                db,
-                extra={"operation": "ensure_ai_settings_row.upsert", "user_id": user_id},
-            )
+            await AISettingsService._insert_default_row(user_id, db)
         except Exception as e:
             if "23503" in str(e) or "users_id_fkey" in str(e):
                 # user_ai_settings.user_id references public.users(id); a brand-
@@ -595,21 +595,19 @@ class AISettingsService:
         # Ensure the row exists before the RPC; the function intentionally
         # fails closed when the hosted migration or row is unavailable.
         await AISettingsService.ensure_ai_settings_row(user_id, db)
-        limit = await AISettingsService._effective_daily_limit(user_id, operation, db)
+        limit = (await AISettingsService._effective_daily_limits(user_id, db))[operation]
         try:
-            # Deliberately NOT wrapped in execute_with_reconnect: reserve_ai_usage
-            # is a non-idempotent conditional counter increment. If the first
-            # call committed server-side but the response was lost on the dead
-            # pooled connection, an automatic retry would reserve the same
-            # admission twice (double daily quota + inflated totals) or return
-            # false against the now-inflated counter while the first
-            # reservation stays consumed. Fail closed instead: the connection
-            # error below becomes the friendly retryable 503, and callers
-            # (batch/photoshoot/try-on routes) already retry admission at a
-            # higher layer. release_usage KEEPS the reconnect wrap because
-            # release is GREATEST(0, …)-bounded — a retry there is harmless.
-            result = await asyncio.to_thread(
-                db.rpc(
+            # Retried only when the request never left the process:
+            # reserve_ai_usage is a non-idempotent conditional counter
+            # increment. If the first call committed server-side but the
+            # response was lost, a retry would reserve the same admission twice
+            # (double daily quota + inflated totals) or return false against
+            # the now-inflated counter while the first reservation stays
+            # consumed. Fail closed instead: the error below becomes the
+            # friendly retryable 503, and callers (batch/photoshoot/try-on
+            # routes) already retry admission at a higher layer.
+            result = await execute_with_reconnect(
+                lambda client: client.rpc(
                     "reserve_ai_usage",
                     {
                         "p_user_id": user_id,
@@ -617,7 +615,10 @@ class AISettingsService:
                         "p_count": count,
                         "p_limit": limit,
                     },
-                ).execute
+                ).execute(),
+                db,
+                extra={"operation": "reserve_ai_usage", "user_id": user_id},
+                should_retry=is_request_not_sent_error,
             )
         except Exception as error:
             if is_pgrst202_missing_rpc(error):
@@ -652,8 +653,12 @@ class AISettingsService:
         """Compensate a reservation when a multi-quota admission fails."""
         operation = getattr(operation_type, "value", operation_type)
         try:
+            # Retried only when the request never left the process (a long job
+            # still holds a client that was rebuilt and closed since). A release
+            # whose response was lost may have been applied, and a second one
+            # would give the user free operations.
             await execute_with_reconnect(
-                lambda d: d.rpc(
+                lambda client: client.rpc(
                     "release_ai_usage",
                     {
                         "p_user_id": user_id,
@@ -663,6 +668,7 @@ class AISettingsService:
                 ).execute(),
                 db,
                 extra={"operation": "release_ai_usage", "user_id": user_id},
+                should_retry=is_request_not_sent_error,
             )
         except Exception as error:
             if is_pgrst202_missing_rpc(error):
@@ -697,27 +703,29 @@ class AISettingsService:
             Usage statistics dict
         """
         user_settings = await AISettingsService.get_user_settings(user_id, db)
+        limits = await AISettingsService._effective_daily_limits(user_id, db)
+        daily = {
+            "extractions": user_settings.get("daily_extraction_count", 0),
+            "generations": user_settings.get("daily_generation_count", 0),
+            "embeddings": user_settings.get("daily_embedding_count", 0),
+        }
 
         return {
-            "daily": {
-                "extractions": user_settings.get("daily_extraction_count", 0),
-                "generations": user_settings.get("daily_generation_count", 0),
-                "embeddings": user_settings.get("daily_embedding_count", 0),
-            },
+            "daily": daily,
             "total": {
                 "extractions": user_settings.get("total_extractions", 0),
                 "generations": user_settings.get("total_generations", 0),
                 "embeddings": user_settings.get("total_embeddings", 0),
             },
             "limits": {
-                "daily_extractions": settings.AI_DAILY_EXTRACTION_LIMIT,
-                "daily_generations": settings.AI_DAILY_GENERATION_LIMIT,
-                "daily_embeddings": settings.AI_DAILY_EMBEDDING_LIMIT,
+                "daily_extractions": limits["extraction"],
+                "daily_generations": limits["generation"],
+                "daily_embeddings": limits["embedding"],
             },
             "remaining": {
-                "extractions": max(0, settings.AI_DAILY_EXTRACTION_LIMIT - user_settings.get("daily_extraction_count", 0)),
-                "generations": max(0, settings.AI_DAILY_GENERATION_LIMIT - user_settings.get("daily_generation_count", 0)),
-                "embeddings": max(0, settings.AI_DAILY_EMBEDDING_LIMIT - user_settings.get("daily_embedding_count", 0)),
+                "extractions": max(0, limits["extraction"] - daily["extractions"]),
+                "generations": max(0, limits["generation"] - daily["generations"]),
+                "embeddings": max(0, limits["embedding"] - daily["embeddings"]),
             },
         }
 

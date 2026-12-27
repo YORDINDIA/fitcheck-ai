@@ -44,14 +44,32 @@ export function StoragePage() {
   const cleanupMutation = useMutation({
     mutationFn: cleanupTempObjects,
     onSuccess: (result) => {
-      const message = t(
-        result.truncated ? 'cleanup.successTruncated' : 'cleanup.success',
-        {
-          count: formatNumber(result.deleted),
-          bytes: formatBytes(result.bytes_freed),
-        },
-      )
-      toast.success(message)
+      const nothingDeleted = result.deleted === 0
+      // Without that count, bytes_freed includes the size of files that were not deleted.
+      const someFailed =
+        typeof result.failed === 'number' ? result.failed > 0 : nothingDeleted && result.bytes_freed > 0
+      // `truncated` is false when the rest was kept on purpose: a new run would not help.
+      const messageKey = someFailed
+        ? nothingDeleted
+          ? 'cleanup.allFailed'
+          : 'cleanup.someFailed'
+        : result.truncated
+          ? 'cleanup.successTruncated'
+          : nothingDeleted
+            ? 'cleanup.nothingToDelete'
+            : 'cleanup.success'
+      const message = t(messageKey, {
+        count: formatNumber(result.deleted),
+        bytes: formatBytes(result.bytes_freed),
+        failed: formatNumber(result.failed ?? 0),
+      })
+      // A new run cannot reach the rest of the bucket unless `truncated` says so.
+      const show = someFailed
+        ? toast.error
+        : result.scan_truncated && !result.truncated
+          ? toast.warning
+          : toast.success
+      show(result.scan_truncated ? `${message} ${t('cleanup.partialScan')}` : message)
       setCleanupOpen(false)
       void queryClient.invalidateQueries({ queryKey: ['ops', 'storage'] })
     },
@@ -98,6 +116,7 @@ export function StoragePage() {
 
   const inventory: AdminStorageResponse = storageQuery.data
   const items = inventory.items ?? []
+  const maxDeleted = formatNumber(Math.min(inventory.count, TEMP_DELETE_CAP))
 
   return (
     <div className="space-y-3">
@@ -174,10 +193,10 @@ export function StoragePage() {
         onOpenChange={setCleanupOpen}
         title={t('cleanup.title')}
         description={t('cleanup.description', {
-          count: formatNumber(inventory.count),
+          count: maxDeleted,
           bytes: formatBytes(inventory.total_bytes),
         })}
-        confirmLabel={t('cleanup.confirm', { count: formatNumber(Math.min(inventory.count, TEMP_DELETE_CAP)) })}
+        confirmLabel={t('cleanup.confirm', { count: maxDeleted })}
         onConfirm={handleConfirmCleanup}
       />
     </div>

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 
@@ -22,7 +22,7 @@ describe('DeploymentStatus', () => {
     server.use(
       http.get('*/api/v1/admin/ops/health', () =>
         HttpResponse.json({
-          status: 'ok',
+          status: 'healthy',
           service: 'api',
           version: '1.0.0-test',
           commit: 'abc123',
@@ -50,6 +50,23 @@ describe('DeploymentStatus', () => {
     expect(await screen.findByText('Down')).toBeInTheDocument()
   })
 
+  it('renders an unrecognized status as unknown, never as operational', async () => {
+    let calls = 0
+    server.use(
+      http.get('*/api/v1/admin/ops/health', () => {
+        calls += 1
+        return HttpResponse.json({ status: 'starting', service: 'api', version: '1', commit: 'a' })
+      }),
+    )
+    const { queryClient } = renderWithProviders(<DeploymentStatus />)
+    await waitFor(() => {
+      expect(calls).toBe(1)
+      expect(queryClient.isFetching()).toBe(0)
+    })
+    expect(screen.getByText('Status unknown')).toBeInTheDocument()
+    expect(screen.queryByText('Operational')).not.toBeInTheDocument()
+  })
+
   it('renders nothing and never polls for roles without ops.read (no permanent 403 → red Down)', async () => {
     authedAs('support', ['users.read'])
     let healthCalls = 0
@@ -57,7 +74,7 @@ describe('DeploymentStatus', () => {
       http.get('*/api/v1/admin/ops/health', () => {
         healthCalls += 1
         return HttpResponse.json({
-          status: 'ok',
+          status: 'healthy',
           service: 'api',
           version: '1.0.0-test',
           commit: 'abc123',

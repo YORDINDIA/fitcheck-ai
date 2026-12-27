@@ -3,15 +3,16 @@
 The sibling test_item_occasion_tags.py covers tag normalization through the
 models; this file covers the remaining validators: tag-list input shapes
 (None/str/scalar), the category/condition/price validation branches on
-ItemCreate and ItemUpdate, the DECIMAL(10,2) price bounds, the response-side
-leniency (no whitelist validators on ItemResponse), and the shared
+ItemCreate and ItemUpdate, the DECIMAL(10,2) price bounds, and the shared
 colors/tags/seasonal_tags normalization.
 """
 
 import pytest
 from pydantic import ValidationError
 
-from app.models.item import ItemCreate, ItemResponse, ItemUpdate, normalize_tag_list
+from app.models.item import ItemCreate, ItemUpdate, normalize_tag_list
+from app.models.user import UserUpdate
+from app.services.profile_fields import profile_fields_from_metadata
 
 
 def test_normalize_tag_list_none_returns_empty():
@@ -135,37 +136,43 @@ def test_item_update_normalizes_tag_lists_and_keeps_none():
     assert update.tags is None
 
 
-# ---------------------------------------------------------------------------
-# ItemResponse leniency (B3-10)
-# ---------------------------------------------------------------------------
+def percent_encoded(text, layers):
+    for _ in range(layers):
+        text = "".join(f"%{ord(char):02x}" for char in text)
+    return text
 
 
-def _response_kwargs(**overrides):
-    kwargs = {
-        "id": "11111111-1111-1111-1111-111111111111",
-        "user_id": "22222222-2222-2222-2222-222222222222",
-        "name": "Legacy shirt",
-        "category": "tops",
-        "condition": "clean",
-        "created_at": "2026-01-01T00:00:00",
-        "updated_at": "2026-01-01T00:00:00",
-    }
-    kwargs.update(overrides)
-    return kwargs
+def _item(**fields):
+    return ItemCreate(name="Tee", category="tops", **fields)
 
 
-def test_item_response_accepts_out_of_whitelist_category_and_condition():
-    # The whitelist validators live on ItemCreate/ItemUpdate only: a legacy
-    # row with a value outside the list must still serialize instead of 500.
-    response = ItemResponse(**_response_kwargs(category="vintage", condition="stained"))
-    assert response.category == "vintage"
-    assert response.condition == "stained"
+def _item_image(**fields):
+    return _item(images=[{"image_url": "https://images.example.com/a.png", **fields}])
 
 
-def test_item_response_normalizes_legacy_tag_arrays_without_raising():
-    response = ItemResponse(
-        **_response_kwargs(colors=[" Navy ", ""], tags=["Work", "work"], seasonal_tags=["Summer"])
-    )
-    assert response.colors == ["navy"]
-    assert response.tags == ["work"]
-    assert response.seasonal_tags == ["summer"]
+ADDRESSES = [
+    (UserUpdate, "avatar_url"),
+    (_item, "source_image_url"),
+    (_item, "source_image_storage_path"),
+    (_item_image, "image_url"),
+    (_item_image, "thumbnail_url"),
+    (_item_image, "storage_path"),
+]
+
+
+@pytest.mark.parametrize("build, field", ADDRESSES)
+def test_an_address_may_be_long_but_not_endless(build, field):
+    build(**{field: "https://images.example.com/" + "a" * 8_000})  # far above any signed URL
+    with pytest.raises(ValidationError, match="at most"):
+        build(**{field: "%25" * 20_000})
+
+
+@pytest.mark.parametrize("build, field", ADDRESSES)
+def test_an_address_the_storage_cleanup_cannot_read_is_refused(build, field):
+    build(**{field: percent_encoded("a", 3)})
+    with pytest.raises(ValidationError, match="percent-encoded more than 3 times"):
+        build(**{field: percent_encoded("a", 4)})
+
+
+def test_a_sign_in_leaves_out_an_avatar_the_storage_cleanup_cannot_read():
+    assert profile_fields_from_metadata({"name": "Ada", "picture": percent_encoded("a", 4)}) == ("Ada", None)

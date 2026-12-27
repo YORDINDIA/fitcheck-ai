@@ -209,8 +209,6 @@
   "common.termsOfService": "సేవా నిబంధనలు",
   "common.unsavedChanges": "భద్రపరచని మార్పులు — వర్తింపజేయడానికి సెట్టింగ్‌లను భద్రపరచు క్లిక్ చేయండి.",
   "dashboard.addFirstPhotos": "మొదటి ఫోటోలను జోడించండి",
-  "dashboard.aiTools": "AI టూల్స్",
-  "dashboard.createOutfit": "ఔట్‌ఫిట్ సృష్టించు",
   "dashboard.emptySubtitle": "కొన్ని దుస్తుల ఫోటోలతో ప్రారంభించండి. AI ప్రతి వస్తువును గుర్తిస్తుంది.",
   "dashboard.howItWorks": "ఇది ఎలా పనిచేస్తుంది",
   "dashboard.loadErrorBody": "సర్వర్‌ని చేరుకోలేకపోయాము. మీ కనెక్షన్‌ని తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",
@@ -331,7 +329,6 @@
   "filters.listView": "జాబితా దృశ్యం",
   "filters.name": "పేరు",
   "filters.quickFilters": "త్వరగ వడవ",
-  "filters.removeCategory": "వర్గం ఫిల్టర్ తీసివేయడం",
   "filters.removeColor": "రంగు ఫిల్టర్ తీసివేయడం",
   "filters.removeCondition": "స్థితి ఫిల్టర్ తీసివేయడం",
   "filters.removeFavorites": "ఇష్టాలు ఫిల్టర్ తీసివేయడం",
@@ -842,5 +839,7 @@
   "welcome.styles": "స్టైల్స్",
   "welcome.whatDoYouWearMost": "మీరు ఎక్కువగా ఏదో ధరిస్తారు?",
   "welcome.whoAreWeStyling": "మనం ఎవరిని స్టైల్ చేస్తున్నాము?",
-  "welcome.whoDescription": "ట్రై-ఆన్ మరియు ఫోటో షూట్ల కోసం మోడల్‌ను సెట్ చేస్తుంది. మీ ప్రొఫైల్‌లో దాన్ని మార్చవచ్చు."
+  "welcome.whoDescription": "ట్రై-ఆన్ మరియు ఫోటో షూట్ల కోసం మోడల్‌ను సెట్ చేస్తుంది. మీ ప్రొఫైల్‌లో దాన్ని మార్చవచ్చు.",
+  "filters.allColors": "అన్ని రంగులు",
+  "filters.allUseCases": "అన్ని ఉపయోగాలు"
 }

@@ -45,14 +45,6 @@ class GiftAllowance {
     );
   }
 
-  GiftAllowance copyWith({int? remainingCount}) {
-    return GiftAllowance(
-      durationMonths: durationMonths,
-      grantedCount: grantedCount,
-      usedCount: usedCount,
-      remainingCount: remainingCount ?? this.remainingCount,
-    );
-  }
 }
 
 class GiftVoucher {

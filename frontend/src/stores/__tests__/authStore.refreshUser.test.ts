@@ -18,7 +18,6 @@ vi.mock('@/api/auth', () => ({
   login: vi.fn(),
   register: vi.fn(),
   logout: vi.fn(),
-  refreshAccessToken: vi.fn(),
   syncOAuthProfile: vi.fn(),
   storeUser: vi.fn(),
   clearUser: vi.fn(),
@@ -28,19 +27,11 @@ vi.mock('@/components/ui/use-toast', () => ({
   toast: vi.fn(),
 }))
 
-vi.mock('@/lib/auth', () => ({
-  setTokens: vi.fn(),
-  resetForcedLogoutFlag: vi.fn(),
-}))
-
 import * as authApi from '@/api/auth'
 import * as usersApi from '@/api/users'
 import { clearRequestCache } from '@/lib/requestCache'
 import { useAuthStore } from '@/stores/authStore'
 import type { User } from '@/types'
-
-const TOKEN_A = 'access-token-a'
-const TOKEN_B = 'access-token-b'
 
 const staleUser = {
   id: 'user-1',
@@ -58,10 +49,9 @@ const freshUser = {
   avatar_url: 'https://fresh.example.com/avatar.png',
 } as User
 
-function seedSession(token: string = TOKEN_A) {
+function seedSession() {
   useAuthStore.setState({
     user: staleUser,
-    tokens: { access_token: token, refresh_token: 'refresh-token' },
     isAuthenticated: true,
     isLoading: false,
     error: null,
@@ -74,7 +64,6 @@ beforeEach(() => {
   clearRequestCache()
   useAuthStore.setState({
     user: null,
-    tokens: null,
     isAuthenticated: false,
     isLoading: false,
     error: null,
@@ -111,7 +100,7 @@ describe('authStore.refreshUser', () => {
   })
 
   it('drops the response when the session changes mid-flight', async () => {
-    seedSession(TOKEN_A)
+    seedSession()
     let resolveRefresh!: (u: User) => void
     vi.mocked(usersApi.getCurrentUser).mockReturnValue(
       new Promise<User>((resolve) => {
@@ -121,13 +110,12 @@ describe('authStore.refreshUser', () => {
 
     const pending = useAuthStore.getState().refreshUser()
     // Session changes (logout / re-login) while the request is in flight.
-    useAuthStore.setState({
-      tokens: { access_token: TOKEN_B, refresh_token: 'refresh-token-2' },
-    })
+    const otherUser = { ...staleUser, id: 'user-2' }
+    useAuthStore.setState({ user: otherUser })
     resolveRefresh(freshUser)
     await pending
 
-    expect(useAuthStore.getState().user).toBe(staleUser)
+    expect(useAuthStore.getState().user).toBe(otherUser)
     expect(authApi.storeUser).not.toHaveBeenCalled()
   })
 

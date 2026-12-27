@@ -1,4 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
+
+import '../../../core/utils/changed_fields.dart';
+import '../../../core/utils/server_timestamp.dart';
 import '../../../domain/enums/style.dart';
 import '../../../domain/enums/season.dart';
 import '../../wardrobe/models/item_model.dart';
@@ -30,11 +33,11 @@ abstract class OutfitModel with _$OutfitModel {
     @JsonKey(name: 'is_draft') @Default(false) bool isDraft,
     @JsonKey(name: 'is_public') @Default(false) bool isPublic,
     @JsonKey(name: 'worn_count') @Default(0) int wornCount,
-    @JsonKey(name: 'last_worn_at') DateTime? lastWornAt,
+    @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,
     @JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages,
     List<ItemModel>? items,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
-    @JsonKey(name: 'updated_at') DateTime? updatedAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
+    @JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt,
   }) = _OutfitModel;
 
   factory OutfitModel.fromJson(Map<String, dynamic> json) =>
@@ -101,31 +104,34 @@ extension CreateOutfitRequestExtension on CreateOutfitRequest {
   }
 }
 
-/// Update outfit request model
-///
-/// Key names must match the backend OutfitUpdate schema
-/// (backend/app/models/outfit.py): the API expects snake_case and ignores
-/// unknown keys, so camelCase flags silently no-op while the UI reports
-/// success.
-@freezed
-abstract class UpdateOutfitRequest with _$UpdateOutfitRequest {
-  const factory UpdateOutfitRequest({
-    String? name,
-    String? description,
-    @JsonKey(name: 'item_ids') List<String>? itemIds,
-    // toJson emits the backend-canonical 'all-season' spelling.
-    @TolerantStyleConverter() Style? style,
-    @SeasonApiConverter() Season? season,
-    String? occasion,
-    List<String>? tags,
-    @JsonKey(name: 'is_favorite') bool? isFavorite,
-    @JsonKey(name: 'is_draft') bool? isDraft,
-    @JsonKey(name: 'is_public') bool? isPublic,
-  }) = _UpdateOutfitRequest;
-
-  factory UpdateOutfitRequest.fromJson(Map<String, dynamic> json) =>
-      _$UpdateOutfitRequestFromJson(json);
-}
+/// The fields of an outfit its edit form shows, as `PUT /outfits/{id}` names
+/// them. Null (or an empty list) clears a field. [tags] is comma-separated.
+/// Build one from the outfit and one from the form, and send their
+/// `changedFields`.
+Map<String, Object?> outfitEditFields({
+  required String name,
+  required String? description,
+  required Style? style,
+  required Season? season,
+  required String? occasion,
+  required String tags,
+  required bool isFavorite,
+  required bool isDraft,
+  required bool isPublic,
+}) => {
+  'name': name.trim(),
+  'description': textOrNull(description),
+  'style': const TolerantStyleConverter().toJson(style),
+  'season': const SeasonApiConverter().toJson(season),
+  'occasion': textOrNull(occasion),
+  'tags': [
+    for (final tag in tags.split(','))
+      if (tag.trim().isNotEmpty) tag.trim(),
+  ],
+  'is_favorite': isFavorite,
+  'is_draft': isDraft,
+  'is_public': isPublic,
+};
 
 /// Outfits list response model
 @freezed
@@ -140,20 +146,6 @@ abstract class OutfitsListResponse with _$OutfitsListResponse {
 
   factory OutfitsListResponse.fromJson(Map<String, dynamic> json) =>
       _$OutfitsListResponseFromJson(json);
-}
-
-/// AI generation request model
-@freezed
-abstract class AIGenerationRequest with _$AIGenerationRequest {
-  const factory AIGenerationRequest({
-    @JsonKey(name: 'outfit_id') required String outfitId,
-    String? pose,
-    String? lighting,
-    @JsonKey(name: 'body_profile_id') String? bodyProfileId,
-  }) = _AIGenerationRequest;
-
-  factory AIGenerationRequest.fromJson(Map<String, dynamic> json) =>
-      _$AIGenerationRequestFromJson(json);
 }
 
 /// Shared outfit model
@@ -175,7 +167,7 @@ abstract class SharedOutfitModel with _$SharedOutfitModel {
     /// endpoint serves short-lived presigned URLs, so the key lets the page
     /// re-mint a fresh URL when a long-open share's cached one expires.
     @JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,
-    @JsonKey(name: 'created_at') required DateTime createdAt,
+    @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) required DateTime createdAt,
     @JsonKey(name: 'share_count') @Default(0) int shareCount,
     @JsonKey(name: 'view_count') @Default(0) int viewCount,
   }) = _SharedOutfitModel;
@@ -193,7 +185,7 @@ abstract class OutfitVisualizationResult with _$OutfitVisualizationResult {
     String? imageUrl,
     @JsonKey(name: 'image_base64') String? imageBase64,
     String? error,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
   }) = _OutfitVisualizationResult;
 
   factory OutfitVisualizationResult.fromJson(Map<String, dynamic> json) =>
@@ -206,9 +198,9 @@ abstract class WearHistoryEntry with _$WearHistoryEntry {
   const factory WearHistoryEntry({
     required String id,
     @JsonKey(name: 'outfit_id') required String outfitId,
-    @JsonKey(name: 'worn_at') required DateTime wornAt,
+    @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) required DateTime wornAt,
     String? notes,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
   }) = _WearHistoryEntry;
 
   factory WearHistoryEntry.fromJson(Map<String, dynamic> json) =>

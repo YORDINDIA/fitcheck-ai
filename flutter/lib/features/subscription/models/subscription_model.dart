@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../../core/utils/server_timestamp.dart';
+
 // ignore_for_file: invalid_annotation_target
 // `@JsonKey` on freezed constructor params is the idiomatic, supported usage
 // (freezed FAQ); the analyzer emits a false-positive warning for it.
@@ -47,10 +49,10 @@ abstract class SubscriptionModel with _$SubscriptionModel {
     @JsonKey(name: 'user_id') required String userId,
     @JsonKey(name: 'plan_type') @Default(PlanType.free) PlanType planType,
     @Default(SubscriptionStatus.active) SubscriptionStatus status,
-    @JsonKey(name: 'current_period_start') DateTime? currentPeriodStart,
-    @JsonKey(name: 'current_period_end') DateTime? currentPeriodEnd,
+    @JsonKey(name: 'current_period_start', fromJson: serverTimestamp) DateTime? currentPeriodStart,
+    @JsonKey(name: 'current_period_end', fromJson: serverTimestamp) DateTime? currentPeriodEnd,
     @JsonKey(name: 'cancel_at_period_end') @Default(false) bool cancelAtPeriodEnd,
-    @JsonKey(name: 'trial_end') DateTime? trialEnd,
+    @JsonKey(name: 'trial_end', fromJson: serverTimestamp) DateTime? trialEnd,
     @JsonKey(name: 'referral_credit_months') @Default(0) int referralCreditMonths,
     /// Which billing rail owns this subscription: "stripe" (web checkout),
     /// "apple" (App Store IAP) or "google" (Play Billing IAP).

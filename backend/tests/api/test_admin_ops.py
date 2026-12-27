@@ -162,7 +162,7 @@ def test_ops_storage_cleanup_happy_path_and_audit(client):
     ):
         with patch(
             "app.services.storage_service.StorageService.delete_temp_objects",
-            new=AsyncMock(return_value=2),
+            new=AsyncMock(side_effect=list),
         ) as delete_temp:
             db = FakeDB()
             response = _call(client, "DELETE", "/api/v1/admin/ops/storage/temp", db=db)
@@ -173,8 +173,24 @@ def test_ops_storage_cleanup_happy_path_and_audit(client):
     assert body["bytes_freed"] == 300
     assert body["remaining"] == 0
     assert body["truncated"] is False
+    assert (body["failed"], body["scan_truncated"]) == (0, False)
     delete_temp.assert_awaited_once()
     db.assert_insert("audit_events", action="storage.temp_cleaned", entity_type="storage")
+
+
+def test_ops_storage_cleanup_reports_and_audits_a_refused_delete(client):
+    items = [_temp_item(f"u1/tmp/photoshoot/{name}.png", 100, "2026-08-05T00:00:00+00:00") for name in "ab"]
+    inventory = {"items": items, "count": 2, "truncated": True}
+    db = FakeDB()
+    with (
+        patch("app.services.storage_service.StorageService.list_temp_objects", new=AsyncMock(return_value=inventory)),
+        patch("app.services.storage_service.StorageService.delete_temp_objects", new=AsyncMock(side_effect=lambda keys: keys[:1])),
+    ):
+        body = _call(client, "DELETE", "/api/v1/admin/ops/storage/temp", db=db).json()
+
+    expected = {"deleted": 1, "failed": 1, "bytes_freed": 100, "scan_truncated": True, "truncated": True}
+    assert expected.items() <= body.items()
+    assert expected.items() <= db.rows["audit_events"][0]["payload"].items()
 
 
 def test_ops_storage_cleanup_respects_delete_cap(client):
@@ -197,7 +213,7 @@ def test_ops_storage_cleanup_respects_delete_cap(client):
     ):
         with patch(
             "app.services.storage_service.StorageService.delete_temp_objects",
-            new=AsyncMock(return_value=TEMP_DELETE_MAX_OBJECTS),
+            new=AsyncMock(side_effect=list),
         ) as delete_temp:
             response = _call(client, "DELETE", "/api/v1/admin/ops/storage/temp", db=FakeDB())
 
@@ -257,3 +273,24 @@ def test_ops_storage_cleanup_nothing_to_delete(client):
     assert body["deleted"] == 0
     assert body["bytes_freed"] == 0
     assert body["remaining"] == 0
+
+
+def test_ops_storage_cleanup_names_the_row_that_stops_it(client):
+    address = "a"
+    for _ in range(5):
+        address = "".join(f"%{ord(char):02x}" for char in address)
+    items = [_temp_item("u1/tmp/photoshoot/a.png", 100, "2026-08-05T00:00:00+00:00")]
+    db = FakeDB(rows={"users": [{"id": "u-7", "avatar_url": address}]})
+    delete = AsyncMock()
+    with (
+        patch(
+            "app.services.storage_service.StorageService.list_temp_objects",
+            new=AsyncMock(return_value={"items": items, "truncated": False}),
+        ),
+        patch("app.services.storage_service.StorageService.delete_temp_objects", new=delete),
+    ):
+        response = _call(client, "DELETE", "/api/v1/admin/ops/storage/temp", db=db)
+
+    assert response.status_code == 503
+    assert "users.avatar_url of row u-7: percent-encoded" in response.json()["error"]
+    delete.assert_not_awaited()

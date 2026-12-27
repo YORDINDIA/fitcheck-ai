@@ -70,16 +70,6 @@ export function listUsers(
   )
 }
 
-export function useUsersQuery(params: TableStateParams) {
-  return useQuery({
-    queryKey: userKeys.list(params),
-    queryFn: () => listUsers(params),
-    placeholderData: keepPreviousData,
-    staleTime: QUERY_STALE_TIMES.lists,
-    retry: QUERY_RETRY.get,
-  })
-}
-
 export function getUserDetail(userId: string): Promise<AdminUserDetail> {
   return apiGet<AdminUserDetail>(`/api/v1/admin/users/${userId}`)
 }
@@ -279,7 +269,8 @@ export function usePatchUser() {
     onMutate: async ({ userId, body }) => {
       await queryClient.cancelQueries({ queryKey: userKeys.detail(userId) })
       const previous = queryClient.getQueryData<AdminUserDetail>(userKeys.detail(userId))
-      if (previous) {
+      const optimistic =
+        previous &&
         queryClient.setQueryData<AdminUserDetail>(userKeys.detail(userId), {
           ...previous,
           user: {
@@ -289,12 +280,13 @@ export function usePatchUser() {
             ...(body.role !== undefined ? { role: body.role } : {}),
           },
         })
-      }
-      return { previous }
+      return { previous, optimistic }
     },
     onError: (_error, { userId }, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(userKeys.detail(userId), context.previous)
+      // Newer data, or the empty cache of another admin, must not be overwritten.
+      const key = userKeys.detail(userId)
+      if (context?.optimistic && queryClient.getQueryData(key) === context.optimistic) {
+        queryClient.setQueryData(key, context.previous)
       }
     },
     onSettled: (_data, _error, { userId }) => {

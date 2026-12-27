@@ -116,19 +116,6 @@ class _FlakyDB:
         return self.builder
 
 
-def _run_sync_fake_with(users_module_run_sync, calls_to_empty):
-    """Wrap run_sync_with_reconnect so the nth call returns no rows (used to
-    force the not-found-after-write DatabaseError branches)."""
-
-    def _fake(fn, db, **kwargs):
-        calls_to_empty["n"] += 1
-        if calls_to_empty["n"] == calls_to_empty["at"]:
-            return SimpleNamespace(data=[])
-        return users_module_run_sync(fn, db, **kwargs)
-
-    return _fake
-
-
 # ---------------------------------------------------------------------------
 # Helper functions
 # ---------------------------------------------------------------------------
@@ -184,47 +171,39 @@ class _MetaAdmin:
         self.updates.append((user_id, payload))
 
 
-def test_get_auth_user_metadata_reads_admin_api():
-    admin = _MetaAdmin({"birth_place": "Pune"})
-    db = Mock()
-    db.auth = SimpleNamespace(admin=admin)
+@pytest.mark.asyncio
+async def test_fetch_auth_metadata_reads_admin_api():
+    db = SimpleNamespace(auth=SimpleNamespace(admin=_MetaAdmin({"birth_place": "Pune"})))
 
-    assert users_module._get_auth_user_metadata(db, USER_ID) == {"birth_place": "Pune"}
-
-
-def test_get_auth_user_metadata_handles_missing_admin_or_user():
-    db = Mock()
-    db.auth = SimpleNamespace(admin=None)
-    assert users_module._get_auth_user_metadata(db, USER_ID) == {}
-
-    db.auth = SimpleNamespace(admin=Mock(get_user_by_id=Mock(return_value=None)))
-    assert users_module._get_auth_user_metadata(db, USER_ID) == {}
-
-    db.auth = SimpleNamespace(admin=Mock(get_user_by_id=Mock(side_effect=RuntimeError("auth down"))))
-    assert users_module._get_auth_user_metadata(db, USER_ID) == {}
+    assert await user_service.fetch_auth_metadata(db, USER_ID) == {"birth_place": "Pune"}
 
 
-def test_update_auth_user_metadata_merges_and_writes():
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "admin",
+    [
+        None,
+        Mock(spec=[]),
+        Mock(get_user_by_id=Mock(return_value=None)),
+        Mock(get_user_by_id=Mock(return_value=SimpleNamespace(user=None))),
+        Mock(get_user_by_id=Mock(return_value=SimpleNamespace(user=SimpleNamespace(user_metadata=None)))),
+        Mock(get_user_by_id=Mock(side_effect=RuntimeError("auth down"))),
+    ],
+)
+async def test_fetch_auth_metadata_is_empty_when_unreadable(admin):
+    db = SimpleNamespace(auth=SimpleNamespace(admin=admin))
+
+    assert await user_service.fetch_auth_metadata(db, USER_ID) == {}
+
+
+@pytest.mark.asyncio
+async def test_merge_auth_metadata_keeps_other_keys():
     admin = _MetaAdmin({"full_name": "Ada"})
-    db = Mock()
-    db.auth = SimpleNamespace(admin=admin)
+    db = SimpleNamespace(auth=SimpleNamespace(admin=admin))
 
-    users_module._update_auth_user_metadata(db, USER_ID, {"birth_place": "Pune"})
+    await user_service.merge_auth_metadata(db, USER_ID, {"birth_place": "Pune"})
 
     assert admin.updates == [(USER_ID, {"user_metadata": {"full_name": "Ada", "birth_place": "Pune"}})]
-
-
-def test_update_auth_user_metadata_skips_empty_patch_and_missing_admin():
-    admin = _MetaAdmin()
-    db = Mock()
-    db.auth = SimpleNamespace(admin=admin)
-
-    users_module._update_auth_user_metadata(db, USER_ID, {})
-    assert admin.updates == []
-
-    db.auth = SimpleNamespace(admin=None)
-    users_module._update_auth_user_metadata(db, USER_ID, {"birth_place": "Pune"})
-    assert admin.updates == []
 
 
 # ---------------------------------------------------------------------------
@@ -417,7 +396,7 @@ async def test_update_current_user_syncs_birth_fields_to_auth(monkeypatch):
 async def test_update_current_user_metadata_sync_failure_is_non_fatal(monkeypatch):
     """A failing auth-metadata sync must not fail the profile update."""
     db = _FlakyDB([user_row()])
-    monkeypatch.setattr(users_module, "_update_auth_user_metadata", Mock(side_effect=RuntimeError("auth down")))
+    monkeypatch.setattr(user_service, "merge_auth_metadata", AsyncMock(side_effect=RuntimeError("auth down")))
 
     result = await users_module.update_current_user(
         UserUpdate(birth_place="Pune"), user_id=USER_ID, db=db
@@ -587,10 +566,8 @@ async def test_update_user_preferences_raises_when_write_echoes_no_row(monkeypat
     from tests.factories.row_factories import preferences_row
 
     db = FakeDB(rows={"user_preferences": [preferences_row(user_id=USER_ID)]})
-    real = user_service.run_sync_with_reconnect
-    state = {"n": 0, "at": 2}  # select lookup, then the update itself
     monkeypatch.setattr(
-        user_service, "run_sync_with_reconnect", _run_sync_fake_with(real, state)
+        user_service, "run_sync_with_reconnect", lambda *a, **k: SimpleNamespace(data=[])
     )
 
     with pytest.raises(DatabaseError, match="Failed to update user_preferences"):
@@ -646,10 +623,8 @@ async def test_update_user_settings_generic_error_raises_database_error(monkeypa
 @pytest.mark.asyncio
 async def test_upsert_record_raises_when_write_returns_no_row(monkeypatch):
     """_upsert_record must fail loudly when the write echoes no row back."""
-    real = user_service.run_sync_with_reconnect
-    state = {"n": 0, "at": 2}  # select lookup, then the write itself
     monkeypatch.setattr(
-        user_service, "run_sync_with_reconnect", _run_sync_fake_with(real, state)
+        user_service, "run_sync_with_reconnect", lambda *a, **k: SimpleNamespace(data=[])
     )
 
     with pytest.raises(DatabaseError, match="Failed to update user_settings"):
@@ -696,8 +671,8 @@ async def test_upsert_record_without_updated_field_skips_timestamps():
 
 @pytest.mark.asyncio
 async def test_create_body_profile_keeps_non_default_when_profiles_exist():
-    """A non-first profile without is_default must stay non-default and must
-    not touch the users.body_profile_id link."""
+    """A non-first profile without is_default must stay non-default: the flag
+    and the users.body_profile_id link stay on the profile that had them."""
     from tests.utils.fake_db import FakeDB
 
     db = FakeDB(
@@ -717,7 +692,8 @@ async def test_create_body_profile_keeps_non_default_when_profiles_exist():
 
     assert result["message"] == "Created"
     assert result["data"]["is_default"] is False
-    assert not db.updates, "no is_default unset/link writes for a non-default profile"
+    assert [row["is_default"] for row in db.rows["body_profiles"]] == [True, False]
+    assert db.rows["users"][0]["body_profile_id"] == PROFILE_ID
 
 
 @pytest.mark.asyncio
@@ -1063,6 +1039,26 @@ async def test_delete_current_user_collects_ticket_attachments_and_avatar(monkey
     assert f"users/{USER_ID}/export/data.json" in deleted
     assert generated_preview in deleted
     assert db.auth.admin.deleted == [USER_ID]
+
+
+@pytest.mark.asyncio
+async def test_delete_current_user_stops_when_the_provider_refuses_a_file(monkeypatch):
+    """Without the user row nobody could find the remaining private file again."""
+    from tests.utils.fake_db import FakeDB
+
+    db = FakeDB(rows={"users": [user_row(id=USER_ID)], "support_tickets": []})
+    db.auth = SimpleNamespace(admin=_FakeAdmin())
+    kept = f"users/{USER_ID}/export/data.json"
+    backend = SimpleNamespace(delete_many=AsyncMock(side_effect=lambda keys: [key for key in keys if key != kept]))
+    monkeypatch.setattr("app.services.storage_service.get_storage_backend", lambda: backend)
+    monkeypatch.setattr(StorageService, "list_owned_user_storage_paths", AsyncMock(return_value=[f"users/{USER_ID}/tmp/a/b.png"]))
+    monkeypatch.setattr(users_module, "get_vector_service", lambda: Mock(delete_user_items=AsyncMock()))
+
+    with pytest.raises(DatabaseError, match="Failed to delete account"):
+        await users_module.delete_current_user(user_id=USER_ID, db=db)
+
+    assert [row["id"] for row in db.rows["users"]] == [USER_ID]
+    assert db.auth.admin.deleted == []
 
 
 @pytest.mark.asyncio

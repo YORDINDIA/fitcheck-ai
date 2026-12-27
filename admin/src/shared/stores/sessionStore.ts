@@ -4,12 +4,15 @@ import { apiGet, apiPost } from '@/shared/api/client'
 import {
   ApiError,
   isApiError,
+  isSessionRejected,
+  normalizeError,
   PERMISSION_DENIED_CODE,
   UNAUTHORIZED_CODE,
 } from '@/shared/api/errors'
-import { clearTokens, getTokens, setTokens } from '@/shared/api/tokens'
+import { clearTokens, getTokens, getTokenSubject, setTokens } from '@/shared/api/tokens'
 import type { AdminRole, AdminUser, LoginEnvelope, MeResponse } from '@/shared/api/types'
 import { IDLE_CHECK_INTERVAL_MS, IDLE_TIMEOUT_MS } from '@/shared/lib/constants'
+import { queryClient } from '@/shared/lib/queryClient'
 import { getSupabase } from '@/shared/lib/supabase'
 
 /**
@@ -24,8 +27,12 @@ import { getSupabase } from '@/shared/lib/supabase'
  * provider shows the 25-min warning toast and navigates to /login.
  */
 
-export type SessionStatus = 'loading' | 'authed' | 'anon'
-export type BootstrapResult = 'authed' | 'anon' | 'forbidden'
+/**
+ * `unavailable`: tokens are stored but `/admin/me` could not answer (network,
+ * 5xx). The session is neither proven nor refused; set `loading` to retry.
+ */
+export type SessionStatus = 'loading' | 'authed' | 'anon' | 'unavailable'
+export type BootstrapResult = 'authed' | 'anon' | 'forbidden' | 'unavailable'
 export type LogoutReason = 'manual' | 'idle' | 'unauthorized'
 
 export interface SessionState {
@@ -86,6 +93,8 @@ function startIdleWatcher(): void {
 
 function handleUnauthorized(): void {
   const store = useSessionStore.getState()
+  // A late 401 after sign-out must not replace the reason for that sign-out.
+  if (store.status === 'anon') return
   store.logout('unauthorized')
   // Record the reason as a store error so the login page can surface a
   // "session expired" toast (the banner itself is driven by mutation.error).
@@ -98,8 +107,17 @@ function handleUnauthorized(): void {
   })
 }
 
+/** Another tab changed the stored pair: check it if it is not the admin shown here. */
+function handleStorage(): void {
+  const { status, user } = useSessionStore.getState()
+  if (status === 'authed' && getTokenSubject() !== user?.id) {
+    useSessionStore.setState({ status: 'loading' })
+  }
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('session:unauthorized', handleUnauthorized)
+  window.addEventListener('storage', handleStorage)
 }
 
 const initialState = {
@@ -129,8 +147,11 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
       return 'anon'
     }
     set({ status: 'loading', error: null })
+    const startedAs = getTokenSubject()
     try {
       const me = await apiGet<MeResponse>('/api/v1/admin/me')
+      // The answer is about an admin who is no longer the one signed in.
+      if (getTokenSubject() !== startedAs) return get().bootstrap()
       set({
         status: 'authed',
         user: me.user,
@@ -142,30 +163,39 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
       })
       startIdleWatcher()
       return 'authed'
-    } catch (error) {
+    } catch (caught) {
       stopIdleWatcher()
-      const apiError = isApiError(error) ? error : null
-      const forbidden = isApiError(error) && error.status === 403
-      clearTokens()
+      const error = normalizeError(caught)
+      const rejected = isSessionRejected(error)
+      const forbidden = error.status === 403
+      // The client has already dropped a pair that got a 401, and a 403 refuses
+      // one user. Tokens stored beyond that come from another tab: check those.
+      if (rejected && getTokens() !== null) {
+        if (!forbidden || getTokenSubject() !== startedAs) return get().bootstrap()
+        clearTokens()
+      }
       set({
-        status: 'anon',
+        status: rejected ? 'anon' : 'unavailable',
         user: null,
         role: null,
         permissions: [],
         permissionDenied: forbidden,
-        error: apiError,
+        error,
       })
+      if (!rejected) return 'unavailable'
       return forbidden ? 'forbidden' : 'anon'
     }
   },
 
   login: async (email, password) => {
     set({ status: 'loading', permissionDenied: false, error: null })
+    let stored: string | null = null
     try {
       const envelope = await apiPost<LoginEnvelope>('/api/v1/auth/login', { email, password })
       const { access_token, refresh_token } = envelope.data
       if (access_token && refresh_token) {
         setTokens({ access_token, refresh_token })
+        stored = access_token
       }
       const result = await get().bootstrap()
       if (result === 'forbidden') {
@@ -194,7 +224,8 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
       }
       return result
     } catch (error) {
-      clearTokens()
+      // Another tab may have stored its own pair, or had one before this attempt.
+      if (getTokens()?.access_token === stored) clearTokens()
       stopIdleWatcher()
       const apiError = isApiError(error) ? error : null
       set({
@@ -265,8 +296,8 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
       // email/password path.
       return await get().bootstrap()
     } catch (error) {
+      // Nothing to clear: every step that can throw comes before setTokens.
       stopIdleWatcher()
-      clearTokens()
       const apiError = isApiError(error) ? error : null
       set({
         status: 'anon',
@@ -320,3 +351,9 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     }
   },
 }))
+
+// What one admin loaded must not be shown to the next. Clearing also cancels the
+// queries in flight, so a late answer cannot refill the cache.
+useSessionStore.subscribe((state, previous) => {
+  if (state.user?.id !== previous.user?.id) queryClient.clear()
+})

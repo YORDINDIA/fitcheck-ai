@@ -195,7 +195,7 @@ describe('enterprise landing structure', () => {
 
     // FAQ accordion aria-expanded + inert management
     const firstFaq = screen.getByRole('button', { name: /What is FitCheck AI\?/i })
-    const secondFaq = screen.getByRole('button', { name: /What is a virtual closet app\?/i })
+    const secondFaq = screen.getByRole('button', { name: /How does AI wardrobe extraction work\?/i })
     expect(firstFaq).toHaveAttribute('aria-expanded', 'true')
     expect(secondFaq).toHaveAttribute('aria-expanded', 'false')
     const secondPanel = document.getElementById(secondFaq.getAttribute('aria-controls') || '') as

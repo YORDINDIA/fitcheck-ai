@@ -278,3 +278,15 @@ async def test_a_false_flag_neither_moves_nor_clears_the_default():
 
     _assert_invariant(db)
     assert _defaults(db) == [PROFILES[0]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flags", LOST_FLAGS)
+@pytest.mark.parametrize("linked, default", [(PROFILES[0], PROFILES[0]), (None, PROFILES[2])])
+async def test_a_new_profile_does_not_take_a_lost_default(flags, linked, default):
+    db = _lost(flags, linked)
+
+    created = await users_module.create_body_profile(BodyProfileCreate(**FULL, is_default=False), user_id=USER, db=db)
+
+    assert created["data"]["is_default"] is False
+    assert _defaults(db) == [default]

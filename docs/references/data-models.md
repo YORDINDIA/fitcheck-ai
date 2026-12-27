@@ -11,7 +11,7 @@ This document summarizes FitCheck AI’s data model across:
 ## Source Of Truth
 
 - **Database DDL:** `backend/db/supabase/migrations/` (all files, 001..047 — see "Database Migrations" below)
-- **Backend Pydantic models:** `backend/app/models/user.py`, `backend/app/models/item.py`, `backend/app/models/outfit.py`, `backend/app/models/recommendation.py`
+- **Backend Pydantic models:** `backend/app/models/user.py`, `backend/app/models/item.py`, `backend/app/models/outfit.py`
 - **Frontend types:** `frontend/src/types/index.ts`
 
 The docs intentionally avoid duplicating full table DDL in Markdown to prevent drift; the migration file is canonical.
@@ -134,7 +134,6 @@ The API layer validates inputs and normalizes outputs using Pydantic v2 models i
 - `backend/app/models/user.py`
 - `backend/app/models/item.py`
 - `backend/app/models/outfit.py`
-- `backend/app/models/recommendation.py`
 
 These models intentionally mirror the JSON shapes returned by the FastAPI endpoints (snake_case) and include domain validation (e.g., allowed item categories and conditions).
 

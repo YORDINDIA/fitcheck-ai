@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/exceptions/app_exceptions.dart';
+import '../../../core/network/job_start.dart';
 import '../../../core/services/ai_consent_service.dart';
 import '../../../core/services/job_notifications.dart';
 import '../../../core/services/persistence_service.dart';
@@ -15,6 +17,7 @@ import '../../../core/utils/request_id.dart';
 import '../../../domain/constants/use_cases.dart';
 import '../../../domain/enums/condition.dart' as domain;
 import '../models/batch_extraction_models.dart';
+import '../models/extraction_events.dart';
 import '../models/item_model.dart';
 import '../models/social_import_models.dart';
 import '../repositories/batch_extraction_repository.dart';
@@ -142,7 +145,6 @@ class BatchState {
   bool get isFailed => status == BatchJobStatus.failed;
   bool get isCancelled => status == BatchJobStatus.cancelled;
   bool get isProcessing => isUploading || isExtracting || isGenerating;
-  bool get hasError => error.isNotEmpty;
   bool get isSocialMode => mode == BatchInputMode.social;
   int get remainingSlots => BatchExtractionNotifier.maxImages - images.length;
 
@@ -274,9 +276,10 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
   bool _pollingJob = false;
   bool _pollingSocial = false;
 
-  /// True from the first line of [startExtraction] until the job is running
-  /// or the start failed: blocks a second paid job from a double tap.
-  bool _starting = false;
+  /// Set from the first line of [startExtraction] until the job is running or
+  /// the start failed: blocks a second paid job from a double tap. [resetJob]
+  /// and dispose abandon it.
+  JobStart? _start;
   bool _navigatedToReview = false;
   int _socialStatusGeneration = 0;
 
@@ -287,6 +290,10 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
 
   /// Items already added by an earlier save of this session.
   final Set<String> _savedItemIds = {};
+
+  /// Pieces taken off the review list (removed, or saved while others
+  /// failed): a replayed event or a later snapshot must not bring them back.
+  final Set<String> _hiddenItemIds = {};
 
   /// Scraper credentials, held only while a 2FA code is pending.
   ({String username, String password})? _pendingLogin;
@@ -302,6 +309,7 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
         .listen(_handleSocialOAuthUri, onError: (Object _) {});
     ref.onDispose(() {
       links.cancel();
+      _start?.abandon();
       _detachJob();
       _socialSse?.cancel();
       _pendingLogin = null;
@@ -362,15 +370,15 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
   /// Compresses the selected photos and starts one extraction job. A call
   /// while another start or job is running does nothing.
   Future<void> startExtraction() async {
-    if (_starting || state.isProcessing) return;
-    _starting = true;
+    if (_start != null || state.isProcessing) return;
+    final start = _start = JobStart();
     try {
       if (!await ref.read(aiConsentGateProvider)(
         ErrorHandler.l10n?.wardrobeAiConsentLabel ?? 'AI Wardrobe Extraction',
       )) {
         return;
       }
-      if (!_alive) return;
+      if (start.abandoned) return;
       if (state.images.isEmpty) {
         state = state.copyWith(
           error:
@@ -382,6 +390,7 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
       _sse?.cancel();
       _createRequestIds.clear();
       _savedItemIds.clear();
+      _hiddenItemIds.clear();
       _navigatedToReview = false;
       state = state.copyWith(
         status: BatchJobStatus.uploading,
@@ -421,7 +430,7 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
         } catch (_) {
           base64 = null;
         }
-        if (!_alive) return;
+        if (start.abandoned) return;
         if (base64 == null) {
           _updateImage(
             image.id,
@@ -448,16 +457,10 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
         return;
       }
 
-      final response = await _batchRepo.startBatchExtraction(
-        images: inputs,
-        autoGenerate: true,
-        generationBatchSize: generationBatchSize,
-      );
-      if (!_alive) return;
-      state = state.copyWith(jobId: response.jobId);
       // Hand stream ownership to the app-scoped registry: leaving the flow
-      // no longer strands the job. Shade permission is requested in context.
+      // no longer strands the job.
       final jobs = ref.read(extractionJobsProvider.notifier);
+      final repository = _batchRepo;
       // Only photos that were actually sent belong to the job: unreadable
       // ones failed locally and would otherwise show as running on resume.
       final sent = {for (final input in inputs) input.imageId};
@@ -465,30 +468,49 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
         for (final image in images)
           if (sent.contains(image.id)) image,
       ];
-      await jobs.trackBatch(
-        jobId: response.jobId,
-        label: ErrorHandler.l10n?.batchJobLabelPhotos(submitted.length) ??
-            '${submitted.length} ${submitted.length == 1 ? 'photo' : 'photos'}',
-        sourcePaths: [for (final image in submitted) image.filePath],
-        imageIds: [for (final image in submitted) image.id],
+      final response = await start.run(
+        () async {
+          final response = await repository.startBatchExtraction(
+            images: inputs,
+            autoGenerate: true,
+            generationBatchSize: generationBatchSize,
+            start: start,
+          );
+          if (!start.abandoned) {
+            await jobs.trackBatch(
+              jobId: response.jobId,
+              label:
+                  ErrorHandler.l10n?.batchJobLabelPhotos(submitted.length) ??
+                  '${submitted.length} ${submitted.length == 1 ? 'photo' : 'photos'}',
+              sourcePaths: [for (final image in submitted) image.filePath],
+              imageIds: [for (final image in submitted) image.id],
+            );
+          }
+          return response;
+        },
+        cancel: (response) async {
+          await jobs.forget(response.jobId);
+          await repository.cancelJob(response.jobId);
+        },
       );
+      if (response == null) return;
+      state = state.copyWith(jobId: response.jobId);
+      // Asked in context: the job may finish while the user is away.
       unawaited(JobNotifications.instance.requestPermissions());
-      if (!_alive) return;
       _subscribeToEvents(response.jobId);
     } catch (e, stack) {
+      if (start.abandoned) return;
       ErrorHandler.reportError(
         e,
         'Batch extraction start failed',
         stackTrace: stack,
       );
-      if (_alive) {
-        state = state.copyWith(
-          error: ErrorHandler.extractMessage(e),
-          status: BatchJobStatus.failed,
-        );
-      }
+      state = state.copyWith(
+        error: ErrorHandler.extractMessage(e),
+        status: BatchJobStatus.failed,
+      );
     } finally {
-      _starting = false;
+      if (identical(_start, start)) _start = null;
     }
   }
 
@@ -508,7 +530,7 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
   /// the persisted photo mapping, folds the status snapshot, then listens
   /// live. Does nothing while another job runs here.
   Future<void> attachToJob(String jobId) async {
-    if (_starting || state.isProcessing || state.jobId.isNotEmpty) return;
+    if (_start != null || state.isProcessing || state.jobId.isNotEmpty) return;
     if (jobId.isEmpty || !_alive) return;
     final tracked = ref.read(extractionJobsProvider).job(jobId);
     if (tracked == null) return;
@@ -663,7 +685,7 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
               .map(BatchExtractedItem.fromJson)
               .toList();
           next = next.copyWith(
-            items: parsed,
+            items: _mergeItems(parsed, complete: true),
             totalItems: parsed.length,
             generatedCount: parsed
                 .where((i) => i.status == BatchItemStatus.generated)
@@ -699,6 +721,30 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
     }
   }
 
+  /// Folds server pieces into the review list. The user's choices survive:
+  /// include toggles stay, a removed piece does not return, and a payload
+  /// without an image never blanks the studio photo already shown.
+  List<BatchExtractedItem> _mergeItems(
+    List<BatchExtractedItem> incoming, {
+    bool complete = false,
+  }) => mergeById(
+    state.items,
+    [
+      for (final i in incoming)
+        if (!_hiddenItemIds.contains(i.id)) i,
+    ],
+    idOf: (i) => i.id,
+    complete: complete,
+    merge: (old, next) => complete
+        ? next.copyWith(
+            includeInWardrobe: old.includeInWardrobe,
+            isSelected: old.isSelected,
+            generatedImageUrl: next.generatedImageUrl ?? old.generatedImageUrl,
+          )
+        // A replayed detection knows less than the piece on screen.
+        : old,
+  );
+
   void _onImageExtracted(Map<String, dynamic>? data) {
     final imageId = data?['image_id'] as String?;
     if (data == null || imageId == null) return;
@@ -713,8 +759,16 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
     state = state.copyWith(
       extractedCount:
           (data['completed_count'] as num?)?.toInt() ??
-          state.extractedCount + 1,
-      items: [...state.items, ...items],
+          state.images
+              .where(
+                (i) => const {
+                  BatchImageStatus.extracted,
+                  BatchImageStatus.generating,
+                  BatchImageStatus.generated,
+                }.contains(i.status),
+              )
+              .length,
+      items: _mergeItems(items),
     );
   }
 
@@ -735,7 +789,8 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
     }
     state = state.copyWith(
       failedCount:
-          (data['failed_count'] as num?)?.toInt() ?? state.failedCount + 1,
+          (data['failed_count'] as num?)?.toInt() ??
+          state.images.where((i) => i.status == BatchImageStatus.failed).length,
     );
   }
 
@@ -747,23 +802,21 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
   void _onItemGenerated(Map<String, dynamic>? data) {
     final itemId = data?['temp_id'] as String?;
     if (data == null || itemId == null) return;
-    final base64 = data['generated_image_base64']?.toString();
+    final imageUrl = generatedImageSource(data);
+    final items = [
+      for (final i in state.items)
+        i.id == itemId
+            ? i.copyWith(
+                status: BatchItemStatus.generated,
+                generatedImageUrl: imageUrl ?? i.generatedImageUrl,
+              )
+            : i,
+    ];
     state = state.copyWith(
-      items: [
-        for (final i in state.items)
-          i.id == itemId
-              ? i.copyWith(
-                  status: BatchItemStatus.generated,
-                  generatedImageBase64: base64,
-                  generatedImageUrl: base64 != null && base64.isNotEmpty
-                      ? 'data:image/png;base64,$base64'
-                      : i.generatedImageUrl,
-                )
-              : i,
-      ],
+      items: items,
       generatedCount:
           (data['completed_count'] as num?)?.toInt() ??
-          state.generatedCount + 1,
+          items.where((i) => i.status == BatchItemStatus.generated).length,
       totalItems: _backfilledTotal(data),
     );
   }
@@ -808,6 +861,7 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
           final status = await _batchRepo.getJobStatus(id);
           if (!_alive || id != state.jobId) return;
           lastError = null;
+          final detected = status.detectedItems;
           var next = state.copyWith(
             extractedCount: status.extractedCount,
             generatedCount: status.generatedCount,
@@ -815,7 +869,9 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
             currentBatch: status.currentBatch,
             totalBatches: status.totalBatches,
             totalItems: status.detectedItems?.length ?? state.items.length,
-            items: status.detectedItems,
+            items: detected == null
+                ? null
+                : _mergeItems(detected, complete: true),
           );
           switch (status.status) {
             case 'pending':
@@ -910,12 +966,15 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
         ],
       );
 
-  void removeItem(String itemId) => state = state.copyWith(
-    items: [
-      for (final i in state.items)
-        if (i.id != itemId) i,
-    ],
-  );
+  void removeItem(String itemId) {
+    _hiddenItemIds.add(itemId);
+    state = state.copyWith(
+      items: [
+        for (final i in state.items)
+          if (i.id != itemId) i,
+      ],
+    );
+  }
 
   void toggleUseCase(String useCase) {
     final value = UseCases.normalize(useCase);
@@ -923,12 +982,6 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
     final next = {...state.useCases};
     if (!next.remove(value)) next.add(value);
     state = state.copyWith(useCases: next);
-  }
-
-  void addUseCase(String useCase) {
-    final value = UseCases.normalize(useCase);
-    if (value.isEmpty) return;
-    state = state.copyWith(useCases: {...state.useCases, value});
   }
 
   /// Saves the selected pieces in ONE batch call: studio URLs promote
@@ -1024,6 +1077,7 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
     }
     if (_alive) {
       // After a partial save only the pieces still to save stay on the list.
+      if (failures.isNotEmpty) _hiddenItemIds.addAll(_savedItemIds);
       state = state.copyWith(
         saving: false,
         saveFailures: failures,
@@ -1162,12 +1216,16 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
 
   /// Clears the job, keeps the selected photos (reset to pending).
   /// Detaches from the registry job without stopping it — explicit
-  /// [cancelExtraction] stops the server job.
+  /// [cancelExtraction] stops the server job. A start still uploading has no
+  /// job to keep, so it is abandoned.
   void resetJob() {
+    _start?.abandon();
+    _start = null;
     _detachJob();
     _navigatedToReview = false;
     _createRequestIds.clear();
     _savedItemIds.clear();
+    _hiddenItemIds.clear();
     state = state.copyWith(
       status: BatchJobStatus.idle,
       jobId: '',
@@ -1466,6 +1524,10 @@ class BatchExtractionNotifier extends Notifier<BatchState> {
         _subscribeToSocialEvents(id, lastEventId: _lastEventIdOrNull);
       }
     } catch (e) {
+      // 409: the photo is no longer up for review (the import was cancelled or
+      // the photo was reviewed elsewhere), so the page must not keep offering
+      // it. The refresh comes first: it overwrites the error text.
+      if (e is AppException && e.statusCode == 409) await refreshSocialStatus();
       if (_alive) {
         state = state.copyWith(socialError: ErrorHandler.extractMessage(e));
       }

@@ -19,7 +19,6 @@ import 'core/services/job_notifications.dart';
 import 'core/services/notification_service.dart';
 import 'core/services/supabase_service.dart';
 import 'core/services/theme_service.dart';
-import 'core/utils/image_utils.dart';
 import 'app/themes/app_theme.dart';
 import 'app/router.dart';
 import 'core/network/api_client.dart';
@@ -64,10 +63,6 @@ void main() async {
   // whose backend verification failed is verified even when the paywall
   // never opens (Android has no webhook account linkage without it).
   appContainer.read(purchaseRecoveryServiceProvider);
-
-  // Best-effort cleanup of stale generated thumbnails (fire-and-forget; the
-  // method swallows its own errors and must never delay startup).
-  unawaited(ImageUtils.pruneThumbnails());
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as fc from 'fast-check'
 
 const mocks = vi.hoisted(() => ({
   getItems: vi.fn(),
@@ -69,7 +70,7 @@ describe('wardrobe store', () => {
       selectedItems: new Set(),
       filters: {
         category: 'all',
-        color: 'all',
+        color: '',
         occasion: '',
         condition: 'all',
         search: '',
@@ -139,6 +140,130 @@ describe('wardrobe store', () => {
 
     expect(useClosetStore.getState().selectedItem).toBeNull()
     expect(useClosetStore.getState().selectedItems.size).toBe(0)
+  })
+
+  it('shows every item again after a color filter is cleared', async () => {
+    mocks.getItems.mockResolvedValue(paginated([item()]))
+    useClosetStore.getState().setFilter('color', 'white')
+    useClosetStore.getState().setFilter('color', '')
+    await useClosetStore.getState().fetchItems()
+    expect(useClosetStore.getState().filteredItems).toHaveLength(1)
+  })
+
+  it('property: after the closet page closes, the next page always gets the whole closet', async () => {
+    const closet = [item(), item({ id: 'shoes', category: 'shoes' }), item({ id: 'fav', is_favorite: true })]
+    const wait: Array<() => void> = []
+    mocks.getItems.mockImplementation((f: { category?: string; is_favorite?: boolean }) => {
+      const rows = closet.filter(
+        (i) => (!f.category || i.category === f.category) && (!f.is_favorite || i.is_favorite),
+      )
+      return new Promise((resolve) => wait.push(() => resolve(paginated(rows))))
+    })
+    mocks.getItem.mockImplementation(
+      (id: string) => new Promise((resolve) => wait.push(() => resolve(closet.find((i) => i.id === id)))),
+    )
+    const step = fc.constantFrom('shoes', 'favorites', 'reset', 'fetch', 'detail', 'settle')
+    const settleAll = async () => {
+      wait.splice(0).forEach((settle) => settle())
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { maxLength: 10 }), fc.boolean(), async (steps, settleFirst) => {
+        clearRequestCache()
+        wait.length = 0
+        const store = useClosetStore.getState()
+        store.reset()
+        for (const name of steps) {
+          if (name === 'shoes') store.setFilter('category', 'shoes')
+          else if (name === 'favorites') store.setFilter('isFavorite', true)
+          else if (name === 'reset') store.resetFilters()
+          else if (name === 'fetch') void store.fetchItems(true)
+          else if (name === 'detail') void store.fetchItemById('fav')
+          else {
+            wait.shift()?.()
+            await new Promise((resolve) => setTimeout(resolve, 0))
+          }
+        }
+        store.leaveClosetPage()
+        // The other page may open before or after the pending answers arrive.
+        if (settleFirst) await settleAll()
+        // Outfits and Recommendations load only when the list is empty.
+        if (useClosetStore.getState().items.length === 0) void store.fetchItems()
+        await settleAll()
+
+        expect(useClosetStore.getState().items).toHaveLength(3)
+        expect(useClosetStore.getState()).toMatchObject({ totalItems: 3, isLoading: false })
+      }),
+      { numRuns: 100 },
+    )
+  })
+
+  describe('leaving the closet page', () => {
+    const whole = [item(), item({ id: 'fav', is_favorite: true })]
+    let answer!: (value: unknown) => void
+    const pending = () => new Promise((resolve) => (answer = resolve))
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
+    const store = () => useClosetStore.getState()
+
+    it('drops a filtered list that is still on its way', async () => {
+      mocks.getItems.mockReturnValue(pending())
+      store().setFilter('isFavorite', true)
+      void store().fetchItems()
+      store().resetFilters()
+      store().leaveClosetPage()
+      answer(paginated([whole[1]]))
+      await settled()
+      expect(store()).toMatchObject({ items: [], hasLoaded: false, isLoading: false })
+    })
+
+    it('drops a filtered list whose filter was cleared but not fetched again', async () => {
+      mocks.getItems.mockResolvedValueOnce(paginated(whole))
+      await store().fetchItems()
+      mocks.getItems.mockResolvedValueOnce(paginated([whole[1]]))
+      store().setFilter('isFavorite', true)
+      await store().fetchItems()
+      store().resetFilters()
+      store().leaveClosetPage()
+      expect(store()).toMatchObject({ items: [], hasLoaded: false })
+    })
+
+    it('does not let a late item detail pass for the whole closet', async () => {
+      mocks.getItems.mockResolvedValueOnce(paginated([whole[1]]))
+      store().setFilter('isFavorite', true)
+      await store().fetchItems()
+      mocks.getItem.mockReturnValue(pending())
+      void store().fetchItemById('fav')
+      store().leaveClosetPage()
+      answer(whole[1])
+      await settled()
+      expect(store().items).toEqual([])
+      expect(store().selectedItem?.id).toBe('fav')
+    })
+  })
+
+  it('keeps the new wear count when the list is read again within the freshness window', async () => {
+    mocks.getItems.mockResolvedValueOnce(paginated([item({ usage_times_worn: 4 })]))
+    await useClosetStore.getState().fetchItems()
+    mocks.markItemAsWorn.mockResolvedValue({ id: 'item-1', usage_times_worn: 5 })
+    await useClosetStore.getState().markItemAsWorn('item-1')
+
+    mocks.getItems.mockResolvedValueOnce(paginated([item({ usage_times_worn: 5 })]))
+    await useClosetStore.getState().fetchItems()
+
+    expect(useClosetStore.getState().items[0].usage_times_worn).toBe(5)
+  })
+
+  it('bulk delete keeps items that a refresh loaded while it was running', async () => {
+    let finishDelete!: () => void
+    mocks.batchDeleteItems.mockReturnValue(new Promise<void>((resolve) => (finishDelete = resolve)))
+    useClosetStore.setState({ items: [item()], totalItems: 1, selectedItems: new Set(['item-1']) })
+    const deleting = useClosetStore.getState().deleteSelectedItems()
+    useClosetStore.setState({ items: [item(), item({ id: 'item-2' })], totalItems: 2 })
+    finishDelete()
+    await deleting
+
+    expect(useClosetStore.getState().items.map((i) => i.id)).toEqual(['item-2'])
+    expect(useClosetStore.getState().totalItems).toBe(1)
   })
 
   it('does not hoist a global error when a deep-linked item 404s', async () => {

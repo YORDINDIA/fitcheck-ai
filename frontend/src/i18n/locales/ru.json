@@ -268,7 +268,6 @@
   "filters.gridView": "Сетка",
   "filters.listView": "Список",
   "filters.active": "Активные:",
-  "filters.removeCategory": "Убрать фильтр по категории",
   "filters.removeColor": "Убрать фильтр по цвету",
   "filters.removeUseCase": "Убрать фильтр по назначению",
   "filters.removeCondition": "Убрать фильтр по состоянию",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI каталогизирует вещи (студийные фото создаются автоматически)",
   "dashboard.stepOutfit": "3. Образы",
   "dashboard.stepOutfitBody": "сочетайте вещи и создавайте луки",
-  "dashboard.aiTools": "AI-инструменты",
   "dashboard.quickActions": "Быстрые действия",
   "dashboard.recentItems": "Недавние вещи",
-  "dashboard.createOutfit": "Создать образ",
   "dashboard.statItems": "Всего вещей",
   "dashboard.statOutfits": "Образов создано",
   "dashboard.statWears": "Надевано раз",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Сгенерируйте образ, чтобы увидеть этот наряд в деле.",
   "outfits.lastWorn": "Последнее ношение",
   "outfits.generationFailed": "Не удалось создать образ. Попробуйте «Повторить».",
-  "calendar.upcomingEvents": "Предстоящие события"
+  "calendar.upcomingEvents": "Предстоящие события",
+  "filters.allColors": "Все цвета",
+  "filters.allUseCases": "Все сценарии"
 }

@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+import stripe
 from PIL import Image
 from pydantic import ValidationError as PydanticValidationError
 
@@ -28,6 +29,7 @@ from app.services.gift_artwork_service import GiftArtworkService
 from app.services.gift_service import GiftService
 from app.utils.datetime_util import utcnow
 from tests.utils.fake_db import FakeDB
+from tests.utils.fake_stripe import sdk
 
 USER_ID = "11111111-1111-4111-8111-111111111111"
 OTHER_USER_ID = "22222222-2222-4222-8222-222222222222"
@@ -880,6 +882,17 @@ async def test_verified_paid_checkout_recovers_after_an_earlier_failure(monkeypa
     assert result.status.value == "issued"
     assert result.payment_status == "paid"
     assert db.rows["gift_vouchers"][0]["stripe_payment_intent_id"] == "pi_gift_1"
+
+
+@pytest.mark.asyncio
+async def test_resumed_checkout_returns_the_stored_sessions_url():
+    row = voucher(source="paid", stripe_checkout_session_id="cs_gift_1")
+    session = sdk(stripe.checkout.Session, {"id": "cs_gift_1", "url": "https://checkout.stripe.test/cs_gift_1"})
+
+    with patch("app.services.gift_service.stripe.checkout.Session.retrieve", return_value=session):
+        result = await GiftService._existing_paid_checkout_response(row)
+
+    assert result["checkout_url"] == "https://checkout.stripe.test/cs_gift_1"
 
 
 @pytest.mark.asyncio

@@ -3,8 +3,8 @@
 The per-user lock serializes read-modify-write sections that a database
 unique constraint cannot express — e.g. "first body profile becomes the
 default" — so concurrent coroutines for the SAME key must not interleave,
-while DIFFERENT keys must not block each other, and the registry must stay
-bounded (one lock per key, evicting idle locks once the cap is passed).
+while DIFFERENT keys must not block each other, and the registry holds only
+the keys in use. The interleaving property is in tests/properties/test_keyed_lock.py.
 """
 
 import asyncio
@@ -55,76 +55,43 @@ async def test_keyed_lock_different_keys_do_not_block_each_other():
 
 
 @pytest.mark.asyncio
-async def test_keyed_lock_registry_is_bounded():
-    lock = KeyedLock(max_keys=4)
-    for i in range(4):
-        async with lock(f"k{i}"):
-            pass
-    assert len(lock._locks) == 4
-    # A new key over the cap evicts an idle lock instead of growing.
-    async with lock("k4"):
-        pass
-    assert len(lock._locks) <= 4
+async def test_keyed_lock_forgets_a_key_nobody_uses():
+    lock = KeyedLock()
+    async with lock("a"):
+        async with lock("b"):
+            assert set(lock._entries) == {"a", "b"}
+        assert set(lock._entries) == {"a"}
+    assert lock._entries == {}
 
 
 @pytest.mark.asyncio
-async def test_keyed_lock_busy_lock_is_not_evicted():
-    lock = KeyedLock(max_keys=2)
-    async with lock("busy"):
-        async with lock("k2"):
-            async with lock("k3"):
-                # All three are held concurrently, so none may be evicted
-                # (evicting a held lock would corrupt mutual exclusion).
-                assert len(lock._locks) == 3
-                assert lock._locks["busy"] is not None
-    # Once idle, a NEW key can evict an unlocked lock to stay bounded.
-    async with lock("k4"):
-        assert len(lock._locks) <= 3
+async def test_keyed_lock_lets_a_task_take_its_own_key_again():
+    lock = KeyedLock()
+
+    async def nested():
+        async with lock("a"):
+            async with lock("a"):
+                pass
+            assert set(lock._entries) == {"a"}, "the inner exit gave the key away"
+
+    await asyncio.wait_for(nested(), timeout=5)
 
 
 @pytest.mark.asyncio
-async def test_keyed_lock_nested_full_registry_does_not_deadlock():
-    # Regression: the contended-registry fallback used to return an ARBITRARY
-    # cached lock — when every lock was held by the CURRENT task (nested
-    # acquisition with a full registry), re-acquiring one deadlocked forever
-    # (asyncio.Lock is not reentrant).
-    lock = KeyedLock(max_keys=2)
-    order = []
+async def test_keyed_lock_survives_a_cancelled_waiter():
+    lock = KeyedLock()
 
-    async def holder():
-        async with lock("busy"):
-            async with lock("k2"):
-                # Both slots held by this task; k3 must get its own lock
-                # rather than re-acquiring one already held.
-                async with lock("k3"):
-                    order.append("held")
-                    await asyncio.sleep(0.01)
+    async def wait_for_key():
+        async with lock("a"):
+            pytest.fail("the key was never free")
 
-    await asyncio.wait_for(holder(), timeout=5)
-    assert order == ["held"]
-
-
-@pytest.mark.asyncio
-async def test_keyed_lock_fallback_serializes_other_tasks():
-    # When the registry is full, a NEW key falls back onto an existing
-    # (contended) lock: a different task must WAIT, never run concurrently
-    # inside the holder's section.
-    lock = KeyedLock(max_keys=2)
-    order = []
-
-    async def holder():
-        async with lock("busy"):
-            async with lock("k2"):
-                await asyncio.sleep(0.05)
-                order.append("holder-release")
-
-    async def contender():
-        await asyncio.sleep(0.01)  # let the holder enter first
-        async with lock("k9"):
-            order.append("contender-enter")
-
-    await asyncio.gather(holder(), contender())
-    assert order == ["holder-release", "contender-enter"]
+    async with lock("a"):
+        waiter = asyncio.create_task(wait_for_key())
+        await asyncio.sleep(0)
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)
+        assert set(lock._entries) == {"a"}
+    assert lock._entries == {}
 
 
 @pytest.mark.asyncio

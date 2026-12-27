@@ -209,8 +209,6 @@
   "common.termsOfService": "सेवा अटी",
   "common.unsavedChanges": "न जतन केलेले बदल — लागू करण्यासाठी सेटिंग्ज जतन करा क्लिक करा.",
   "dashboard.addFirstPhotos": "पहिले फोटो जोडा",
-  "dashboard.aiTools": "AI साधने",
-  "dashboard.createOutfit": "आऊटफिट तयार करा",
   "dashboard.emptySubtitle": "काही कपड्यांच्या फोटोपासून सुरुवात करा. AI प्रत्येक वस्तू शोधते जेणेकरून तुम्ही आजच आऊटफिट तयार करू शकाल.",
   "dashboard.howItWorks": "हे कसे कार्य करते",
   "dashboard.loadErrorBody": "आम्ही सर्व्हरशी संपर्क साधू शकलो नाही. तुमचे कनेक्शन तपासा आणि पुन्हा प्रयत्न करा.",
@@ -331,7 +329,6 @@
   "filters.listView": "List view",
   "filters.name": "Name",
   "filters.quickFilters": "जलद फिल्टर",
-  "filters.removeCategory": "Remove category filter",
   "filters.removeColor": "Remove color filter",
   "filters.removeCondition": "Remove condition filter",
   "filters.removeFavorites": "Remove favorites filter",
@@ -842,5 +839,7 @@
   "welcome.styles": "Styles",
   "welcome.whatDoYouWearMost": "तुम्ही सर्वात जास्त काय घालता?",
   "welcome.whoAreWeStyling": "आपण कोणाला स्टाइल करत आहोत?",
-  "welcome.whoDescription": "Sets the model for try-on and photoshoots. You can change it in your profile."
+  "welcome.whoDescription": "Sets the model for try-on and photoshoots. You can change it in your profile.",
+  "filters.allColors": "सर्व रंग",
+  "filters.allUseCases": "सर्व वापर"
 }

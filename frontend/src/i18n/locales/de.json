@@ -268,7 +268,6 @@
   "filters.gridView": "Rasteransicht",
   "filters.listView": "Liste",
   "filters.active": "Aktiv:",
-  "filters.removeCategory": "Kategorie-Filter entfernen",
   "filters.removeColor": "Farb-Filter entfernen",
   "filters.removeUseCase": "Anlass-Filter entfernen",
   "filters.removeCondition": "Zustands-Filter entfernen",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI katalogisiert jedes Teil (Studiofotos im Hintergrund)",
   "dashboard.stepOutfit": "3. Kombinieren",
   "dashboard.stepOutfitBody": "Teile mixen und Looks erstellen",
-  "dashboard.aiTools": "AI-Tools",
   "dashboard.quickActions": "Schnellaktionen",
   "dashboard.recentItems": "Neueste Teile",
-  "dashboard.createOutfit": "Outfit erstellen",
   "dashboard.statItems": "Teile gesamt",
   "dashboard.statOutfits": "Outfits erstellt",
   "dashboard.statWears": "Getragen",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Generieren Sie einen, um dieses Outfit getragen zu sehen.",
   "outfits.lastWorn": "Zuletzt getragen",
   "outfits.generationFailed": "Generierung fehlgeschlagen. Versuche es erneut mit erneutem Look.",
-  "calendar.upcomingEvents": "Kommende Termine"
+  "calendar.upcomingEvents": "Kommende Termine",
+  "filters.allColors": "Alle Farben",
+  "filters.allUseCases": "Alle Anlässe"
 }

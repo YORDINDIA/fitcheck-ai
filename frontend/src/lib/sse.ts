@@ -74,6 +74,8 @@ export function createSSEConnection(options: SSEConnectionOptions): () => void {
       let dataLines: string[] = [];
 
       const dispatch = () => {
+        // A read that finished before the abort still arrives here.
+        if (controller.signal.aborted) return;
         if (!currentEvent && dataLines.length === 0) return;
 
         const payload = dataLines.join('\n');

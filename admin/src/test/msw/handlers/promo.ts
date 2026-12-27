@@ -90,5 +90,3 @@ export function createPromoHandlers(initial?: Partial<PromoHandlersState>) {
 
   return { handlers, state }
 }
-
-export const promoHandlers = createPromoHandlers().handlers

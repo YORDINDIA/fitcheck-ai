@@ -15,8 +15,11 @@ import time
 import httpx
 import jwt
 import pytest
+from hypothesis import given, strategies as st
 
 import app.api.v1.oauth as oauth_module
+from app.core import security
+from app.mcp.auth import www_authenticate_header
 from app.services import mcp_oauth_service as oauth_service
 from tests.factories.row_factories import user_row
 
@@ -340,21 +343,18 @@ def test_minted_mcp_access_token_includes_expiry(oauth_enabled):
     assert claims["exp"] == claims["iat"] + oauth_service.ACCESS_TOKEN_TTL_SECONDS
 
 
-def test_service_rejects_mcp_access_token_without_expiry(oauth_enabled):
-    token = jwt.encode(
-        {
-            "iss": oauth_service.issuer(),
-            "sub": "user-id",
-            "aud": oauth_service.MCP_TOKEN_AUDIENCE,
-            "typ": oauth_service.MCP_TOKEN_TYPE,
-            "iat": int(time.time()),
-        },
-        oauth_service.signing_key(),
-        algorithm="HS256",
-    )
-
-    with pytest.raises(jwt.MissingRequiredClaimError):
-        oauth_service.verify_access_token(token)
+@given(
+    before=st.text(" \t", max_size=2),
+    after=st.text(" /\t", max_size=4),
+    host=st.sampled_from(["https://api.test", "https://api.test/api/v1/oauth"]),
+)
+def test_minted_tokens_verify_however_the_issuer_is_written(before, after, host):
+    """A trailing slash in MCP_OAUTH_ISSUER used to reject every MCP call."""
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(security.settings, "MCP_OAUTH_ISSUER", f"{before}{host}{after}")
+        token = oauth_service.mint_access_token("user-id", "client")["token"]
+        assert security.verify_mcp_token(token).sub == "user-id"
+        assert f'"{host}/.well-known/' in www_authenticate_header()
 
 
 @pytest.mark.asyncio
@@ -365,13 +365,13 @@ async def test_real_route_rejects_mcp_access_token_without_expiry(
     db.rows["users"] = [user]
     token = jwt.encode(
         {
-            "iss": oauth_service.issuer(),
+            "iss": security.mcp_issuer(),
             "sub": user["id"],
             "aud": oauth_service.MCP_TOKEN_AUDIENCE,
             "typ": oauth_service.MCP_TOKEN_TYPE,
             "iat": int(time.time()),
         },
-        oauth_service.signing_key(),
+        security.mcp_signing_key(),
         algorithm="HS256",
     )
 

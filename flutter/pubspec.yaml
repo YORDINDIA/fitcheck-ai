@@ -104,7 +104,6 @@ flutter:
   assets:
     - .env
     - assets/images/
-    - assets/animations/
     - assets/textures/
     - shorebird.yaml
 

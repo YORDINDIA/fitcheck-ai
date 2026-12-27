@@ -493,3 +493,76 @@ describe('apiClient token-refresh failure latch — one refresh attempt per 401 
     expect(postSpy).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('apiClient when a refresh fails for a passing reason', () => {
+  let mock: MockAdapter
+  let postSpy: ReturnType<typeof vi.fn>
+  const down = () => Object.assign(new Error('503'), { response: { status: 503, data: {} }, isAxiosError: true })
+  const toastCount = () =>
+    [showApiError, showWarning, showNetworkError].reduce((n, t) => n + vi.mocked(t).mock.calls.length, 0)
+  let issued = 0
+  /** An expired access token: both the request interceptor and the 401 handler want a refresh. */
+  const signIn = () => {
+    const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 }))
+    setTokens({ access_token: `h.${payload}.s`, refresh_token: `passing-${(issued += 1)}` })
+  }
+
+  beforeEach(() => {
+    mock = new MockAdapter(apiClient)
+    localStorage.clear()
+    resetForcedLogoutFlag()
+    vi.useFakeTimers()
+    vi.clearAllMocks()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    postSpy = vi.spyOn(axios, 'post') as unknown as ReturnType<typeof vi.fn>
+    mock.onPost('/save').reply(401)
+    signIn()
+  })
+
+  afterEach(() => {
+    mock.restore()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    ['a 503', down],
+    ['no connection', () => new axios.AxiosError('Network Error', 'ERR_NETWORK')],
+  ])('toasts the failed action once: %s', async (_name, failure) => {
+    postSpy.mockImplementation(() => Promise.reject(failure()))
+    await expect(apiClient.post('/save')).rejects.toThrow()
+    expect(toastCount()).toBe(1)
+  })
+
+  it('stays quiet with skipToast and when the session is over', async () => {
+    postSpy.mockImplementation(() => Promise.reject(down()))
+    await expect(apiClient.post('/save', null, { _skipToast: true })).rejects.toThrow()
+    signIn()
+    postSpy.mockImplementation(() => Promise.reject(Object.assign(new Error(), { response: { status: 401 } })))
+    await expect(apiClient.post('/save')).rejects.toThrow()
+    expect(toastCount()).toBe(0)
+  })
+
+  it('shares one failed refresh between requests, then tries again after a pause', async () => {
+    postSpy.mockImplementation(() => Promise.reject(down()))
+    await Promise.allSettled(Array.from({ length: 6 }, () => apiClient.post('/save')))
+    for (let i = 0; i < 5; i++) await apiClient.post('/save').catch(() => {})
+    expect(postSpy).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))
+    postSpy.mockResolvedValue({ data: { access_token: `h.${payload}.s`, refresh_token: `next-${issued}` } })
+    mock.onPost('/save').reply(200, 'saved')
+    await expect(apiClient.post('/save')).resolves.toMatchObject({ data: 'saved' })
+    expect(postSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not hold a new sign-in back', async () => {
+    postSpy.mockImplementation(() => Promise.reject(down()))
+    await apiClient.post('/save').catch(() => {})
+    signIn()
+    await apiClient.post('/save').catch(() => {})
+    expect(postSpy).toHaveBeenCalledTimes(2)
+  })
+})

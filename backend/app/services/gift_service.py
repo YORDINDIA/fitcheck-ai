@@ -42,17 +42,12 @@ from app.models.subscription import PlanType, SubscriptionResponse, Subscription
 from app.services.gift_artwork_service import GiftArtworkService
 from app.utils.datetime_util import parse_utc_datetime, utcnow, utcnow_iso
 from app.utils.db import is_missing_table_or_column, is_pgrst202_missing_rpc
+from app.utils.stripe_payload import stripe_dict, stripe_id
 
 logger = get_context_logger(__name__)
 
 
 CATALOG: dict[int, int] = {1: 2_000, 3: 6_000, 12: 20_000}
-
-
-def _value(obj: object, key: str, default: Any = None) -> Any:
-    if isinstance(obj, dict):
-        return obj.get(key, default)
-    return getattr(obj, key, default)
 
 
 def _rows(result: object) -> list[dict[str, Any]]:
@@ -254,9 +249,9 @@ class GiftService:
         if not session_id:
             return None
         stripe.api_key = settings.STRIPE_SECRET_KEY
-        session = await asyncio.to_thread(stripe.checkout.Session.retrieve, session_id)
+        session = stripe_dict(await asyncio.to_thread(stripe.checkout.Session.retrieve, session_id))
         return {
-            "checkout_url": _value(session, "url"),
+            "checkout_url": session.get("url"),
             "session_id": session_id,
             "voucher": cls.serialize(voucher, audience="owner").model_dump(mode="json"),
         }
@@ -452,15 +447,17 @@ class GiftService:
             create_args["customer_email"] = user.get("email")
 
         try:
-            session = await asyncio.to_thread(
-                stripe.checkout.Session.create,
-                **create_args,
-                idempotency_key=f"gift:{user['id']}:{request.client_request_id}",
+            session = stripe_dict(
+                await asyncio.to_thread(
+                    stripe.checkout.Session.create,
+                    **create_args,
+                    idempotency_key=f"gift:{user['id']}:{request.client_request_id}",
+                )
             )
         except stripe.error.StripeError as exc:
             raise ServiceError("Payment checkout could not be created", service_name="stripe") from exc
 
-        session_id = _value(session, "id")
+        session_id = session.get("id")
         update = await asyncio.to_thread(
             db.table("gift_vouchers")
             .update({"stripe_checkout_session_id": session_id, "updated_at": utcnow_iso()})
@@ -472,7 +469,7 @@ class GiftService:
         if updated:
             voucher = updated[0]
         return {
-            "checkout_url": _value(session, "url"),
+            "checkout_url": session.get("url"),
             "session_id": session_id,
             "voucher": cls.serialize(voucher, audience="owner").model_dump(mode="json"),
         }
@@ -480,7 +477,7 @@ class GiftService:
     @classmethod
     async def fulfill_checkout(
         cls,
-        session_or_id: object,
+        session_or_id: str | dict[str, Any],
         db: Client,
         *,
         expected_user_id: Optional[str] = None,
@@ -488,20 +485,22 @@ class GiftService:
         if not settings.STRIPE_SECRET_KEY:
             raise BillingNotConfiguredError("Paid gift vouchers are not configured")
         stripe.api_key = settings.STRIPE_SECRET_KEY
-        session_id = session_or_id if isinstance(session_or_id, str) else _value(session_or_id, "id")
+        session_id = stripe_id(session_or_id)
         try:
-            session = await asyncio.to_thread(
-                stripe.checkout.Session.retrieve,
-                session_id,
-                expand=["line_items.data.price"],
+            session = stripe_dict(
+                await asyncio.to_thread(
+                    stripe.checkout.Session.retrieve,
+                    session_id,
+                    expand=["line_items.data.price"],
+                )
             )
         except stripe.error.StripeError as exc:
             raise ServiceError("Payment confirmation is unavailable", service_name="stripe") from exc
 
-        metadata = _value(session, "metadata", {}) or {}
-        voucher_id = _value(metadata, "voucher_id")
-        owner_id = _value(metadata, "purchaser_user_id")
-        if _value(metadata, "purchase_kind") != "gift_voucher" or not voucher_id or not owner_id:
+        metadata = session.get("metadata") or {}
+        voucher_id = metadata.get("voucher_id")
+        owner_id = metadata.get("purchaser_user_id")
+        if metadata.get("purchase_kind") != "gift_voucher" or not voucher_id or not owner_id:
             raise ValidationError("This checkout does not contain a gift voucher")
         if expected_user_id and str(owner_id) != str(expected_user_id):
             raise PermissionDeniedError("This checkout belongs to another account")
@@ -520,31 +519,28 @@ class GiftService:
             raise ValidationError("Gift checkout session verification failed")
         if voucher.get("payment_status") == "paid" and voucher.get("status") in {"issued", "claimed"}:
             return cls.serialize(voucher, audience="owner")
-        if _value(session, "payment_status") != "paid":
+        if session.get("payment_status") != "paid":
             raise ValidationError("The payment has not completed")
 
-        line_items = _value(_value(session, "line_items", {}), "data", []) or []
-        first_line = line_items[0] if line_items else None
-        price = _value(first_line, "price", {}) if first_line else {}
-        price_id = price if isinstance(price, str) else _value(price, "id")
+        line_items = (session.get("line_items") or {}).get("data") or []
+        first_line = line_items[0] if line_items else {}
+        price_id = stripe_id(first_line.get("price"))
         expected_price = cls.price_id_map().get(int(voucher["duration_months"]))
         expected_amount = CATALOG[int(voucher["duration_months"])]
         if (
-            _value(session, "mode") != "payment"
-            or str(_value(metadata, "duration_months", "")) != str(voucher["duration_months"])
+            session.get("mode") != "payment"
+            or str(metadata.get("duration_months", "")) != str(voucher["duration_months"])
             or len(line_items) != 1
-            or int(_value(first_line, "quantity", 0)) != 1
+            or int(first_line.get("quantity", 0)) != 1
             or not expected_price
             or price_id != expected_price
-            or int(_value(session, "amount_total", -1)) != expected_amount
-            or str(_value(session, "currency", "")).lower() != "usd"
-            or str(_value(session, "client_reference_id", "")) != str(voucher["id"])
+            or int(session.get("amount_total", -1)) != expected_amount
+            or str(session.get("currency", "")).lower() != "usd"
+            or str(session.get("client_reference_id", "")) != str(voucher["id"])
         ):
             raise ValidationError("Gift checkout value verification failed")
 
-        payment_intent = _value(session, "payment_intent")
-        if not isinstance(payment_intent, str):
-            payment_intent = _value(payment_intent, "id")
+        payment_intent = stripe_id(session.get("payment_intent"))
         if not payment_intent:
             raise ValidationError("Gift checkout payment verification failed")
         payload = {
@@ -554,7 +550,7 @@ class GiftService:
             "payment_completed_at": utcnow_iso(),
             "stripe_checkout_session_id": session_id,
             "stripe_payment_intent_id": payment_intent,
-            "stripe_customer_id": _value(session, "customer"),
+            "stripe_customer_id": session.get("customer"),
             "amount_paid_cents": expected_amount,
             "amount_refunded_cents": 0,
             "payment_failure_reason": None,
@@ -578,11 +574,11 @@ class GiftService:
         return cls.serialize(voucher, audience="owner")
 
     @classmethod
-    async def mark_checkout_failed(cls, session: object, db: Client, *, reason: str) -> None:
-        metadata = _value(session, "metadata", {}) or {}
-        if _value(metadata, "purchase_kind") != "gift_voucher":
+    async def mark_checkout_failed(cls, session: dict[str, Any], db: Client, *, reason: str) -> None:
+        metadata = session.get("metadata") or {}
+        if metadata.get("purchase_kind") != "gift_voucher":
             return
-        voucher_id = _value(metadata, "voucher_id")
+        voucher_id = metadata.get("voucher_id")
         if not voucher_id:
             return
         await asyncio.to_thread(
@@ -601,26 +597,22 @@ class GiftService:
         )
 
     @classmethod
-    async def process_payment_event(cls, event_type: str, obj: object, db: Client) -> None:
+    async def process_payment_event(cls, event_type: str, obj: dict[str, Any], db: Client) -> None:
         """Apply external refunds and final dispute outcomes to paid value."""
-        metadata = _value(obj, "metadata", {}) or {}
-        is_gift_payment = _value(metadata, "purchase_kind") == "gift_voucher"
-        payment_intent = _value(obj, "payment_intent")
-        if not isinstance(payment_intent, str):
-            payment_intent = _value(payment_intent, "id")
-        charge = _value(obj, "charge")
+        metadata = obj.get("metadata") or {}
+        is_gift_payment = metadata.get("purchase_kind") == "gift_voucher"
+        payment_intent = stripe_id(obj.get("payment_intent"))
+        charge = obj.get("charge")
         if charge and (not payment_intent or not is_gift_payment):
             try:
                 charge_obj = charge
                 if isinstance(charge, str):
                     stripe.api_key = settings.STRIPE_SECRET_KEY
-                    charge_obj = await asyncio.to_thread(stripe.Charge.retrieve, charge)
+                    charge_obj = stripe_dict(await asyncio.to_thread(stripe.Charge.retrieve, charge))
                 if not payment_intent:
-                    payment_intent = _value(charge_obj, "payment_intent")
-                    if not isinstance(payment_intent, str):
-                        payment_intent = _value(payment_intent, "id")
-                charge_metadata = _value(charge_obj, "metadata", {}) or {}
-                is_gift_payment = is_gift_payment or _value(charge_metadata, "purchase_kind") == "gift_voucher"
+                    payment_intent = stripe_id(charge_obj.get("payment_intent"))
+                charge_metadata = charge_obj.get("metadata") or {}
+                is_gift_payment = is_gift_payment or charge_metadata.get("purchase_kind") == "gift_voucher"
             except stripe.error.StripeError as exc:
                 if is_gift_payment:
                     raise ServiceError(
@@ -651,65 +643,59 @@ class GiftService:
             return
         voucher = rows[0]
 
-        if event_type == "charge.dispute.created":
-            await asyncio.to_thread(
+        def update_open_voucher(changes: dict[str, Any]) -> Any:
+            # Deliveries repeat and arrive in any order; a full refund and a
+            # lost dispute are final.
+            return (
                 db.table("gift_vouchers")
-                .update({"payment_status": "review", "updated_at": utcnow_iso()})
+                .update({**changes, "updated_at": utcnow_iso()})
                 .eq("id", voucher["id"])
-                .execute
+                .neq("payment_status", "refunded")
+                .neq("payment_status", "disputed")
             )
-            return
-        dispute_status = str(_value(obj, "status", ""))
-        if event_type == "charge.dispute.closed" and dispute_status in {
-            "won",
-            "warning_closed",
-            "prevented",
-        }:
-            restored_state = "partially_refunded" if int(voucher.get("amount_refunded_cents") or 0) > 0 else "paid"
-            await asyncio.to_thread(
-                db.table("gift_vouchers")
-                .update({"payment_status": restored_state, "updated_at": utcnow_iso()})
-                .eq("id", voucher["id"])
-                .execute
-            )
-            return
 
         is_refund = event_type == "charge.refunded"
-        is_lost_dispute = event_type == "charge.dispute.closed" and dispute_status == "lost"
-        if not (is_refund or is_lost_dispute):
-            return
-
         if is_refund:
-            amount = int(_value(obj, "amount", voucher.get("amount_paid_cents") or 0) or 0)
-            amount_refunded = int(_value(obj, "amount_refunded", 0) or 0)
-            fully_refunded = bool(_value(obj, "refunded", False)) or (amount > 0 and amount_refunded >= amount)
-            if not fully_refunded:
+            amount = int(obj.get("amount", voucher.get("amount_paid_cents") or 0) or 0)
+            amount_refunded = int(obj.get("amount_refunded", 0) or 0)
+            if not obj.get("refunded") and not 0 < amount <= amount_refunded:
+                changes: dict[str, Any] = {"amount_refunded_cents": amount_refunded}
+                if voucher.get("payment_status") != "review":
+                    changes["payment_status"] = "partially_refunded"
+                # The amount is cumulative, so a lower one is an older event.
                 await asyncio.to_thread(
-                    db.table("gift_vouchers")
-                    .update(
-                        {
-                            "payment_status": "partially_refunded",
-                            "amount_refunded_cents": amount_refunded,
-                            "updated_at": utcnow_iso(),
-                        }
-                    )
-                    .eq("id", voucher["id"])
-                    .execute
+                    update_open_voucher(changes).lt("amount_refunded_cents", amount_refunded).execute
                 )
                 return
+            final_state = {
+                "payment_status": "refunded",
+                "amount_refunded_cents": amount_refunded or int(voucher.get("amount_paid_cents") or 0),
+            }
+        elif event_type in {"charge.dispute.created", "charge.dispute.closed"}:
+            if event_type == "charge.dispute.created":
+                # The dispute may already be closed, and that event handled.
+                stripe.api_key = settings.STRIPE_SECRET_KEY
+                try:
+                    obj = stripe_dict(await asyncio.to_thread(stripe.Dispute.retrieve, obj["id"]))
+                except stripe.error.StripeError as exc:
+                    raise ServiceError("Gift dispute could not be read", service_name="stripe") from exc
+            dispute_status = str(obj.get("status", ""))
+            if dispute_status != "lost":
+                if dispute_status in {"won", "warning_closed", "prevented"}:
+                    refunded = int(voucher.get("amount_refunded_cents") or 0) > 0
+                    state = "partially_refunded" if refunded else "paid"
+                elif event_type == "charge.dispute.created":
+                    state = "review"
+                else:
+                    return
+                await asyncio.to_thread(update_open_voucher({"payment_status": state}).execute)
+                return
+            final_state = {"payment_status": "disputed"}
+        else:
+            return
 
         lifecycle = "revoked" if voucher.get("status") == "claimed" else "voided"
-        payment_state = "refunded" if is_refund else "disputed"
-        update_payload: dict[str, Any] = {
-            "status": lifecycle,
-            "payment_status": payment_state,
-            "updated_at": utcnow_iso(),
-        }
-        if is_refund:
-            update_payload["amount_refunded_cents"] = int(
-                _value(obj, "amount_refunded", voucher.get("amount_paid_cents") or 0) or 0
-            )
-        await asyncio.to_thread(db.table("gift_vouchers").update(update_payload).eq("id", voucher["id"]).execute)
+        await asyncio.to_thread(update_open_voucher({"status": lifecycle, **final_state}).execute)
         await asyncio.to_thread(
             db.table("gift_entitlement_grants")
             .update(
@@ -767,6 +753,7 @@ class GiftService:
             .select("*", count="exact")
             .eq(field, user_id)
             .order("created_at", desc=True)
+            .order("id")
             .range(offset, offset + page_size - 1)
             .execute
         )

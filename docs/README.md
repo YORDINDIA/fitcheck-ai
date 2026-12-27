@@ -1,6 +1,6 @@
 # FitCheck AI knowledge base
 
-Last updated: 2026-10-26
+Last updated: 2026-12-24
 
 This directory is the **system of record** for product intent, design decisions, execution plans, quality grades, and deep technical notes. Agents should start at root `AGENTS.md`, then `ARCHITECTURE.md`, then the files below.
 
@@ -18,6 +18,9 @@ This directory is the **system of record** for product intent, design decisions,
 | Admin console | `ADMIN.md` + `../admin/README.md` |
 | Product intent | `PRODUCT_SENSE.md` + `product-specs/` |
 | Quality / debt | `QUALITY_SCORE.md`, `exec-plans/tech-debt-tracker.md` |
+| Bug classes and their tests | `references/bug-ledger.md` |
+| States, moves and crashes | `design-docs/state-machines.md` |
+| What must always hold, and how sure we are | `references/invariants.md` |
 | SEO / GEO / AEO ops | `geo/measurement-and-monitoring.md`, `geo/data-study-blueprint.md` |
 
 ## Layout

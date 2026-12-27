@@ -22,12 +22,10 @@ from app.core.storage_keys import (
     build_object_url,
     is_owned_storage_key,
     is_preview_key,
-    is_public_key,
     key_from_path,
     mint_export_key,
     mint_key,
     mint_preview_key,
-    mint_public_key,
     parse_key,
     thumb_key_for,
 )
@@ -321,11 +319,9 @@ class TestPredicates:
     def test_is_preview_key_false(self, key):
         assert is_preview_key(key) is False
 
-    def test_is_public_key(self):
-        assert is_public_key(f"public/banners/home/{HEX32}.webp") is True
-        assert is_public_key(f"public/misc/home/{HEX32}.webp") is False
-        assert is_public_key(f"users/{USER}/items/{HEX32}.png") is False
-        assert is_public_key(None) is False
+    def test_only_known_public_groups_parse(self):
+        assert parse_key(f"public/banners/home/{HEX32}.webp").layout == "public"
+        assert parse_key(f"public/misc/home/{HEX32}.webp") is None
 
     def test_owned_key_checks_user(self):
         key = mint_key(USER, "items", ".png")
@@ -334,7 +330,7 @@ class TestPredicates:
         assert is_owned_storage_key(key, other) is False
 
     def test_owned_key_public_never_owned(self):
-        key = mint_public_key("banners", "home", ".webp")
+        key = f"public/banners/home/{HEX32}.webp"
         assert is_owned_storage_key(key, USER) is False
 
     def test_owned_key_export_never_owned(self):

@@ -26,10 +26,11 @@ from app.services.storage_service import StorageService
 from app.utils import maybe_single_data
 from app.utils.datetime_util import utcnow_iso
 from app.utils.db import (
+    any_contains,
     execute_with_reconnect,
     is_pgrst202_missing_rpc,
+    is_unique_violation,
     jsonb_contains,
-    safe_search_term,
 )
 
 logger = get_context_logger(__name__)
@@ -68,23 +69,13 @@ def normalize_outfit_images(outfit: Dict[str, Any]) -> Dict[str, Any]:
     return outfit
 
 
-def is_unique_violation(error: Exception) -> bool:
-    """True when a postgrest error reports a unique-constraint violation (23505)."""
-    error_info = getattr(error, "json", lambda: {})() or {}
-    code = error_info.get("code") or getattr(error, "code", None)
-    if code == "23505":
-        return True
-    text = str(error).lower()
-    return "duplicate key" in text or "unique constraint" in text
-
-
 # ============================================================================
 # Per-outfit write serialization (mark_worn)
 #
 # Migration 044 defines atomic RPCs for add/remove/toggle but no outfit
 # wear-count variant. worn_count is a read-modify-write on the outfit row;
 # two concurrent wear calls can both read N and write N+1. Serialize per
-# outfit with an in-process lock. KeyedLock (A3b-05) bounds the registry.
+# outfit with an in-process lock. KeyedLock (A3b-05) keeps only the locks in use.
 # ============================================================================
 
 _wear_locks = KeyedLock()
@@ -268,8 +259,7 @@ async def list_outfit_page(
             # sends a Postgres array literal and PostgREST answers 22P02.
             q = jsonb_contains(q, "tags", tag_list)
         if search:
-            like = f"%{safe_search_term(search)}%"
-            q = q.or_(f"name.ilike.{like},description.ilike.{like}")
+            q = q.or_(any_contains(("name", "description"), search))
         return q
 
     start = (page - 1) * page_size
@@ -282,7 +272,7 @@ async def list_outfit_page(
             q = d.table("outfits").select("*, outfit_images(*)").eq("user_id", user_id)
         q = _apply_outfit_filters(q)
         if page_range:
-            q = q.order("created_at", desc=True).range(start, end)
+            q = q.order("created_at", desc=True).order("id").range(start, end)
         return q
 
     async def _list_outfits_data(d: Any) -> Tuple[Any, int, Dict[str, Dict[str, Any]]]:

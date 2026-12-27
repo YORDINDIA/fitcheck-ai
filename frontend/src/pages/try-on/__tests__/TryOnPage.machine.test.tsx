@@ -4,7 +4,7 @@
  * tryOnMachine.test.ts.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 let dropClothes: ((file: File) => void) | null = null
 
@@ -35,9 +35,13 @@ vi.mock('@/lib/replayable-preview', () => ({
   fileToReplayablePreview: async () => 'data:image/jpeg;base64,preview',
 }))
 
+type AuthListener = (now: { isAuthenticated: boolean }, before: { isAuthenticated: boolean }) => void
+const auth = vi.hoisted(() => ({ changed: (() => {}) as AuthListener }))
 const authState = { setUser: vi.fn(), user: { id: 'u1' } }
 vi.mock('@/stores/authStore', () => ({
-  useAuthStore: (selector: (s: unknown) => unknown) => selector(authState),
+  useAuthStore: Object.assign((selector: (s: unknown) => unknown) => selector(authState), {
+    subscribe: (listener: AuthListener) => (auth.changed = listener),
+  }),
   useCurrentUser: () => authState.user,
   useUserAvatar: () => 'https://example.test/avatar.png',
 }))
@@ -80,6 +84,27 @@ describe('TryOnPage state machine', () => {
     expect(await screen.findByRole('button', { name: /Generate Try-On/i })).toBeTruthy()
     expect(screen.queryByText(/Generating your try-on/i)).toBeNull()
     expect(useJobUiStore.getState().job).toBeNull()
+  })
+
+  it('a result that arrives after sign-out is not kept for the next account', async () => {
+    let finish!: (value: unknown) => void
+    vi.mocked(generateTryOn).mockReturnValue(new Promise((resolve) => (finish = resolve)) as never)
+    await reachOptionsStep()
+    fireEvent.click(screen.getByRole('button', { name: /Generate Try-On/i }))
+    await screen.findByText(/Generating your try-on/i)
+
+    await act(async () => {
+      auth.changed({ isAuthenticated: false }, { isAuthenticated: true })
+      finish(RESULT)
+    })
+    cleanup()
+    // The next account's own run must not land the old picture.
+    useJobUiStore.getState().setJob({ id: 'try-on', label: 'x', isActive: true })
+    render(<TryOnPage />)
+    await screen.findByText(/Generating your try-on/i)
+    act(() => useJobUiStore.getState().clearJob('try-on'))
+    await act(async () => {})
+    expect(document.querySelector('img[src*="result.webp"]')).toBeNull()
   })
 
   it('a second Generate click while a run is in flight issues one request', async () => {

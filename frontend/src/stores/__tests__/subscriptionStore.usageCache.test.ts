@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/auth', () => ({
-  getAccessToken: () => 'user-1',
+  getTokenUserId: () => 'user-1',
 }))
 
-import { request, clearRequestCache, __requestCacheInternals } from '@/lib/requestCache'
+import { request, clearRequestCache } from '@/lib/requestCache'
 import { invalidateUsageCache } from '@/stores/subscriptionStore'
 
 describe('invalidateUsageCache (F1-10)', () => {
@@ -22,11 +22,15 @@ describe('invalidateUsageCache (F1-10)', () => {
 
     invalidateUsageCache()
 
-    const { cachedKeys } = __requestCacheInternals.debugSnapshot()
     // The quota read for THIS user is gone; everything else survives.
-    expect(cachedKeys).not.toContain('subscription:usage:user-1')
-    expect(cachedKeys).toContain('subscription:subscription:user-1')
-    expect(cachedKeys).toContain('subscription:usage:user-2')
-    expect(cachedKeys).toContain('referral:code:user-1')
+    const refetches = async (key: string) => {
+      const network = vi.fn().mockResolvedValue({})
+      await request(key, network)
+      return network.mock.calls.length > 0
+    }
+    expect(await refetches('subscription:usage:user-1')).toBe(true)
+    expect(await refetches('subscription:subscription:user-1')).toBe(false)
+    expect(await refetches('subscription:usage:user-2')).toBe(false)
+    expect(await refetches('referral:code:user-1')).toBe(false)
   })
 })

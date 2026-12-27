@@ -148,8 +148,8 @@ async def test_generation_starts_before_all_extractions_complete():
             AsyncMock(return_value=MagicMock()),
         ),
         patch.object(BatchJobService, "broadcast_event", side_effect=track_broadcast),
-        patch.object(BatchJobService, "release_image_payloads", AsyncMock()),
-        patch.object(BatchJobService, "clear_event_history", AsyncMock()),
+        patch.object(BatchJobService, "release_inputs", AsyncMock()),
+        patch.object(BatchJobService, "release_payloads", AsyncMock()),
         patch.object(BatchExtractionService, "_cache_extraction_results", AsyncMock()),
     ):
         # Release image B's gate as soon as generation starts (the overlap
@@ -226,8 +226,8 @@ async def test_auto_generate_false_skips_generation():
             AsyncMock(return_value=MagicMock()),
         ),
         patch.object(BatchJobService, "broadcast_event", side_effect=track_broadcast),
-        patch.object(BatchJobService, "release_image_payloads", AsyncMock()),
-        patch.object(BatchJobService, "clear_event_history", AsyncMock()),
+        patch.object(BatchJobService, "release_inputs", AsyncMock()),
+        patch.object(BatchJobService, "release_payloads", AsyncMock()),
         patch.object(BatchExtractionService, "_cache_extraction_results", AsyncMock()),
     ):
         await service.run_pipeline(job)
@@ -473,8 +473,8 @@ async def test_generation_consumer_crash_marks_job_failed_not_completed():
             AsyncMock(side_effect=AIServiceError("boom", retryable=False)),
         ),
         patch.object(BatchJobService, "broadcast_event", side_effect=track_broadcast),
-        patch.object(BatchJobService, "release_image_payloads", AsyncMock()),
-        patch.object(BatchJobService, "clear_event_history", AsyncMock()),
+        patch.object(BatchJobService, "release_inputs", AsyncMock()),
+        patch.object(BatchJobService, "release_payloads", AsyncMock()),
     ):
         await service.run_pipeline(job)
 

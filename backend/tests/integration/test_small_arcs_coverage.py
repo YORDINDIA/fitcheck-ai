@@ -1,7 +1,7 @@
 """Residual small-arc coverage for several modules.
 
 Targets the last remaining single-line/branch misses from the full-suite
-coverage report: app/core/predicates.py, app/core/permissions.py,
+coverage report: app/core/predicates.py,
 app/core/middleware.py, app/api/v1/ai_settings.py, app/agents/prompt_fidelity.py,
 app/api/v1/recommendations.py, and app/api/v1/feedback.py.
 """
@@ -9,7 +9,6 @@ app/api/v1/recommendations.py, and app/api/v1/feedback.py.
 from app.agents.prompt_fidelity import sandwich_prompt
 from app.api.v1.ai_settings import _provider_has_usable_config
 from app.api.v1.recommendations import _coerce_time
-from app.core.permissions import is_admin_role
 from app.core.predicates import evaluate_predicate
 from app.models.ai import AISettingsUpdate, ProviderConfigInput
 
@@ -24,16 +23,6 @@ def test_evaluate_predicate_unknown_op_returns_false():
     # (not the final return-False tail, which is unreachable).
     assert evaluate_predicate({"price": 10}, "price.unknown.5") is False
     assert evaluate_predicate({"name": "x"}, "name.nonsense.y") is False
-
-
-# ---------------------------------------------------------------------------
-# app/core/permissions.py — non-admin role
-# ---------------------------------------------------------------------------
-
-
-def test_is_admin_role_false_for_plain_user():
-    assert is_admin_role("user") is False
-    assert is_admin_role("admin") is True
 
 
 # ---------------------------------------------------------------------------

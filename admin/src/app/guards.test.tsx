@@ -1,12 +1,15 @@
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
 import type { RouteObject } from 'react-router-dom'
 import { Outlet } from 'react-router-dom'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { PublicOnlyGuard, RouteGuard } from './guards'
 
-import { clearTokens, setTokens } from '@/shared/api/tokens'
+import { clearTokens, getTokens, setTokens } from '@/shared/api/tokens'
 import { useSessionStore } from '@/shared/stores/sessionStore'
+import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/utils'
 
 const publicRoutes: RouteObject[] = [
@@ -114,6 +117,45 @@ describe('RouteGuard', () => {
     })
     expect(await screen.findByText('dashboard-marker')).toBeInTheDocument()
     expect(screen.getByText('shell-marker')).toBeInTheDocument()
+  })
+
+  it('offers a retry when the session check fails, and recovers without signing in again', async () => {
+    let calls = 0
+    server.use(
+      http.get(
+        '*/api/v1/admin/me',
+        () => {
+          calls += 1
+          return HttpResponse.json({ error: 'Down', code: 'INTERNAL_ERROR' }, { status: 503 })
+        },
+        { once: true },
+      ),
+    )
+    setTokens({ access_token: 't', refresh_token: 'r' })
+    renderWithProviders(<RouteGuard>{null}</RouteGuard>, {
+      routes: guardedRoutes,
+      initialEntries: ['/dashboard'],
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not check your session')
+    expect(screen.queryByText('shell-marker')).not.toBeInTheDocument()
+    expect(calls).toBe(1)
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('dashboard-marker')).toBeInTheDocument()
+  })
+
+  it('lets the user drop a session that cannot be checked', async () => {
+    server.use(http.get('*/api/v1/admin/me', () => HttpResponse.error()))
+    setTokens({ access_token: 't', refresh_token: 'r' })
+    renderWithProviders(<RouteGuard>{null}</RouteGuard>, {
+      routes: [{ path: '/login', element: <div>login-marker</div> }, ...guardedRoutes],
+      initialEntries: ['/dashboard'],
+    })
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Sign in again' }))
+    expect(await screen.findByText('login-marker')).toBeInTheDocument()
+    expect(getTokens()).toBeNull()
   })
 
   it('redirects anon users to /login with returnTo', () => {

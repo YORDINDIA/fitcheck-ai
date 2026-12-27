@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../../core/utils/server_timestamp.dart';
+
 // ignore_for_file: invalid_annotation_target
 // `@JsonKey` on freezed constructor params is the idiomatic, supported usage
 // (freezed FAQ); the analyzer emits a false-positive warning for it.
@@ -18,8 +20,8 @@ abstract class BodyProfileModel with _$BodyProfileModel {
     @JsonKey(name: 'body_shape') required String bodyShape,
     @JsonKey(name: 'skin_tone') required String skinTone,
     @JsonKey(name: 'is_default') @Default(false) bool isDefault,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
-    @JsonKey(name: 'updated_at') DateTime? updatedAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
+    @JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt,
   }) = _BodyProfileModel;
 
   factory BodyProfileModel.fromJson(Map<String, dynamic> json) =>
@@ -42,9 +44,11 @@ abstract class CreateBodyProfileRequest with _$CreateBodyProfileRequest {
       _$CreateBodyProfileRequestFromJson(json);
 }
 
-/// Request model for updating a body profile
+/// Request model for updating a body profile. A null field is left out of the
+/// body, so it keeps its value.
 @freezed
 abstract class UpdateBodyProfileRequest with _$UpdateBodyProfileRequest {
+  @JsonSerializable(includeIfNull: false)
   const factory UpdateBodyProfileRequest({
     String? name,
     @JsonKey(name: 'height_cm') double? heightCm,

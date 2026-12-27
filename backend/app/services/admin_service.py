@@ -51,7 +51,7 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from app.core.config import settings
 from app.core.exceptions import (
@@ -62,10 +62,20 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.permissions import ADMIN_ROLES, USER_ROLE, get_user_role
-from app.core.predicates import build_predicate
+from app.core.predicates import build_predicate, quote_value
 from app.core import user_profile_cache
-from app.utils.db import execute_with_reconnect, maybe_single_data, safe_search_term
+from app.services.ai_settings_service import effective_daily_limits
+from app.services.storage_cleanup import read_storage_references, removable_keys
+from app.utils.db import (
+    any_contains,
+    contains_pattern,
+    escape_ilike_literal,
+    execute_with_reconnect,
+    is_unique_violation,
+    maybe_single_data,
+)
 from app.utils.datetime_util import parse_utc_datetime, utc_today, utcnow
+from app.utils.stripe_payload import stripe_dict, stripe_id
 
 # =============================================================================
 # Small shared helpers
@@ -88,19 +98,9 @@ def plan_display_amount(plan_type: Optional[str]) -> Optional[float]:
     return PLAN_AMOUNTS.get(plan_type)
 
 
-def _or_ilike(columns: Iterable[str], term: str) -> str:
-    """Comma-joined ``col.ilike.<term>`` predicates for an ``or_`` expression.
-
-    Built through ``app.core.predicates.build_predicate`` so the construction
-    side and the test emulation share one grammar (qualified columns like
-    ``users.email`` and dotted search terms cannot drift apart).
-    """
-    return ",".join(build_predicate(col, "ilike", term) for col in columns)
-
-
 def _or_eq(columns: Iterable[str], value: str) -> str:
     """Comma-joined ``col.eq.<value>`` predicates for an ``or_`` expression."""
-    return ",".join(build_predicate(col, "eq", value) for col in columns)
+    return ",".join(build_predicate(col, "eq", quote_value(value)) for col in columns)
 
 
 def _page_range(page: int, page_size: int) -> tuple[int, int]:
@@ -128,7 +128,7 @@ async def _fetch_all_pages(
     offset = 0
     while True:
         result = await execute_with_reconnect(
-            lambda d, start=offset: builder(d).range(start, start + page_size - 1).execute(),
+            lambda d, start=offset: builder(d).order("id").range(start, start + page_size - 1).execute(),
             db,
             extra={"operation": operation, **(extra or {}), "offset": offset},
         )
@@ -213,8 +213,7 @@ def _users_list_builder(
         count="exact",
     )
     if q:
-        term = f"%{safe_search_term(q)}%"
-        query = query.or_(_or_ilike(("email", "full_name"), term))
+        query = query.or_(any_contains(("email", "full_name"), q))
     if status == "active":
         query = query.eq("is_active", True)
     elif status == "suspended":
@@ -259,7 +258,7 @@ async def list_users(
 
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _users_list_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _users_list_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_users.page", "page": page},
     )
@@ -1278,7 +1277,7 @@ async def list_subscriptions(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _subscriptions_list_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _subscriptions_list_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_subscriptions.page"},
     )
@@ -1342,11 +1341,10 @@ async def refund_subscription(db: Any, user_id: str) -> Dict[str, Any]:
     A4-15/M3: the old implementation refunded the customer's MOST RECENT
     PaymentIntent with no subscription/date/amount filter, so a later
     unrelated purchase could be refunded instead of the subscription's own
-    charge. The charge is now resolved as: subscription latest_invoice ->
-    payment_intent (preferred), then the customer's most recent succeeded
-    intent/charge created within the subscription's lifetime window. The
-    refund amount/currency are taken from the resolved charge (refund <=
-    charged amount, no currency mixing, enforced by Stripe server-side too).
+    charge. The charge is now the newest succeeded payment on the
+    subscription's own invoices. The refund amount/currency are taken from
+    that payment (refund <= charged amount, no currency mixing, enforced by
+    Stripe server-side too).
 
     Raises ``BillingNotConfiguredError`` when Stripe is not configured and
     ``ValidationError`` when the subscription has no Stripe customer (e.g.
@@ -1370,8 +1368,7 @@ async def refund_subscription(db: Any, user_id: str) -> Dict[str, Any]:
             resource_type="subscription",
             resource_id=user_id,
         )
-    customer_id = sub_row.get("stripe_customer_id")
-    if not customer_id:
+    if not sub_row.get("stripe_customer_id"):
         raise ValidationError(
             message="Subscription has no Stripe customer; only Stripe-billed rows are refundable here",
             details={"user_id": user_id, "billing_provider": sub_row.get("billing_provider")},
@@ -1382,61 +1379,36 @@ async def refund_subscription(db: Any, user_id: str) -> Dict[str, Any]:
 
         stripe.api_key = settings.STRIPE_SECRET_KEY
 
-        def _create_refund(
-            *,
-            payment_intent: Optional[str] = None,
-            charge: Optional[str] = None,
-            amount: Optional[int] = None,
-            currency: Optional[str] = None,
-        ) -> Dict[str, Any]:
+        def _create_refund(intent: Dict[str, Any]) -> Dict[str, Any]:
             """Create a refund, idempotently.
 
-            Reuses an existing succeeded/pending refund for the same intent or
-            charge instead of calling Refund.create again — Stripe rejects the
+            Reuses an existing succeeded/pending refund for the same intent
+            instead of calling Refund.create again — Stripe rejects the
             duplicate with InvalidRequestError, which used to surface as a 500.
             """
-            list_kwargs: Dict[str, Any] = {"limit": 1}
-            if payment_intent:
-                list_kwargs["payment_intent"] = payment_intent
-            if charge:
-                list_kwargs["charge"] = charge
-            existing = stripe.Refund.list(**list_kwargs)
-            if existing and existing.data:
-                refund = existing.data[0]
-                if refund.status in ("succeeded", "pending"):
-                    return {
-                        "refund_id": refund.id,
-                        "payment_intent": payment_intent,
-                        "charge_id": charge or getattr(refund, "charge", None),
-                        "amount": refund.amount,
-                        "currency": refund.currency,
-                        "status": refund.status,
-                    }
-            refund_kwargs: Dict[str, Any] = {}
-            if payment_intent:
-                refund_kwargs["payment_intent"] = payment_intent
-            if charge:
-                refund_kwargs["charge"] = charge
-            # Amount/currency sanity: refund exactly the resolved charge's
-            # amount and currency (refund <= charged, no currency mixing).
-            if amount is not None:
-                refund_kwargs["amount"] = amount
-            if currency:
-                refund_kwargs["currency"] = currency
-            refund = stripe.Refund.create(**refund_kwargs)
+            existing = stripe_dict(stripe.Refund.list(payment_intent=intent["id"], limit=1))
+            refund = next(iter(existing["data"]), None)
+            if refund is None or refund["status"] not in ("succeeded", "pending"):
+                # Amount/currency sanity: refund exactly the resolved payment's
+                # amount and currency (refund <= charged, no currency mixing).
+                refund = stripe_dict(
+                    stripe.Refund.create(
+                        payment_intent=intent["id"],
+                        amount=intent["amount"],
+                        currency=intent["currency"],
+                    )
+                )
             return {
-                "refund_id": refund.id,
-                "payment_intent": payment_intent,
-                "charge_id": charge or getattr(refund, "charge", None),
-                "amount": refund.amount,
-                "currency": refund.currency,
-                "status": refund.status,
+                "refund_id": refund["id"],
+                "payment_intent": intent["id"],
+                "charge_id": refund.get("charge"),
+                "amount": refund["amount"],
+                "currency": refund["currency"],
+                "status": refund["status"],
             }
 
-        def _resolve_charge() -> Tuple[Optional[str], Optional[str], Optional[int], Optional[str]]:
-            """Resolve the subscription's own charge.
-
-            Returns (payment_intent_id, charge_id, amount, currency).
+        def _resolve_payment_intent() -> Dict[str, Any]:
+            """The newest succeeded payment on the subscription's own invoices.
 
             The subscription's own Stripe association is the ONLY thing that
             may be refunded here: a customer-level "most recent succeeded
@@ -1447,122 +1419,52 @@ async def refund_subscription(db: Any, user_id: str) -> Dict[str, Any]:
             function fails closed (raises) instead of refunding anything.
             """
             subscription_id = sub_row.get("stripe_subscription_id")
-            if subscription_id:
-                try:
-                    subscription = stripe.Subscription.retrieve(
-                        subscription_id,
-                        expand=["latest_invoice.payment_intent"],
-                    )
-                    latest_invoice = getattr(subscription, "latest_invoice", None)
-                    if isinstance(latest_invoice, dict):
-                        intent = latest_invoice.get("payment_intent")
-                        if isinstance(intent, dict) and intent.get("id"):
-                            if intent.get("status") == "succeeded":
-                                return (
-                                    intent["id"],
-                                    None,
-                                    intent.get("amount"),
-                                    intent.get("currency"),
-                                )
-                except stripe.error.StripeError:
-                    # The subscription may be gone (deleted after churn);
-                    # recover its own charge through the invoice list before
-                    # giving up — never fall through to a customer-wide lookup.
-                    pass
-                try:
-                    invoices = stripe.Invoice.list(
-                        subscription=subscription_id,
-                        limit=5,
-                    )
-                    for invoice in invoices.data:
-                        intent = getattr(invoice, "payment_intent", None)
-                        # Stripe objects are attribute-access; plain dicts
-                        # appear when the list came from a cached/JSON shape.
-                        if isinstance(intent, str) and intent:
-                            # Payment intent expanded on a previous fetch may
-                            # come back as a plain id on this one; resolve it.
-                            try:
-                                resolved = stripe.PaymentIntent.retrieve(intent)
-                            except stripe.error.StripeError:
-                                continue
-                            if resolved.get("status") == "succeeded":
-                                return (
-                                    resolved.get("id"),
-                                    None,
-                                    resolved.get("amount"),
-                                    resolved.get("currency"),
-                                )
-                            continue
-                        if isinstance(intent, dict):
-                            intent_id = intent.get("id")
-                            intent_status = intent.get("status")
-                            intent_amount = intent.get("amount")
-                            intent_currency = intent.get("currency")
-                        else:
-                            intent_id = getattr(intent, "id", None)
-                            intent_status = getattr(intent, "status", None)
-                            intent_amount = getattr(intent, "amount", None)
-                            intent_currency = getattr(intent, "currency", None)
-                        if intent_id and intent_status == "succeeded":
-                            return (
-                                intent_id,
-                                None,
-                                intent_amount,
-                                intent_currency,
-                            )
-                except stripe.error.StripeError as exc:
-                    raise NotFoundError(
-                        message="Could not recover the Stripe subscription's own "
-                        "charge to refund; refusing to guess at a customer-level "
-                        "charge (a later unrelated purchase could be refunded "
-                        "instead)",
-                        resource_type="stripe_subscription",
-                        resource_id=subscription_id,
-                    ) from exc
-
-                # Subscription exists but no succeeded charge was recoverable.
+            if not subscription_id:
                 raise NotFoundError(
-                    message="No succeeded charge found for this Stripe "
-                    "subscription to refund; refusing to refund an unrelated "
-                    "customer charge instead",
+                    message="This subscription has no Stripe subscription link, so "
+                    "its own charge cannot be identified for a refund; refusing "
+                    "to refund a customer-level charge that may be unrelated",
+                    resource_type="subscription",
+                    resource_id=user_id,
+                )
+            try:
+                # Newest first, and still available after the subscription is
+                # gone. The SDK's pinned API version (2025-03-31 and later)
+                # links payments through `payments`, not `payment_intent`.
+                invoices = stripe_dict(
+                    stripe.Invoice.list(
+                        subscription=subscription_id, limit=5, expand=["data.payments"]
+                    )
+                )
+            except stripe.error.StripeError as exc:
+                raise NotFoundError(
+                    message="Could not recover the Stripe subscription's own "
+                    "charge to refund; refusing to guess at a customer-level "
+                    "charge (a later unrelated purchase could be refunded "
+                    "instead)",
                     resource_type="stripe_subscription",
                     resource_id=subscription_id,
-                )
-
-            # No Stripe association on the row: the subscription's own charge
-            # cannot be identified, so fail closed. The old behavior refunded
-            # the customer's most recent succeeded charge, which could be a
-            # purchase unrelated to this subscription.
+                ) from exc
+            for invoice in invoices["data"]:
+                for invoice_payment in (invoice.get("payments") or {}).get("data") or []:
+                    intent_id = stripe_id(invoice_payment["payment"].get("payment_intent"))
+                    if not intent_id:
+                        continue
+                    # An unreadable payment is not an unpaid one: moving on to
+                    # an older invoice would refund the wrong period.
+                    intent = stripe_dict(stripe.PaymentIntent.retrieve(intent_id))
+                    if intent["status"] == "succeeded" and intent["amount"]:
+                        return intent
             raise NotFoundError(
-                message="This subscription has no Stripe subscription link, so "
-                "its own charge cannot be identified for a refund; refusing "
-                "to refund a customer-level charge that may be unrelated",
-                resource_type="subscription",
-                resource_id=user_id,
+                message="No succeeded charge found for this Stripe "
+                "subscription to refund; refusing to refund an unrelated "
+                "customer charge instead",
+                resource_type="stripe_subscription",
+                resource_id=subscription_id,
             )
 
         try:
-            payment_intent, charge, amount, currency = _resolve_charge()
-            if not payment_intent and not charge:
-                raise NotFoundError(
-                    message="No charge found for this Stripe customer to refund",
-                    resource_type="stripe_customer",
-                    resource_id=customer_id,
-                )
-            # Amount sanity check: a zero/absent amount means nothing was
-            # ever charged (uncaptured/voided) and there is nothing to refund.
-            if amount is None or amount <= 0:
-                raise NotFoundError(
-                    message="No payable charge found for this Stripe customer to refund",
-                    resource_type="stripe_customer",
-                    resource_id=customer_id,
-                )
-            return _create_refund(
-                payment_intent=payment_intent,
-                charge=charge,
-                amount=amount,
-                currency=currency,
-            )
+            return _create_refund(_resolve_payment_intent())
         except stripe.error.StripeError as exc:
             # StripeError is not a FitCheckException; without this mapping the
             # catch-all handler turns e.g. an already-refunded InvalidRequestError
@@ -1629,7 +1531,7 @@ async def list_iap_transactions(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _iap_list_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _iap_list_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_iap_transactions.page"},
     )
@@ -1643,13 +1545,6 @@ async def list_iap_transactions(
 
 async def get_iap_transaction(db: Any, txn_id: str) -> Dict[str, Any]:
     """Look up a store transaction by any of its provider identifiers."""
-    # NOT safe_search_term(): it also strips "." and ":", which are LEGAL in
-    # PostgREST eq values (predicates.py round-trips google_order_id.eq.GPA.123).
-    # Google order ids are "GPA.1234-5678-9012-34567", so stripping the dots
-    # made the lookup never match and admin detail/mark-refunded 404'd. Only
-    # commas and parens break the or_ list syntax (they delimit predicates);
-    # strip just those.
-    safe = re.sub(r"[(),]", "", txn_id)
     result = await execute_with_reconnect(
         lambda d: d.table("subscriptions")
         .select("*", "users(email,full_name)")
@@ -1660,7 +1555,7 @@ async def get_iap_transaction(db: Any, txn_id: str) -> Dict[str, Any]:
                     "google_order_id",
                     "google_purchase_token",
                 ),
-                safe,
+                txn_id,
             )
         )
         .neq("billing_provider", "stripe")
@@ -1689,7 +1584,7 @@ async def mark_iap_refunded(db: Any, txn_id: str) -> Dict[str, Any]:
     before_status = row.get("status")
     result = await execute_with_reconnect(
         lambda d: d.table("subscriptions")
-        .update({"status": "refunded"})
+        .update({"status": "refunded", "updated_at": utcnow().isoformat()})
         .eq("id", row.get("subscription_id"))
         .execute(),
         db,
@@ -1711,28 +1606,6 @@ _QUOTA_SORT_COLUMNS = {
 }
 
 
-def _effective_daily_quota_limits(custom_daily_quota: Any) -> Dict[str, int]:
-    """Effective per-operation limits used by ``AISettingsService`` today."""
-    try:
-        override = int(custom_daily_quota) if custom_daily_quota is not None else None
-    except (TypeError, ValueError):
-        override = None
-    if override is not None:
-        # The write endpoint requires >= 1, but a defensive floor keeps an
-        # unexpected legacy value from creating a negative UI limit.
-        limit = max(0, override)
-        return {
-            "effective_extraction_limit": limit,
-            "effective_generation_limit": limit,
-            "effective_embedding_limit": limit,
-        }
-    return {
-        "effective_extraction_limit": settings.AI_DAILY_EXTRACTION_LIMIT,
-        "effective_generation_limit": settings.AI_DAILY_GENERATION_LIMIT,
-        "effective_embedding_limit": settings.AI_DAILY_EMBEDDING_LIMIT,
-    }
-
-
 def _quota_usage_builder(
     d: Any, *, q: Optional[str], plan: Optional[str], sort_col: str, sort_dir: str
 ) -> Any:
@@ -1749,19 +1622,20 @@ def _quota_usage_builder(
     # `count` reports all plans' users (with subscriptions=null for the
     # non-matching rows). `!inner` on BOTH embed levels turns them into
     # inner joins, so the plan filter restricts the parent rows themselves.
+    #
+    # A search needs `users!inner` for the same reason, and names the embedded
+    # table as reference_table: PostgREST reads "users.email.ilike" inside a
+    # top-level or=() as column "users" with operator "email".
+    users = "users!inner" if q or plan else "users"
+    subscriptions = "subscriptions!inner" if plan else "subscriptions"
     select = (
         "user_id,daily_extraction_count,daily_generation_count,daily_embedding_count,"
         "last_reset_date,total_extractions,total_generations",
-        (
-            "users!inner(email,full_name,custom_daily_quota,subscriptions!inner(plan_type,status))"
-            if plan
-            else "users(email,full_name,custom_daily_quota,subscriptions(plan_type,status))"
-        ),
+        f"{users}(email,full_name,custom_daily_quota,{subscriptions}(plan_type,status))",
     )
     query = d.table("user_ai_settings").select(*select, count="exact")
     if q:
-        term = f"%{safe_search_term(q)}%"
-        query = query.or_(_or_ilike(("users.email", "users.full_name"), term))
+        query = query.or_(any_contains(("email", "full_name"), q), reference_table="users")
     if plan:
         query = query.eq("users.subscriptions.plan_type", plan)
     return query.order(sort_col, desc=(sort_dir == "desc"))
@@ -1792,7 +1666,7 @@ async def list_quota_usage(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _quota_usage_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _quota_usage_builder(d, **kwargs).order("user_id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_quota_usage.page"},
     )
@@ -1816,7 +1690,10 @@ async def list_quota_usage(
                 "full_name": user.get("full_name") if isinstance(user, dict) else None,
                 "custom_daily_quota": custom_daily_quota,
                 "plan_type": sub.get("plan_type") if isinstance(sub, dict) else None,
-                **_effective_daily_quota_limits(custom_daily_quota),
+                **{
+                    f"effective_{operation}_limit": limit
+                    for operation, limit in effective_daily_limits(custom_daily_quota).items()
+                },
             }
         )
     return {"items": items, "total": total, "page": page, "page_size": page_size}
@@ -2308,8 +2185,7 @@ async def dashboard_funnel(db: Any, days: int = 30) -> Dict[str, Any]:
         db,
         lambda d: d.table("users")
         .select("id,created_at")
-        .gte("created_at", window_start_iso)
-        .order("id"),
+        .gte("created_at", window_start_iso),
         operation="admin.dashboard_funnel.window_users",
         extra={"days": days},
     )
@@ -2344,8 +2220,7 @@ async def dashboard_funnel(db: Any, days: int = 30) -> Dict[str, Any]:
                 lambda d, c=chunk, s=window_start_iso: d.table("items")
                 .select("user_id,created_at")
                 .in_("user_id", c)
-                .gte("created_at", s)
-                .order("id"),
+                .gte("created_at", s),
                 operation="admin.dashboard_funnel.items",
                 extra={"days": days},
             )
@@ -2369,8 +2244,7 @@ async def dashboard_funnel(db: Any, days: int = 30) -> Dict[str, Any]:
                 lambda d, c=chunk, s=window_start_iso: d.table("outfits")
                 .select("user_id,created_at")
                 .in_("user_id", c)
-                .gte("created_at", s)
-                .order("id"),
+                .gte("created_at", s),
                 operation="admin.dashboard_funnel.outfits",
                 extra={"days": days},
             )
@@ -2408,8 +2282,7 @@ async def dashboard_funnel(db: Any, days: int = 30) -> Dict[str, Any]:
                 .select("user_id")
                 .in_("user_id", c)
                 .neq("plan_type", "free")
-                .in_("status", ["active", "trial"])
-                .order("user_id"),
+                .in_("status", ["active", "trial"]),
                 operation="admin.dashboard_funnel.paid_subs",
                 extra={"days": days},
             )
@@ -2534,7 +2407,7 @@ def _promo_codes_builder(
 ) -> Any:
     query = d.table("promo_codes").select("*", "promo_redemptions(count)", count="exact")
     if q:
-        query = query.ilike("code", f"%{safe_search_term(q)}%")
+        query = query.ilike("code", contains_pattern(q))
     if active is not None:
         query = query.eq("active", active)
     if plan_type:
@@ -2561,7 +2434,7 @@ async def list_promo_codes(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _promo_codes_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _promo_codes_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_promo_codes.page"},
     )
@@ -2587,7 +2460,7 @@ async def create_promo_code(db: Any, data: Dict[str, Any]) -> Dict[str, Any]:
         )
     duplicate = maybe_single_data(
         await execute_with_reconnect(
-            lambda d: d.table("promo_codes").select("id").ilike("code", code).maybe_single().execute(),
+            lambda d: d.table("promo_codes").select("id").ilike("code", escape_ilike_literal(code)).maybe_single().execute(),
             db,
             extra={"operation": "admin.create_promo_code.duplicate_check", "code": code},
         )
@@ -2610,7 +2483,7 @@ async def create_promo_code(db: Any, data: Dict[str, Any]) -> Dict[str, Any]:
             max_retries=0,
         )
     except Exception as exc:  # noqa: BLE001 - map DB constraint errors to validation
-        if "23505" in str(exc).lower() or "duplicate" in str(exc).lower():
+        if is_unique_violation(exc):
             raise ValidationError(message=f"Promo code '{code}' already exists", details={"field": "code"}) from exc
         raise
     created = _first_row(result) or row
@@ -2663,8 +2536,7 @@ def _feedback_builder(
     if category:
         query = query.eq("category", category)
     if q:
-        term = f"%{safe_search_term(q)}%"
-        query = query.or_(_or_ilike(("subject", "description"), term))
+        query = query.or_(any_contains(("subject", "description"), q))
     return query.order("created_at", desc=(sort_dir == "desc"))
 
 
@@ -2687,7 +2559,7 @@ async def list_feedback(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _feedback_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _feedback_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_feedback.page"},
     )
@@ -2746,7 +2618,7 @@ def _audit_builder(
     if actor_id:
         query = query.eq("actor_id", actor_id)
     if action:
-        query = query.ilike("action", f"%{safe_search_term(action)}%")
+        query = query.ilike("action", contains_pattern(action))
     if entity_type:
         query = query.eq("entity_type", entity_type)
     if entity_id:
@@ -2788,7 +2660,7 @@ async def list_audit_events(
     total = getattr(count_result, "count", 0) or 0
     offset, end = _page_range(page, page_size)
     page_result = await execute_with_reconnect(
-        lambda d: _audit_builder(d, **kwargs).range(offset, end).execute(),
+        lambda d: _audit_builder(d, **kwargs).order("id").range(offset, end).execute(),
         db,
         extra={"operation": "admin.list_audit_events.page"},
     )
@@ -2830,12 +2702,10 @@ _SEARCH_LIMIT = 5
 
 async def search_all(db: Any, q: str) -> Dict[str, Any]:
     """Top-5 hits per entity kind (users, blog posts, tickets, promo codes)."""
-    term = f"%{safe_search_term(q)}%"
-
     users_result = await execute_with_reconnect(
         lambda d: d.table("users")
         .select("id,email,full_name,avatar_url,is_active,role,created_at")
-        .or_(_or_ilike(("email", "full_name"), term))
+        .or_(any_contains(("email", "full_name"), q))
         .limit(_SEARCH_LIMIT)
         .execute(),
         db,
@@ -2844,7 +2714,7 @@ async def search_all(db: Any, q: str) -> Dict[str, Any]:
     posts_result = await execute_with_reconnect(
         lambda d: d.table("blog_posts")
         .select("id,slug,title,category,is_published,created_at")
-        .or_(_or_ilike(("title", "excerpt"), term))
+        .or_(any_contains(("title", "excerpt"), q))
         .limit(_SEARCH_LIMIT)
         .execute(),
         db,
@@ -2853,7 +2723,7 @@ async def search_all(db: Any, q: str) -> Dict[str, Any]:
     tickets_result = await execute_with_reconnect(
         lambda d: d.table("support_tickets")
         .select("id,subject,category,status,created_at")
-        .or_(_or_ilike(("subject", "description"), term))
+        .or_(any_contains(("subject", "description"), q))
         .limit(_SEARCH_LIMIT)
         .execute(),
         db,
@@ -2862,7 +2732,7 @@ async def search_all(db: Any, q: str) -> Dict[str, Any]:
     codes_result = await execute_with_reconnect(
         lambda d: d.table("promo_codes")
         .select("id,code,plan_type,active,used_count,expires_at,created_at")
-        .ilike("code", term)
+        .ilike("code", contains_pattern(q))
         .limit(_SEARCH_LIMIT)
         .execute(),
         db,
@@ -2960,7 +2830,13 @@ async def storage_temp_inventory(db: Any) -> Dict[str, Any]:
 
 
 async def storage_temp_cleanup(db: Any) -> Dict[str, Any]:
-    """Delete temp objects up to TEMP_DELETE_MAX_OBJECTS; returns stats."""
+    """Delete old, unreferenced temp objects, up to TEMP_DELETE_MAX_OBJECTS.
+
+    ``remaining`` counts only what another call would delete. Files that are kept
+    on purpose are not in it, so an operator who repeats the call comes to an end.
+    For the same reason ``truncated`` ("call again") is true only when files were
+    deleted: a call that deleted nothing would find the same files again.
+    """
     from app.services.storage_service import StorageService
 
     if not _object_storage_configured():
@@ -2968,21 +2844,23 @@ async def storage_temp_cleanup(db: Any) -> Dict[str, Any]:
             message="Object storage is not configured for this deployment",
         )
     inventory = await StorageService.list_temp_objects(max_pages=TEMP_SCAN_MAX_PAGES)
-    keys = [item["key"] for item in inventory["items"]][:TEMP_DELETE_MAX_OBJECTS]
-    if not keys:
-        return {
-            "deleted": 0,
-            "bytes_freed": 0,
-            "remaining": inventory["count"],
-            "truncated": False,
-        }
-    deleted = await StorageService.delete_temp_objects(keys)
-    size_by_key = {item["key"]: int(item.get("size") or 0) for item in inventory["items"]}
-    bytes_freed = sum(size_by_key.get(key, 0) for key in keys)
-    remaining = max(0, inventory["count"] - len(keys))
+    items = {item["key"]: item for item in inventory["items"]}
+    removable: List[str] = []
+    if items:
+        references = await asyncio.to_thread(read_storage_references, db)
+        removable = removable_keys(
+            {key: item.get("last_modified") for key, item in items.items()},
+            references,
+            now=utcnow(),
+        )
+    keys = removable[:TEMP_DELETE_MAX_OBJECTS]
+    deleted = await StorageService.delete_temp_objects(keys) if keys else []
+    remaining = len(removable) - len(keys)
     return {
-        "deleted": deleted,
-        "bytes_freed": bytes_freed,
+        "deleted": len(deleted),
+        "failed": len(keys) - len(deleted),
+        "bytes_freed": sum(int(items[key].get("size") or 0) for key in deleted),
         "remaining": remaining,
-        "truncated": remaining > 0 or inventory["truncated"],
+        "truncated": bool(deleted) and (remaining > 0 or inventory["truncated"]),
+        "scan_truncated": inventory["truncated"],
     }

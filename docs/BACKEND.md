@@ -48,7 +48,7 @@ Forbidden: services/models/core importing `app.api`. See `scripts/check_architec
 Services not named in their own sections: `social_auth_service.py`,
 `social_oauth_service.py`, `social_scraper_service.py`, `social_url_service.py`
 (social import), `token_refresh_service.py` (OAuth token refresh),
-`job_persistence.py` (durable job mirror rows), `extraction_cache_service.py`
+`in_memory_job_service.py` (lifecycle shared by batch and photoshoot jobs), `job_persistence.py` (durable job mirror rows), `extraction_cache_service.py`
 (extraction result cache), `outfit_service.py` (outfit lifecycle, incl. the
 reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
 `astrology_service.py`.
@@ -72,9 +72,9 @@ reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
   one connection and that race cannot happen; the 15 s read timeout stops a
   stalled request from pinning a worker for two minutes. `rebuild_service_client`
   closes the superseded **service** transport and coalesces rebuilds within 2 s
-  (a failure wave used to stampede `create_client`); the anon singleton is reset
-  but its pool is left open, because anon auth calls are not retried and closing
-  under them would turn a recoverable blip into a sign-in 500. A **pool timeout**
+  (a failure wave used to stampede `create_client`); the auth pool is dropped too
+  but closed only after in-flight calls drain, because auth calls are not retried
+  and closing under them would turn a recoverable blip into a sign-in 500. A **pool timeout**
   retries on the same client, since a busy pool is not a dead pool. Write
   contract: anything wrapped
   in `execute_with_reconnect` must be read-only, an upsert-on-PK (client-minted
@@ -112,7 +112,7 @@ reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
   — `DELETE /{outfit_id}`, `/{outfit_id}/items/{item_id}`,
   `/{outfit_id}/images/{image_id}`; reconnected 2026-08-07), `get_subscription`
   (also the shared choke point behind `/subscription`, `/referral/*`,
-  `/users/dashboard`), usage check/increment + `reserve/release_ai_usage`,
+  `/users/dashboard`), usage check/increment,
   AI settings, `/users/me` + `/settings` + `/preferences`, referral service,
   and object-storage uploads via the S3 backend (2026-08-01 + 2026-08-03 incidents).
 - **Null in a partial update** (`sent_fields` in `app/models/common.py`): a null
@@ -123,7 +123,10 @@ reconnect-protected delete), `feedback_service.py`, `promo_service.py`,
   or preference goes back to its default. Send `[]` to clear item tags. Reads
   replace a stored NULL with the default of the read model; a required field has
   none and stays NULL (`fill_nulls`).
-- `get_service_client()` for elevated route work; `get_client()` for some auth flows.
+- `get_service_client()` for elevated route work. `get_auth_client()` (dependency
+  `get_anon_db`) builds a **new** publishable-key client for each auth request,
+  because the SDK keeps the signed-in session on the client object; only the httpx
+  pool is shared. Never sign a user in on a client that outlives the request.
 - Migrations: `backend/db/supabase/migrations/` (baseline `001_full_schema.sql`).
 - Generated overview: `docs/generated/db-schema.md`.
 - Model notes: `docs/references/data-models.md`.
@@ -151,7 +154,7 @@ required by the `/ready` schema check only when `ENABLE_GAMIFICATION=true`
 File storage is a **private S3-compatible bucket** — Railway Bucket (since the 2026-08-04 migration) or Cloudflare R2 (2026-08-05 egress RCA; R2 egress is $0). The S3 layer is provider-agnostic; moving providers is an env repoint + object copy, no storage code change. The DB (Postgres) + Auth stay on Supabase; only file storage changes.
 
 - **S3 backend** — `app/services/object_storage.py` implements `S3StorageBackend`, a thin `aioboto3` wrapper (upload / download / copy / delete / delete_many / presigned GET / list_keys / close). `get_storage_backend()` returns a process-wide lazy singleton; `close_storage_backend()` releases it at shutdown. The constructor accepts explicit endpoint/region/keys/bucket overrides — used by `storage_inventory.py`'s `--endpoint/--bucket` flags to inspect a bucket other than the configured one (e.g. the old bucket after a provider cutover).
-- **Service layer** — `app/services/storage_service.py` keeps its existing public method signatures and return shapes so callers change as little as possible; internals now talk to `S3StorageBackend`. `_build_key(user_id, category, ext)` replaces the old filename generator.
+- **Service layer** — `app/services/storage_service.py` keeps its existing public method signatures and return shapes so callers change as little as possible; internals now talk to `S3StorageBackend`. `mint_key(user_id, category, ext)` (`app/core/storage_keys.py`) replaces the old filename generator.
 - **Key layout** — `{user_id}/{category}/{uuid4hex}.{ext}` (no timestamps). Categories: `items`, `outfits`, `avatars`, `sources`, `feedback`. Temporary previews and user-saved renders live in shared **top-level folders** — `tmp/{user_id}/{source}/...` (photoshoot / batch / social-import review previews) and `generated/{user_id}/{image_type}/...` (try-on / outfit / product renders — `save_to_storage` defaults to **true** since 2026-08-09, so generation responses are URL-first and the multi-MB inline `image_base64` only appears as a storage-failure fallback) — so every preview in the bucket shares ONE common prefix and the whole folder can be listed or cleared in a single pass (`scripts/cleanup_temp_assets.py`). Extensions derive from sniffed bytes (`EXTENSION_BY_MIME`). `promote_temp_image_to_item` moves `tmp/...` → `items/...` via an S3 server-side copy. The serving allowlist (`app/api/v1/images.py`, `infra/images-worker/worker.js`) accepts both the top-level form and the legacy per-user form (`{user_id}/tmp|generated/...`) until `scripts/migrate_temp_keys_layout.py` has converted every old key.
 - **Accepted upload formats** — `SUPPORTED_UPLOAD_MIME_TYPES` (`app/utils/image_processing.py`) and `ALLOWED_IMAGE_EXTENSIONS` (`app/services/storage_service.py`) gate every upload: JPEG, PNG, WebP, GIF, AVIF, plus HEIC/HEIF, BMP, TIFF. Every stored image is normalized by `StorageService._normalize_upload_bytes` (run on the bounded image executor after `_validate_image`) to the **storage compression profile**: HEIC/HEIF/BMP/TIFF are transcoded to WebP (browsers cannot render them), and everything is downscaled to `STORAGE_MAX_EDGE` (2048px) and re-encoded as WebP at `STORAGE_QUALITY` (82) whenever that is strictly smaller than the input (keep-smaller — an already-optimized WebP or small PNG passes through byte-identical). Animated GIFs pass through untouched. Alpha survives (WebP), so background-removed cutouts stay transparent. The key/content-type are minted from the sniffed final bytes, so converted objects carry `.webp` / `image/webp`. Nothing downstream consumes more than 2048px (AI references are capped at 1568px before leaving the app), so this is lossless at display sizes while cutting stored bytes ~3-4x.
 - **Thumbnails** — every canonical upload (items/outfits/avatars/sources/feedback) writes a deterministic `{storage_path}_thumb.webp` sibling (downscaled to `THUMB_MAX_EDGE` and re-encoded as WebP at `THUMB_QUALITY` 75 — `THUMB_EXTENSION = ".webp"` / `image/webp`; transparency survives, and the key extension, stored bytes and Content-Type always agree). Promote, delete, delete-multiple and account deletion (`resolve_owned_storage_paths`) all handle thumbs; the inventory script treats `_thumb` keys as referenced. `generate_thumbnails.py` backfills the legacy corpus.
@@ -162,9 +165,9 @@ File storage is a **private S3-compatible bucket** — Railway Bucket (since the
   - `OBJECT_STORAGE_ENDPOINT`, `OBJECT_STORAGE_REGION`, `OBJECT_STORAGE_ACCESS_KEY_ID`, `OBJECT_STORAGE_SECRET_ACCESS_KEY`, `OBJECT_STORAGE_BUCKET` — the only storage variables the backend reads (no provider-specific aliases).
   - `IMAGE_SERVING_MODE` (`presigned` default | `worker`), `IMAGE_CDN_BASE_URL` (Worker custom domain), `THUMBNAIL_SERVING` (`false` default; emit `thumbnail_url` → `_thumb` keys).
 - **Migration tooling** (see `docs/exec-plans/completed/2026-08-04-railway-bucket-migration-contract.md` and `docs/exec-plans/active/2026-08-05-railway-egress-rca.md` for the live execution logs; the one-time Supabase→Railway→R2 copy scripts have been removed — storage is on R2):
-  - `backend/scripts/storage_inventory.py` — orphan / missing report against the active bucket (dry-run by default; `--delete` to remove orphans). Thumb-aware: `_thumb` siblings of referenced keys are never orphans. **Part of the weekly storage routine**. Do not pass `--delete` to this script yet. The avatar repair ran on 2026-11-21. It left 54 unreferenced avatar objects (52 legacy originals and thumbnails, and 2 older files). Until TD-146 closes, a delete run would remove them after the 2h grace. After the owner reviews the remaining orphans, run `--delete` (2h grace protects in-flight uploads) alongside `cleanup_temp_assets.py --delete`, so DB-unreferenced objects (replaced avatars, deleted-item leftovers, failed uploads) are removed the same week they appear — measured at 192MB / 296 objects before the leak fixes.
+  - `backend/scripts/storage_inventory.py` — orphan / missing report against the active bucket (dry-run by default; `--delete` to remove orphans). Thumb-aware: `_thumb` siblings of referenced keys are never orphans. **Part of the weekly storage routine**. Do not pass `--delete` to this script yet. The avatar repair ran on 2026-11-21. It left 54 unreferenced avatar objects (52 legacy originals and thumbnails, and 2 older files). Until TD-146 closes, a delete run would remove them after the grace window. After the owner reviews the remaining orphans, run `--delete` (24h grace protects in-flight uploads) alongside `cleanup_temp_assets.py --delete`, so DB-unreferenced objects (replaced avatars, deleted-item leftovers, failed uploads) are removed the same week they appear — measured at 192MB / 296 objects before the leak fixes.
   - `backend/scripts/repair_avatar_links.py` (one-time, TD-146). Repairs legacy `users.avatar_url` links. Dry-run by default. `--apply` copies only when the target is missing, updates each row with a compare-and-set, and never deletes a bucket object. It writes a key-only JSONL audit (`AUDIT_FILE`). Applied 2026-11-21 (122 rows). Run it again only after a fresh dry run.
-  - `backend/scripts/cleanup_temp_assets.py` — **manual weekly cleanup** of the `tmp/` folder (dry-run default; `--delete` to delete; optional `--source` / `--min-age-hours`; JSONL audit). Temp previews are never DB-referenced and become unreachable once their 1h presigned URL expires, so this script is the only thing that removes them.
+  - `backend/scripts/cleanup_temp_assets.py` — **manual weekly cleanup** of the `tmp/` folder (dry-run default; `--delete` to delete; optional `--source` / `--min-age-hours`; JSONL audit). Nothing schedules it. **What may go** is one rule, `app/services/storage_cleanup.py`, shared by this script, `storage_inventory.py --delete` and the admin storage page (`DELETE /api/v1/admin/ops/storage/temp`): the object is older than 24 h (`--min-age-hours`) and no database row refers to it. References always win, also with `--min-age-hours 0`: a social import keeps its generated images under `tmp/` until the user has reviewed them, and extraction and photoshoot job rows point at theirs. A reference is found by the file name, so a key in an old layout, a signed URL, an article or a JSON text also keeps its object. An unknown age or a failed table read deletes nothing. No job or import row is ever deleted, so **the images of finished jobs are kept for good**; only files without a row go, until the owner sets a retention period. `REFERENCE_COLUMNS` lists every column that can hold a key; a test fails when a migration adds one that is not listed. The admin response's `remaining` counts only what another call would delete and `truncated` says whether to call again; `scan_truncated` means that the bucket holds more objects than one call looks at, and `failed` counts deletes the provider refused.
   - `backend/scripts/migrate_temp_keys_layout.py` — **optional** one-time rewrite of legacy per-user preview keys (`{user}/tmp/...`, `{user}/generated/...`) to the top-level folders (dry-run default; `--apply` to execute; server-side copy-then-delete; idempotent). Legacy keys fail by design (2026-09-01 decision), so this script does not restore serving for them. Its target layout (top-level `tmp/` and `generated/`) is not the current `users/{user}/tmp|generated/` layout that `storage_keys.py` mints and parses. Do not run `--apply` until the script writes the current layout.
   - `backend/scripts/generate_thumbnails.py` — backfill `_thumb` siblings for existing canonical keys (dry-run default; `--apply`), resumable via age/audit.
   - `backend/scripts/recompress_assets.py` — one-time backfill of the pre-compression corpus: downloads each canonical/`generated` object, re-encodes to the WebP q82 @ 2048px profile (keep-smaller), overwrites the SAME key in place, and regenerates/backfills the `_thumb` sibling (dry-run default; `--apply`; JSONL audit; resume-safe). Keys are unchanged, so no DB row or client-held URL goes stale.
@@ -242,8 +245,8 @@ trust boundary** — the UI's permission gating is cosmetic.
   explorer +
   per-entity history), `search`, `settings` (read-only deployment info).
   Blog admin writes stay in `blog.py` (`/api/v1/blog/admin/posts`, …) guarded
-  by its local `verify_admin` — now a thin wrapper over the shared role
-  resolution; the admin app's content feature is the UI for them.
+  by the shared `content.write` permission; the admin app's content feature is
+  the UI for them.
 - **Dashboards aggregates are SQL RPCs, not PostgREST selects** — this
   project's PostgREST has select-side aggregates disabled
   (`db-aggregates-enabled = false`) and the legacy bare-`count` select
@@ -401,7 +404,7 @@ Server-generated prose that is *not* model output — weather `notes`, astrology
 recommendation `reasons`, photoshoot use-case `description`s — is still English and still
 returned to the client. Moving it into the client's own locale files is the fix; do not add a
 second translation system here. The complete list, with the Flutter file that renders each one,
-is `store/i18n/backend-strings.json` (46 strings: 22 prose, 12 label, 9 template, 3 `freetext`).
+is `store/i18n/backend-strings.json` (45 strings: 22 prose, 12 label, 8 template, 3 `freetext`).
 **Rule: any new user-visible English literal added to a response payload gets a row in that
 inventory in the same change.** `freetext` entries are model output (`image_description`,
 `person_label`, item `description`) and cannot be ARB entries at all; the inventory says what the
@@ -500,12 +503,12 @@ Synchronous helpers still exist for one-offs (`POST /ai/extract-items`, `POST /a
 
 #### Batch concurrency caps
 
-The pipeline enforces two **process-wide** `asyncio.Semaphore` ceilings (singletons in `app/core/concurrency.py`, shared across all concurrent jobs on the worker and the outfit-variation fan-out in `image_generation_agent`):
+The pipeline enforces two **process-wide** `asyncio.Semaphore` ceilings (singletons in `app/core/concurrency.py`, shared across all concurrent jobs on the worker):
 
 | Env var | Default | Caps |
 |---------|---------|------|
 | `AI_EXTRACTION_CONCURRENCY` | 30 | concurrent per-image vision extraction calls |
-| `AI_GENERATION_CONCURRENCY` | 30 | concurrent per-item product-image generations (also gates `generate_variations`) |
+| `AI_GENERATION_CONCURRENCY` | 30 | concurrent per-item product-image generations |
 | `AI_IMAGE_PROVIDER_CONCURRENCY` | 15 | concurrent image requests in flight at the shared gateway, nested INSIDE `AI_GENERATION_CONCURRENCY` |
 
 Each matte adds ~110ms of GIL-held C work per generated image, run via `asyncio.to_thread` so it never sits on the event loop serving the SSE stream (a full-resolution flood fill would have been ~562ms and, at 30-wide, ~17s of serialized CPU).
@@ -532,7 +535,7 @@ No provider we use can return an alpha channel (`_generate_image_via_images_api`
 | Path | Matted? |
 |------|---------|
 | `generate_product_image` | yes, and **cropped** to the item plus a ~3% transparent pad (`crop=True`) |
-| `generate_outfit` flat-lay branch (incl. `generate_flat_lay`, `include_model=False`) | yes, full-frame (outfit tiles use `object-cover`; a tight flat-lay would lose its top and bottom) |
+| `generate_outfit` flat-lay branch (`include_model=False`) | yes, full-frame (outfit tiles use `object-cover`; a tight flat-lay would lose its top and bottom) |
 | `generate_outfit` avatar branch, generic-model branch, `generate_try_on` | **no** — a threshold matte cannot cut hair, and the guards do not catch it (a full-body figure lands ~0.70–0.80 transparent, under `MAX_TRANSPARENT_FRACTION`) |
 
 - Crop rule (`CROP_*` constants): bbox of alpha ≥ 8, grown by `max(8px, 3% of the long edge)`, clamped to the frame. Tiles show the item instead of a 1024px empty field, so clients render cutouts `object-contain` / `BoxFit.contain` and never `cover`. With `crop=True`, already-transparent input is cropped the same way (`cropped`) or left alone when already tight (`skipped_no_background`), so a re-run is a no-op.
@@ -581,7 +584,7 @@ Subscription-aware AI limits live in `app.services.rate_limit` (`rate_limited_op
 
 ### Quota reservation migrations (hosted Supabase)
 
-AI admission is enforced by atomic DB RPCs, not read-then-write counters: `reserve_ai_usage` / `release_ai_usage` for the daily AI quotas (`AISettingsService.reserve_usage`), `reserve_usage` for the monthly subscription quotas (`SubscriptionService.increment_usage`), and `reserve_daily_photoshoot_usage` for photoshoot. All three live in migrations **022** (`backend/db/supabase/migrations/022_wave_b_hardening.sql`), **024** (`024_atomic_daily_quota_reservations.sql`), and **026** (`026_harden_rpc_privileges.sql`, which revokes them from browser roles and grants to `service_role`). If the hosted DB is missing them, PostgREST answers every `rpc()` with `PGRST202` and admission fails closed.
+AI admission is enforced by atomic DB RPCs, not read-then-write counters: `reserve_ai_usage` / `release_ai_usage` for the daily AI quotas (`AISettingsService.reserve_usage`), `reserve_usage` for the monthly subscription quotas (`SubscriptionService.increment_usage`), and `reserve_daily_photoshoot_usage` for photoshoot. All three live in migrations **022** (`backend/db/supabase/migrations/022_wave_b_hardening.sql`), **024** (`024_atomic_daily_quota_reservations.sql`), and **026** (`026_harden_rpc_privileges.sql`, which revokes them from browser roles and grants to `service_role`). If the hosted DB is missing them, PostgREST answers every `rpc()` with `PGRST202` and admission fails closed. Neither `reserve_ai_usage` nor `release_ai_usage` is retried after a connection error, because the first call may have committed. The read path (`get_user_settings`) resets a stale day only while `last_reset_date` still holds the value it read, and creates a missing row with DO NOTHING, so it cannot erase a concurrent reservation. `users.custom_daily_quota` drives both enforcement and the usage screen (`_effective_daily_limits`).
 
 That failure mode hit production on 2026-07-31: every `POST /api/v1/ai/batch-extract-multipart` returned 500 ("Failed to reserve AI usage") and related quota paths 503 because the migrations had never been applied to the hosted project. The services now log the actionable detail — which function is missing and which migrations create it (via `is_pgrst202_missing_rpc` / `missing_rpc_log_hint` in `app/utils/db.py`) — and return a **friendly** 503 (`AI_SERVICE_ERROR`) to the client; raw DB/RPC text is never sent to users (regression-tested in `backend/tests/test_wave_b_hardening.py`). Apply the migrations in order on the hosted DB whenever the backend is deployed past a124226 (verify-before-apply checklist in `docs/exec-plans/active/2026-08-01-batch-quota-rpc-outage-fix.md`).
 
@@ -602,7 +605,7 @@ Afterwards, `SELECT count(*) FROM photoshoot_jobs WHERE status = 'complete';` mu
 Three billing rails share one `subscriptions` row, identified by `billing_provider` (`stripe` | `apple` | `google`):
 
 - **Web** (`frontend/`): Stripe Checkout — `POST /api/v1/subscription/checkout`, portal, `cancel`, webhook (`/webhook`). Rails: `stripe_*` columns.
-- **iOS** (`flutter/`): Apple In-App Purchase. The app buys via StoreKit and calls `POST /api/v1/subscription/iap/transaction` with the StoreKit transaction ID; the backend verifies it with the App Store Server API (ES256 JWT signed with the App Store Connect API key) before granting entitlement. Renewals/expirations/refunds arrive as App Store Server Notifications V2 at `POST /api/v1/subscription/apple/notifications` (JWS verified against the Apple Root CA - G3 chain; `apple_iap_events` dedupes by `notificationId`). Rail columns: `apple_original_transaction_id`.
+- **iOS** (`flutter/`): Apple In-App Purchase. The app buys via StoreKit and calls `POST /api/v1/subscription/iap/transaction` with the StoreKit transaction ID; the backend verifies it with the App Store Server API (ES256 JWT signed with the App Store Connect API key) before granting entitlement. Renewals/expirations/refunds arrive as App Store Server Notifications V2 at `POST /api/v1/subscription/apple/notifications` (JWS verified against the Apple Root CA - G3 chain; `apple_iap_events` dedupes by `notificationUUID`). Rail columns: `apple_original_transaction_id`.
 - **Android** (`flutter/`): Play Billing. The app calls the same `/iap/transaction` with the Play purchase token; the backend verifies via the Play Developer API v3 (service-account JWT → OAuth token) and acknowledges the purchase. Play Real-time Developer Notifications arrive at `POST /api/v1/subscription/google/notifications` (Pub/Sub push, OIDC bearer verified against `GOOGLE_RTDN_AUDIENCE`; `google_rtdn_events` dedupes by `messageId`). Rail columns: `google_purchase_token`, `google_order_id`.
 
 Rules:
@@ -610,9 +613,16 @@ Rules:
 - A purchase is only ever granted from provider-verified data (transaction lookup / JWS-verified webhook), never from the client payload alone; the client-reported `product_id` is cross-checked against the verified transaction.
 - `GET /api/v1/subscription/plans` returns `store_products` (per-variant product IDs per store) plus the display plans; product IDs are never hardcoded in the apps.
 - Rails are exclusive: store sync clears the other rails' identity columns, and Stripe checkout/cancel fail closed on store-billed rows (a store-billed account must not be steered to Stripe — App Store Guideline 3.1.1).
+- Stripe SDK objects are converted to plain dicts once, where they arrive (`stripe_dict` in `app/utils/stripe_payload.py`): since stripe-python 15 they are not dicts and have no `.get()`. SDK calls use the API version pinned by the SDK; webhook payloads use the version set on the endpoint, so the readers there accept `current_period_*` on the subscription or its item, and `invoice.subscription` or `invoice.parent.subscription_details.subscription`.
+- Webhook ledgers hand out a lease (`processing_started_at`). Finishing an event filters on that lease, so a slow worker cannot overwrite the status of the one that took over. A duplicate that arrives while a lease is live is acknowledged with 200.
 - Webhook handlers return 500 on processing failure so the store retries; signature failures are acknowledged without processing.
 - `cancel_at_period_end` comes only from a notification's `signedRenewalInfo`; a payload without it means *unknown* (`None`) and leaves the stored flag alone, so Restore Purchases cannot un-cancel a subscription.
-- Store snapshots are ordered by purchase recency (`current_period_start`), not period end — an upgrade legitimately shortens the period (Plus yearly → Pro monthly). The period-end rule still applies when purchase dates are equal or unknown, which is the normal case on Google (`startTimeMillis` is constant across renewals).
+- A Stripe event only names the subscription that changed. `SubscriptionService.refresh_stripe_subscription` retrieves it and writes its current state, so late, repeated or reordered events cannot restore an old plan. If Stripe cannot be read, the event fails with 500 and Stripe retries it. The API key therefore needs read access to subscriptions, including listing them.
+- A subscription that is over (`canceled`, `incomplete_expired`) leaves the row, and the customer's best other subscription takes its place in the same write: paid before unpaid, then Pro before Plus, then the later period end. While the row holds one Stripe subscription, another replaces it only if it ranks higher (paid, then unpaid, then over); the tier does not count here. A live store plan is never overwritten; a running referral, promo or banked-credit trial gives way only to a paid subscription. Stripe's own trial ends with the subscription. A grant always ends later than that, so a `trial_end` up to the subscription's own is Stripe's. If Stripe ends or shortens its own trial early and no event stored the new date before the subscription became unpaid or was canceled, the row looks like a grant and keeps the plan until the old `trial_end`.
+- Stripe and store syncs write the row only if its `updated_at` is still the one they read (`_write_row`); otherwise they read and decide again, and after five attempts fail with 500 so that the event is sent again. Every other writer of `subscriptions` (SQL function, script, service) must therefore set `updated_at`; no trigger does it. A Stripe sync reads the row before it reads Stripe, so of two events handled by two workers the older state cannot be written last. This does not hold for Google notifications and `/iap/transaction`: they read the store before the row, so an older answer of the store can still be written last if it passes the ordering below.
+- Store snapshots can be old, so `_stale_store_snapshot_reason` decides. They are ordered by period start, not end, because an upgrade can shorten the period (Plus yearly → Pro monthly). The end decides between snapshots with one start, the normal case on Google (`startTimeMillis` is constant across renewals). A paid snapshot replaces a trial or an unpaid row of another purchase; an unpaid one leaves a live plan or trial alone.
+- A store refund or expiration applies only while the row holds that purchase, and not for an earlier period or over a running trial. Its period start stays on the row: a late Apple notification of the same transaction cannot restore the plan, except `REFUND_REVERSED`. If a trial was granted after the refund, its start replaced that marker; the refund then shows as an empty `billing_product_id` next to the purchase's ID, and notifications for periods that began before the trial are ignored. Four limits remain without a column for the refund itself: a refund that arrives while a trial runs is not recorded, so a late renewal of that purchase still replaces the trial; a promo code redeemed after the refund clears the purchase's ID, so a late renewal replaces that trial too; and a purchase renewed after the refund but before the trial, whose notification arrives after it, is ignored until the app registers it or until its next renewal, which for a yearly plan can be a year away; and a refund that arrives before its purchase was ever recorded is ignored, so a late notification of that purchase still grants the plan until its period ends.
+- Banked referral months are not spent within 7 days after the period of a held, uncanceled subscription ended. Its renewal may still be on the way and would replace the trial the months turn into.
 - Sandbox transactions are accepted on a production backend by design (App Review runs in Sandbox) and logged with their `environment`; they are never rejected.
 - Env: `APPLE_ISSUER_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY` / `APPLE_ENV`, `GOOGLE_SERVICE_ACCOUNT_JSON` / `GOOGLE_RTDN_AUDIENCE` (see `backend/.env.example`). The eight `APPLE_*_PRODUCT_ID` / `GOOGLE_*_PRODUCT_ID` settings default to the real store identifiers and normally need no env var; an override outside the bundle/package namespace is flagged by the startup config health check. Requires migration `030_mobile_iap.sql` (columns + webhook ledgers). Sandbox procedure: `docs/store/ios-sandbox-testing-runbook.md`.
 
@@ -670,7 +680,10 @@ Paid gifts use Stripe Checkout `mode=payment`. Fulfillment verifies the
 authenticated owner, reserved session, one line item, quantity, configured
 Price ID, amount, and USD currency. The shared Stripe webhook ledger makes
 Checkout completion, asynchronous success/failure, expiry, refunds, and final
-dispute outcomes repeat safe. Paid value cannot be voided through the admin
+dispute outcomes repeat safe. Refund and dispute events may arrive in any order:
+a full refund or lost dispute is final, a partial refund applies only when its
+cumulative amount grows, and `charge.dispute.created` uses the dispute's current
+status read from Stripe. Paid value cannot be voided through the admin
 API. Pillow renders deterministic 1080x1350 portrait and 1200x630 social
 PNGs. Neither artwork variant contains a claim credential. Artwork layout 3
 uses a separate storage namespace and response URL. It adds an occasion

@@ -121,6 +121,26 @@ def test_audit_list_date_range_filter(client):
     assert body["items"][0]["id"] == "a1"
 
 
+@pytest.mark.parametrize(
+    ("to", "expected"),
+    [
+        ("2026-08-06", 1),  # what the date picker sends: the whole UTC day
+        ("2026-08-06T23:00:00Z", 1),
+        ("2026-08-06T00:00:00", 0),  # an explicit midnight stays midnight
+        ("2026-08-05", 0),
+        ("1786060800", 1),  # Unix seconds for 2026-08-07T00:00Z, also ten characters
+    ],
+)
+def test_audit_to_date_includes_the_whole_day(client, to, expected):
+    event = {**EVENT_1, "created_at": "2026-08-06T23:00:00+00:00"}
+    db = FakeDB(rows={"audit_events": [event]})
+
+    response = _call(client, "GET", f"/api/v1/admin/audit?from=2026-08-01&to={to}", db=db)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == expected
+
+
 def test_entity_audit_history(client):
     db = FakeDB(rows={"audit_events": [EVENT_1, EVENT_2]})
     response = _call(client, "GET", "/api/v1/admin/audit/entity/user/user-1", db=db)

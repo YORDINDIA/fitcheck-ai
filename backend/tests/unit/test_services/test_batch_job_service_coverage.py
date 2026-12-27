@@ -19,6 +19,7 @@ import pytest
 
 from app.core.exceptions import AIServiceError, RateLimitError
 from app.services import batch_job_service as bjs
+from app.services import in_memory_job_service
 from app.services.batch_job_service import (
     BatchJob,
     BatchJobService,
@@ -290,10 +291,9 @@ async def test_create_job_persistence_aiservice_error_propagates():
 
 @pytest.mark.asyncio
 async def test_release_helpers_missing_jobs_are_noops():
-    await BatchJobService.release_image_payloads("ghost")
+    await BatchJobService.release_inputs("ghost")
     await BatchJobService.release_single_image_payload("ghost", "img-1")
-    await BatchJobService.release_generated_payloads("ghost")
-    await BatchJobService.clear_event_history("ghost")
+    await BatchJobService.release_payloads("ghost")
 
 
 @pytest.mark.asyncio
@@ -384,12 +384,15 @@ async def test_cancel_job_happy_path():
 
 
 @pytest.mark.asyncio
-async def test_cancel_job_transition_lost_returns_false():
+async def test_cancel_job_unwritable_transition_still_cancels():
+    """The write failed without another writer having ended the job: the user's
+    cancel takes effect here and the row is written by a later flush."""
     job = await _make_job()
     job.persistence_db = Mock()
     with patch.object(bjs._store, "transition", AsyncMock(return_value=False)):
-        assert await BatchJobService.cancel_job(job.job_id, "u1") is False
-    assert job.status == BatchJobStatus.PENDING
+        assert await BatchJobService.cancel_job(job.job_id, "u1") is True
+    assert job.status == BatchJobStatus.CANCELLED
+    assert job.persistence_dirty is True
 
 
 @pytest.mark.asyncio
@@ -489,12 +492,13 @@ async def test_update_status_guards():
 
 
 @pytest.mark.asyncio
-async def test_update_status_terminal_transition_lost():
+async def test_update_status_unwritable_terminal_transition_ends_the_job():
     job = await _make_job()
     job.persistence_db = Mock()
     with patch.object(bjs._store, "transition", AsyncMock(return_value=False)):
         await BatchJobService.update_status(job.job_id, BatchJobStatus.COMPLETED)
-    assert job.status == BatchJobStatus.PENDING
+    assert job.status == BatchJobStatus.COMPLETED
+    assert job.persistence_dirty is True
 
 
 @pytest.mark.asyncio
@@ -627,7 +631,9 @@ async def test_set_error_branches():
     lost.persistence_db = Mock()
     with patch.object(bjs._store, "transition", AsyncMock(return_value=False)):
         await BatchJobService.set_error(lost.job_id, "lost cas")
-    assert lost.status == BatchJobStatus.PENDING
+    assert lost.status == BatchJobStatus.FAILED
+    assert lost.error_message == "lost cas"
+    assert lost.persistence_dirty is True
 
 
 # ---------------------------------------------------------------------------
@@ -655,7 +661,7 @@ async def test_broadcast_drops_slow_subscriber_and_removes_it():
 async def test_broadcast_handles_dropped_queue_already_unsubscribed():
     job = await _make_job()
     foreign = asyncio.Queue()
-    with patch("app.services.batch_job_service.fanout", return_value=[foreign]):
+    with patch("app.services.in_memory_job_service.fanout", return_value=[foreign]):
         await BatchJobService.broadcast_event(job.job_id, "x", {})
     assert foreign not in job.subscribers
 
@@ -672,42 +678,28 @@ async def test_broadcast_dropped_slow_subscriber_after_job_eviction():
         BatchJobService._jobs.pop(job.job_id, None)
         return [queue]
 
-    with patch("app.services.batch_job_service.fanout", evict_and_drop):
+    with patch("app.services.in_memory_job_service.fanout", evict_and_drop):
         await BatchJobService.broadcast_event(job.job_id, "x", {})
 
 
 @pytest.mark.asyncio
-async def test_add_subscriber_missing_job_returns_false():
-    assert await BatchJobService.add_subscriber("ghost", asyncio.Queue()) is False
+async def test_add_subscriber_missing_job_returns_none():
+    assert await BatchJobService.add_subscriber("ghost", asyncio.Queue()) is None
 
 
 @pytest.mark.asyncio
-async def test_add_subscriber_replay_respects_last_event_id_and_queue_full():
+async def test_add_subscriber_returns_the_events_after_last_event_id():
     job = await _make_job()
     for i in range(6):
         await BatchJobService.broadcast_event(job.job_id, "e", {"i": i})
     queue = asyncio.Queue(maxsize=2)
-    queue.put_nowait(("a", 1))
-    queue.put_nowait(("b", 1))
 
-    assert await BatchJobService.add_subscriber(job.job_id, queue, last_event_id=3) is True
+    history = await BatchJobService.add_subscriber(job.job_id, queue, last_event_id=3)
 
+    assert [event["id"] for event in history] == [4, 5, 6]
     assert queue in job.subscribers
-    # The replay tail could not be admitted: the queue was already full.
-    assert queue.qsize() == 2
-
-
-@pytest.mark.asyncio
-async def test_add_subscriber_replay_generic_error_is_caught():
-    class _BrokenQueue(asyncio.Queue):
-        def put_nowait(self, item):
-            raise RuntimeError("boom")
-
-    job = await _make_job()
-    await BatchJobService.broadcast_event(job.job_id, "e", {"x": 1})
-    await BatchJobService.broadcast_event(job.job_id, "e", {"x": 2})
-
-    assert await BatchJobService.add_subscriber(job.job_id, _BrokenQueue()) is True
+    # History never takes room in the bounded live queue.
+    assert queue.empty()
 
 
 @pytest.mark.asyncio
@@ -739,7 +731,7 @@ async def test_get_job_status_present_and_missing():
 @pytest.mark.asyncio
 async def test_cleanup_loop_runs_and_survives_errors(monkeypatch):
     BatchJobService._cleanup_task = None
-    monkeypatch.setattr(bjs, "_CLEANUP_INTERVAL_S", 0.001)
+    monkeypatch.setattr(in_memory_job_service, "CLEANUP_INTERVAL_S", 0.001)
     calls = []
 
     async def fake_cleanup():
@@ -903,6 +895,7 @@ class _RpcRecorder:
 
     def __init__(self):
         self.rpc_calls = []
+        self.table = Mock()  # every row write succeeds
 
     def rpc(self, name, params=None):
         self.rpc_calls.append((name, params or {}))

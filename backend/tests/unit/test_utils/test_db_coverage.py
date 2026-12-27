@@ -23,7 +23,7 @@ def test_escape_ilike_literal_escapes_wildcards_and_backslashes():
     # The three Postgres LIKE metacharacters are backslash-escaped.
     assert escape_ilike_literal("50% off_") == "50\\% off\\_"
     assert escape_ilike_literal("a\\b") == "a\\\\b"
-    # Everything else passes through untouched (after safe_search_term).
+    # Everything else passes through untouched.
     assert escape_ilike_literal("plain search") == "plain search"
     assert escape_ilike_literal("") == ""
     # The escaped string contains no bare wildcards: it can be safely wrapped

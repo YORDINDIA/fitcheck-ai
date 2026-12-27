@@ -11,11 +11,13 @@ collaborators; AI providers are async fakes injected through
 """
 
 import asyncio
+import copy
 import json
 from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+import httpx
 import pytest
 
 from app.agents.prompt_fidelity import IDENTITY_LOCK
@@ -26,6 +28,7 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.logging_config import JsonFormatter
+from app.db.connection import SupabaseDB
 from app.models.photoshoot import (
     GeneratedImage,
     ImageGenerationFailure,
@@ -44,6 +47,7 @@ from app.services.photoshoot_service import (
 )
 from app.services.subscription_service import SubscriptionService
 from app.utils.datetime_util import utc_today, utcnow
+from tests.utils.fake_db import FakeBuilder, FakeDB, FakeResult
 
 
 # 1x1 transparent PNG, base64 — provider payloads are validated (strict
@@ -286,52 +290,124 @@ async def test_get_usage_computes_remaining_without_reset(fake_db):
     assert fake_db.updates == []
 
 
+class _UsageDB(FakeDB):
+    """One user's monthly usage row; ``after_read`` runs once after a select."""
+
+    def __init__(self, used, last_reset):
+        super().__init__(
+            rows={
+                "subscription_usage": [
+                    {
+                        "user_id": "u1",
+                        "period_start": SubscriptionService._get_current_period_start().isoformat(),
+                        "daily_photoshoot_images": used,
+                        "last_photoshoot_reset": last_reset,
+                    }
+                ]
+            }
+        )
+        self.after_read = None
+        self.rpc_errors = []
+
+    @property
+    def row(self):
+        return self.rows["subscription_usage"][0]
+
+    def table(self, name):
+        db = self
+
+        class _Builder(FakeBuilder):
+            def execute(self):
+                result = super().execute()
+                if self._mode is None and result is not None:
+                    result = FakeResult(copy.deepcopy(result.data), result.count)
+                    race, db.after_read = db.after_read, None
+                    if race:
+                        race()
+                return result
+
+        return _Builder(self, name)
+
+    def _execute_rpc(self, name, params):
+        if self.rpc_errors:
+            raise self.rpc_errors.pop(0)
+        if name == "release_daily_photoshoot_usage":
+            self.row["daily_photoshoot_images"] -= params["p_count"]
+        elif name == "reserve_daily_photoshoot_usage":
+            self.row["daily_photoshoot_images"] += params["p_count"]
+        else:
+            raise RuntimeError(f"{name} is not deployed")
+        return FakeResult(data=True)
+
+
+@pytest.fixture
+def free_plan(monkeypatch):
+    monkeypatch.setattr(
+        SubscriptionService,
+        "get_subscription",
+        AsyncMock(return_value=SimpleNamespace(plan_type=PlanType.FREE)),
+    )
+    monkeypatch.setattr(SubscriptionService, "get_or_create_usage_record", AsyncMock())
+
+
 @pytest.mark.asyncio
-async def test_get_usage_resets_stale_string_last_reset(fake_db):
-    with (
-        patch.object(
-            SubscriptionService,
-            "get_subscription",
-            new=AsyncMock(return_value=SimpleNamespace(plan_type=PlanType.FREE)),
-        ),
-        patch.object(
-            PhotoshootService,
-            "get_or_create_daily_usage",
-            new=AsyncMock(
-                return_value={
-                    "daily_photoshoot_images": 7,
-                    "last_photoshoot_reset": "2000-01-01",
-                }
-            ),
-        ),
+@pytest.mark.parametrize("last_reset", ["2000-01-01", date(2000, 1, 1)])
+async def test_get_usage_resets_a_stale_day(free_plan, last_reset):
+    db = _UsageDB(7, str(last_reset))
+    with patch.object(
+        PhotoshootService, "get_or_create_daily_usage", new=AsyncMock(return_value={**db.row, "last_photoshoot_reset": last_reset})
     ):
-        usage = await PhotoshootService.get_usage("u1", fake_db)
+        usage = await PhotoshootService.get_usage("u1", db)
 
     assert usage.used_today == 0
-    assert fake_db.updates == [("subscription_usage", {"daily_photoshoot_images": 0, "last_photoshoot_reset": utc_today().isoformat()})]
+    assert db.row["daily_photoshoot_images"] == 0
+    assert db.row["last_photoshoot_reset"] == utc_today().isoformat()
 
 
 @pytest.mark.asyncio
-async def test_get_usage_resets_stale_date_last_reset(fake_db):
-    with (
-        patch.object(
-            SubscriptionService,
-            "get_subscription",
-            new=AsyncMock(return_value=SimpleNamespace(plan_type=PlanType.FREE)),
-        ),
-        patch.object(
-            PhotoshootService,
-            "get_or_create_daily_usage",
-            new=AsyncMock(
-                return_value={
-                    "daily_photoshoot_images": 7,
-                    "last_photoshoot_reset": date(2000, 1, 1),
-                }
-            ),
-        ),
-    ):
-        usage = await PhotoshootService.get_usage("u1", fake_db)
-    assert usage.used_today == 0
+async def test_daily_reset_keeps_a_reservation_made_after_the_read(free_plan):
+    """reserve_daily_photoshoot_usage resets the row itself."""
+    db = _UsageDB(7, "2000-01-01")
+    db.after_read = lambda: db.row.update(
+        daily_photoshoot_images=2, last_photoshoot_reset=utc_today().isoformat()
+    )
+
+    usage = await PhotoshootService.get_usage("u1", db)
+
+    assert usage.used_today == 2
+    assert db.row["daily_photoshoot_images"] == 2
+
+
+CLOSED = "Cannot send a request, as the client has been closed."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, left", [(RuntimeError(CLOSED), 3), (httpx.ReadError("lost"), 5)])
+async def test_refund_is_sent_again_only_when_it_never_left(monkeypatch, error, left):
+    db = _UsageDB(5, utc_today().isoformat())
+    monkeypatch.setattr(SupabaseDB, "rebuild_service_client", staticmethod(lambda stale=None: db))
+    db.rpc_errors = [error]
+
+    await PhotoshootService.release_daily_usage("u1", 2, db)
+
+    assert db.row["daily_photoshoot_images"] == left
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, reserved", [(RuntimeError(CLOSED), True), (httpx.ReadError("lost"), False)])
+async def test_reservation_is_sent_again_only_when_it_never_left(free_plan, monkeypatch, error, reserved):
+    db = _UsageDB(0, utc_today().isoformat())
+    monkeypatch.setattr(SupabaseDB, "rebuild_service_client", staticmethod(lambda stale=None: db))
+    monkeypatch.setattr(PhotoshootService, "get_or_create_daily_usage", AsyncMock(return_value=db.row))
+    db.rpc_errors = [error]
+
+    if reserved:
+        assert (await PhotoshootService.reserve_daily_usage("u1", 2, db))[0] is True
+    else:
+        with pytest.raises(DatabaseError):
+            await PhotoshootService.reserve_daily_usage("u1", 2, db)
+
+    assert db.row["daily_photoshoot_images"] == (2 if reserved else 0)
 
 
 @pytest.mark.asyncio
@@ -521,28 +597,6 @@ async def test_release_daily_usage_tolerates_rpc_failure():
     db.rpc.return_value.execute.side_effect = RuntimeError("rpc boom")
     # Best-effort by contract: the failure is logged, never raised.
     await PhotoshootService.release_daily_usage("u1", 2, db)
-
-
-@pytest.mark.asyncio
-async def test_increment_usage_raises_rate_limit_when_not_reserved():
-    with patch.object(
-        PhotoshootService,
-        "reserve_daily_usage",
-        new=AsyncMock(return_value=(False, _usage())),
-    ):
-        with pytest.raises(RateLimitError, match="Daily photoshoot limit exceeded"):
-            await PhotoshootService.increment_usage("u1", 3, Mock())
-
-
-@pytest.mark.asyncio
-async def test_increment_usage_wraps_reservation_failure():
-    with patch.object(
-        PhotoshootService,
-        "reserve_daily_usage",
-        new=AsyncMock(side_effect=DatabaseError("reserve down")),
-    ):
-        with pytest.raises(DatabaseError):
-            await PhotoshootService.increment_usage("u1", 3, Mock())
 
 
 # --------------------------------------------------------------------------- #
@@ -1624,7 +1678,7 @@ async def test_generate_images_streaming_demo_batches_success():
 
         assert job.generated_count == 2
         assert ai.closed is True
-        history = await PhotoshootJobService.get_event_history(job.job_id)
+        history = job.event_history
         assert len([e for e in history if e["type"] == "image_complete"]) == 2
         assert len([e for e in history if e["type"] == "batch_started"]) == 2
     finally:
@@ -1688,7 +1742,7 @@ async def test_generate_images_streaming_no_image_response_marks_failed():
 
         assert job.failed_count == 1
         assert 0 in job.failed_indices
-        history = await PhotoshootJobService.get_event_history(job.job_id)
+        history = job.event_history
         assert len([e for e in history if e["type"] == "image_failed"]) == 1
     finally:
         await _cleanup_job(job.job_id)
@@ -1717,7 +1771,7 @@ async def test_generate_single_image_persists_durable_url():
         upload.assert_awaited_once()
         assert upload.await_args.kwargs["source"] == "photoshoot"
         assert upload.await_args.kwargs["user_id"] == "u1"
-        history = await PhotoshootJobService.get_event_history(job.job_id)
+        history = job.event_history
         complete = [e for e in history if e["type"] == "image_complete"]
         assert complete[0]["data"]["image_url"] == "https://cdn.example/x.png"
     finally:

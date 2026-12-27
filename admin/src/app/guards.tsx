@@ -1,19 +1,25 @@
 import { useEffect, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Navigate, useLocation } from 'react-router-dom'
 
 import { ForbiddenPage } from '@/app/pages/ForbiddenPage'
 import { usePermission } from '@/shared/hooks/usePermission'
 import { useSessionStore } from '@/shared/stores/sessionStore'
+import { Button } from '@/shared/ui/button'
+import { ErrorState } from '@/shared/ui/ErrorState'
 import { PageLoader } from '@/shared/ui/PageLoader'
 
 /**
  * Auth route guard (spec §4): bootstraps the session on first mount, shows a
  * skeleton while loading, redirects anon users to /login with a returnTo
- * param, and renders the app shell for authenticated admins.
+ * param, and renders the app shell for authenticated admins. When the check
+ * itself fails (backend down), the session is kept and the user can retry.
  */
 export function RouteGuard({ children }: { children: React.ReactNode }) {
   const status = useSessionStore((state) => state.status)
+  const correlationId = useSessionStore((state) => state.error?.correlationId)
   const location = useLocation()
+  const { t } = useTranslation('errors')
 
   useEffect(() => {
     if (status === 'loading') {
@@ -22,6 +28,24 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
   }, [status])
 
   if (status === 'loading') return <PageLoader />
+
+  if (status === 'unavailable') {
+    return (
+      <main className="flex min-h-dvh items-center justify-center px-4 py-12">
+        <ErrorState
+          title={t('sessionUnavailable.title')}
+          message={t('sessionUnavailable.message')}
+          {...(correlationId ? { correlationId } : {})}
+          onRetry={() => useSessionStore.setState({ status: 'loading' })}
+          action={
+            <Button variant="ghost" onClick={() => useSessionStore.getState().logout()}>
+              {t('sessionUnavailable.signInAgain')}
+            </Button>
+          }
+        />
+      </main>
+    )
+  }
 
   if (status === 'anon') {
     const returnTo = encodeURIComponent(location.pathname + location.search)

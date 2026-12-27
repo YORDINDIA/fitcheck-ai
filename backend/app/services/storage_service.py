@@ -53,6 +53,7 @@ from app.services.object_storage import (
     get_storage_backend,
     close_storage_backend,
 )
+from app.services.social_import_job_store import SocialImportJobStore
 
 logger = get_context_logger(__name__)
 
@@ -82,6 +83,8 @@ ALLOWED_IMAGE_EXTENSIONS = {
     # HEIC/TIFF); see _TRANSCODE_TO_WEBP_MIMES and _normalize_upload_bytes.
     '.heic', '.heif', '.bmp', '.tif', '.tiff',
 }
+# Hosted PostgREST returns at most this many rows per response.
+_ITEMS_PAGE_SIZE = 1000
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 
 # MIME types that are accepted at upload but NEVER stored as-is: they decode in
@@ -151,9 +154,9 @@ def _with_thumb_siblings(storage_paths: Iterable[str]) -> List[str]:
     """Return ``storage_paths`` in order, each followed by its ``_thumb`` sibling.
 
     Every path that leaves this service for a delete or a cleanup sweep must carry
-    its derived thumbnail, or the `_thumb` object orphans in the bucket (thumbs are
-    never DB-referenced, so nothing else will ever find it again). Shared by the
-    batch-delete and account-deletion paths so the two cannot drift.
+    its derived thumbnail, or the `_thumb` object orphans in the bucket (rows store
+    the key of the image, not of its thumbnail). Shared by the batch-delete and
+    account-deletion paths so the two cannot drift.
 
     Falsy paths are dropped and the result is deduped. Membership is tested against
     a set, not the output list: a heavy account carries thousands of paths and
@@ -731,7 +734,7 @@ class StorageService:
             Number of successfully deleted images
 
         Raises:
-            StorageServiceError: If deletion fails
+            StorageServiceError: If any object could not be deleted; the others are
         """
         if not storage_paths:
             return 0
@@ -740,7 +743,11 @@ class StorageService:
 
         try:
             backend = get_storage_backend()
-            return await backend.delete_many(expanded)
+            deleted = await backend.delete_many(expanded)
+            if len(deleted) < len(expanded):
+                # Account deletion must stop then, before the owner is gone.
+                raise RuntimeError(f"{len(expanded) - len(deleted)} of {len(expanded)} objects were not deleted")
+            return len(deleted)
 
         except Exception as e:
             logger.error(
@@ -762,6 +769,52 @@ class StorageService:
         return [key for key in keys if is_owned_storage_key(key, user_id)]
 
     @staticmethod
+    async def sources_no_item_uses(
+        db, user_id: str, paths: List[str], *, ignoring_item_ids: Iterable[str] = ()
+    ) -> List[str]:
+        """Those of ``paths`` that no item of the user has as its source photo.
+
+        Items cut from one photo share its file, so only the ``items`` table
+        can tell that a file is free. Raises when it cannot be read: the caller
+        must then keep the files.
+        """
+        if not paths:
+            return []
+        ignored = set(ignoring_item_ids)
+        used = set()
+        last_id = None
+        while True:
+
+            def read_page(d, after=last_id):
+                # By id, not by offset: an item deleted meanwhile would shift
+                # the pages and hide another one.
+                query = (
+                    d.table("items")
+                    .select("id,source_image_storage_path")
+                    .eq("user_id", user_id)
+                    .not_.is_("source_image_storage_path", "null")
+                )
+                if after is not None:
+                    query = query.gt("id", after)
+                return query.order("id").limit(_ITEMS_PAGE_SIZE).execute()
+
+            rows = (
+                await execute_with_reconnect(
+                    read_page,
+                    db,
+                    extra={"operation": "sources_no_item_uses", "user_id": user_id},
+                )
+            ).data or []
+            used.update(
+                key_from_path(row["source_image_storage_path"])
+                for row in rows
+                if str(row["id"]) not in ignored
+            )
+            if len(rows) < _ITEMS_PAGE_SIZE:
+                return [path for path in paths if key_from_path(path) not in used]
+            last_id = rows[-1]["id"]
+
+    @staticmethod
     async def resolve_owned_storage_paths(
         db,
         user_id: str,
@@ -776,7 +829,9 @@ class StorageService:
         resolved under ``user_id`` first, then child ``storage_path`` rows are
         collected under those ids. Pass ``item_ids``/``outfit_ids`` to scope to
         a subset (deletes); omit BOTH to include everything a user owns
-        (account deletion). Naming one kind selects nothing of the other.
+        (account deletion). Naming one kind selects nothing of the other, and a
+        source photo that an item outside ``item_ids`` or an unfinished social
+        import still uses is left out.
 
         Returns ``{"item_ids": [...], "outfit_ids": [...], "storage_paths": [...]}``.
         ``storage_paths`` includes the derived ``_thumb`` siblings so account
@@ -791,6 +846,7 @@ class StorageService:
         owned_item_ids: List[str] = []
         owned_outfit_ids: List[str] = []
         storage_paths: List[str] = []
+        source_paths: List[str] = []
 
         # Sentinel DBs used by tests/direct callers have no query surface;
         # skip resolution entirely rather than failing on an invalid client.
@@ -865,7 +921,7 @@ class StorageService:
                         continue
                     reduced = key_from_path(str(raw))
                     if reduced and is_owned_storage_key(reduced, user_id):
-                        storage_paths.append(reduced)
+                        source_paths.append(reduced)
             else:
                 owned_outfit_ids.extend(owned_ids)
                 child_table, fk_column = "outfit_images", "outfit_id"
@@ -906,6 +962,29 @@ class StorageService:
                     reduced = key_from_path(str(raw))
                     if reduced and is_owned_storage_key(reduced, user_id):
                         storage_paths.append(reduced)
+
+        if item_ids is not None and source_paths:
+            try:
+                # Imports first: an approval inserts its items before it takes
+                # the photo off this list, so one of the two reads sees it.
+                needed = {
+                    key_from_path(path)
+                    for path in await SocialImportJobStore.list_needed_sources(
+                        db, user_id=user_id
+                    )
+                }
+                source_paths = [path for path in source_paths if path not in needed]
+                source_paths = await StorageService.sources_no_item_uses(
+                    db, user_id, source_paths, ignoring_item_ids=owned_item_ids
+                )
+            except Exception as e:
+                logger.warning(
+                    "Cannot tell which source photos are still in use; keeping them",
+                    user_id=user_id,
+                    error=str(e),
+                )
+                source_paths = []
+        storage_paths.extend(dict.fromkeys(source_paths))
 
         return {
             "item_ids": owned_item_ids,
@@ -1576,8 +1655,10 @@ class StorageService:
     # Admin ops: temp-object inventory + cleanup (bounded scan)
     #
     # Temp previews live under the shared top-level ``tmp/`` folder
-    # (``tmp/{user_id}/{source}/...``, see upload_temp_generated_image) — they
-    # are never DB-referenced, so the only way to find them is a bucket scan.
+    # (``tmp/{user_id}/{source}/...``, see upload_temp_generated_image). Rows
+    # name some of them until the user has reviewed them (social_import_items,
+    # extraction_jobs, photoshoot_jobs); abandoned ones only a bucket scan finds.
+    # Being listed here does not mean that an object is unused.
     # ``scan_keys`` bounds the scan by page count so an admin call cannot walk
     # an unbounded bucket.
     # =========================================================================
@@ -1605,7 +1686,7 @@ class StorageService:
             }
         """
         backend = get_storage_backend()
-        objects = await backend.scan_keys(prefix="", max_pages=max_pages)
+        objects, truncated = await backend.scan_keys(prefix="", max_pages=max_pages)
         temp = [
             o
             for o in objects
@@ -1623,17 +1704,14 @@ class StorageService:
             "oldest": oldest,
             "newest": newest,
             "items": temp,
-            "truncated": len(objects) >= max_pages * 1000,
+            "truncated": truncated,
         }
 
     @staticmethod
-    async def delete_temp_objects(keys: List[str]) -> int:
-        """Delete temp objects by key; returns the number deleted (best-effort).
+    async def delete_temp_objects(keys: List[str]) -> List[str]:
+        """Delete temp objects by key; returns the keys deleted (best-effort).
 
         The caller applies the per-call safety cap (see
         ``admin_service.TEMP_DELETE_MAX_OBJECTS``); this method just deletes.
         """
-        if not keys:
-            return 0
-        backend = get_storage_backend()
-        return await backend.delete_many(keys)
+        return await get_storage_backend().delete_many(keys)

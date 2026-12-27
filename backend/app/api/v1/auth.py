@@ -4,7 +4,6 @@ Handles user registration, login, logout, token refresh, and password reset.
 """
 
 import asyncio
-import hashlib
 import random
 from typing import Optional, Dict, Any
 
@@ -28,7 +27,7 @@ from app.core.exceptions import (
 from app.core.ip_rate_limit import auth_rate_limited_operation
 from app.utils.db import execute_with_reconnect, run_sync_with_reconnect
 from app.utils.datetime_util import utcnow_iso
-from app.services import auth_service
+from app.services import auth_service, token_refresh_service
 from app.services.referral_service import ReferralService
 from app.services.profile_fields import profile_fields_from_metadata
 from app.models.subscription import RedeemReferralResponse
@@ -189,30 +188,6 @@ class ConfirmResetRequest(BaseModel):
         return v
 
 
-class AuthResponse(BaseModel):
-    """Authentication response with tokens and user data."""
-    access_token: str
-    refresh_token: str
-    user: Dict[str, Any]
-
-
-class UserResponse(BaseModel):
-    """User data response."""
-    id: str
-    email: str
-    full_name: Optional[str] = None
-    avatar_url: Optional[str] = None
-    created_at: Optional[str] = None
-    last_login_at: Optional[str] = None
-    is_active: bool = True
-    email_verified: bool = False
-
-
-class MessageResponse(BaseModel):
-    """Generic message response."""
-    message: str
-
-
 class OAuthSyncRequest(BaseModel):
     """Optional metadata from OAuth provider for profile sync."""
     full_name: Optional[str] = Field(None, max_length=255)
@@ -239,14 +214,14 @@ async def register(
     """
     async with auth_rate_limited_operation(http_request, "register"):
         try:
-            _require_schema(db)
+            await asyncio.to_thread(_require_schema, db)
 
             # Create user via Supabase Auth
             # Normalize email to lowercase to prevent case-sensitivity login
             # mismatches regardless of Supabase project settings.
             normalized_email = register_request.email.lower()
             try:
-                auth_response = anon_db.auth.sign_up({
+                auth_response = await asyncio.to_thread(anon_db.auth.sign_up, {
                     "email": normalized_email,
                     "password": register_request.password,
                     "options": {
@@ -408,7 +383,7 @@ async def register(
                     "avatar_url": None,
                     "gender": None,
                     "is_active": True,
-                    "email_verified": False,
+                    "email_verified": email_verified,
                     "created_at": profile_payload.get("created_at"),
                 },
                 "access_token": session.access_token if session else "",
@@ -457,13 +432,13 @@ async def login(
     """
     async with auth_rate_limited_operation(http_request, "login"):
         try:
-            _require_schema(db)
+            await asyncio.to_thread(_require_schema, db)
 
             # Authenticate with Supabase Auth
             # Normalize email to lowercase so case never causes login failures.
             normalized_email = login_request.email.lower()
             try:
-                auth_response = anon_db.auth.sign_in_with_password({
+                auth_response = await asyncio.to_thread(anon_db.auth.sign_in_with_password, {
                     "email": normalized_email,
                     "password": login_request.password
                 })
@@ -617,9 +592,8 @@ async def _revoke_supabase_session(access_token: str) -> None:
 
     Supabase's logout endpoint invalidates the session (and therefore its
     refresh token) for the Bearer access token. This is the only way a
-    stateless backend — whose anon client holds no stored session — can
-    revoke the refresh token; ``anon_db.auth.sign_out()`` alone is a no-op
-    on such a client.
+    stateless backend, which keeps no Supabase session between requests, can
+    revoke the refresh token.
     """
     async with httpx.AsyncClient(timeout=10) as client:
         await client.post(
@@ -635,24 +609,18 @@ async def _revoke_supabase_session(access_token: str) -> None:
 async def logout(
     request: Optional[LogoutRequest] = None,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    anon_db: Client = Depends(get_anon_db),
 ):
     """
     Logout user by invalidating the session.
 
     With a Bearer access token, POSTs to Supabase /auth/v1/logout so the
-    session's refresh token is revoked server-side. Without one, falls back
-    to the legacy best-effort sign_out() on the anon client. Always
-    best-effort: a failure is logged and 204 is still returned — the client
-    discards its tokens regardless.
+    session's refresh token is revoked server-side. Without one there is
+    nothing to revoke. Always best-effort: a failure is logged and 204 is
+    still returned — the client discards its tokens regardless.
     """
     try:
-        access_token = credentials.credentials if credentials else None
-        if access_token:
-            await _revoke_supabase_session(access_token)
-        else:
-            # Legacy best-effort path for callers that send no token.
-            anon_db.auth.sign_out()
+        if credentials:
+            await _revoke_supabase_session(credentials.credentials)
     except Exception as e:
         logger.warning("Logout error (best-effort)", error=str(e))
         # Best-effort: client should still discard tokens.
@@ -673,45 +641,21 @@ async def refresh_token(
 
     Uses deduplication to prevent "Invalid Refresh Token: Already Used" errors
     when multiple concurrent requests arrive with the same refresh token.
+
+    401 means the token was rejected: sign in again. 503 means there was no
+    verdict: keep the session and try again later.
     """
-    try:
-        refresh_token = request.refresh_token
+    if not request.refresh_token:
+        raise ValidationError("refresh_token is required", details={"field": "refresh_token"})
 
-        if not refresh_token:
-            raise ValidationError("refresh_token is required", details={"field": "refresh_token"})
-
-        # Refresh session with deduplication (prevents race conditions)
-        from app.services.token_refresh_service import refresh_token_with_deduplication
-
-        response_data = await refresh_token_with_deduplication(
-            supabase_client=anon_db,
-            refresh_token=refresh_token,
-        )
-
-        return {
-            "data": response_data,
-            "message": "OK",
-        }
-
-    except FitCheckException:
-        raise
-    except Exception as e:
-        raw = request.refresh_token or ""
-        token_hash = hashlib.sha256(raw.encode()).hexdigest()[:16] if raw else "empty"
-        lowered = str(e).lower()
-        if "expired" in lowered:
-            reason = "expired"
-        elif "already used" in lowered or "rotated" in lowered:
-            reason = "reused"
-        else:
-            reason = "supabase_down"
-        logger.error(
-            "Token refresh failed",
-            token_hash=token_hash,
-            reason=reason,
-            error=str(e)[:300],
-        )
-        raise AuthenticationError("Failed to refresh token", error_code="AUTH_REFRESH_FAILED")
+    response_data = await token_refresh_service.refresh_token_with_deduplication(
+        supabase_client=anon_db,
+        refresh_token=request.refresh_token,
+    )
+    return {
+        "data": response_data,
+        "message": "OK",
+    }
 
 
 @router.post("/reset-password", response_model=dict)
@@ -729,10 +673,11 @@ async def reset_password(
         try:
             # In a real implementation, you would configure Supabase to send emails
             # This is a placeholder that shows the flow
-            anon_db.auth.reset_password_for_email(
+            await asyncio.to_thread(
+                anon_db.auth.reset_password_for_email,
                 reset_request.email,
                 {
-                    "redirectUrl": f"{settings.FRONTEND_URL.rstrip('/')}/auth/reset-password"
+                    "redirect_to": f"{settings.FRONTEND_URL.rstrip('/')}/auth/reset-password"
                 }
             )
             logger.info("Password reset email requested", email=reset_request.email)
@@ -759,29 +704,29 @@ async def confirm_reset_password(
     try:
         if request.access_token and request.refresh_token:
             # Set a temporary session from the recovery link.
-            anon_db.auth.set_session(request.access_token, request.refresh_token)
+            recovery = await asyncio.to_thread(
+                anon_db.auth.set_session, request.access_token, request.refresh_token
+            )
         elif request.token:
             # OTP-based verification (if using token-based recovery flows)
-            anon_db.auth.verify_otp({"token": request.token, "type": "recovery"})
+            recovery = await asyncio.to_thread(
+                anon_db.auth.verify_otp, {"token": request.token, "type": "recovery"}
+            )
         else:
             raise ValidationError(
                 "Missing recovery session. Provide access_token + refresh_token from the reset link.",
                 details={"required_fields": ["access_token", "refresh_token"]}
             )
 
-        anon_db.auth.update_user({"password": request.new_password})
+        await asyncio.to_thread(anon_db.auth.update_user, {"password": request.new_password})
         # A password change must invalidate EVERY session the user holds, not
-        # just the recovery one (A1-15). The anon client has no stored
-        # session, so the legacy sign_out() is a no-op; the service-role
-        # admin API revokes the user's session globally using the recovery
-        # access token. Best-effort: the reset itself already succeeded.
+        # just the recovery one (A1-15). The token comes from the session
+        # Supabase returned, because an expired link was refreshed above.
+        # Best-effort: the reset itself already succeeded.
         try:
-            client = SupabaseDB.get_service_client()
-            if request.access_token:
-                client.auth.admin.sign_out(jwt=request.access_token, scope="global")
-            else:
-                # OTP variant has no user JWT; fall back to the legacy call.
-                anon_db.auth.sign_out()
+            await asyncio.to_thread(
+                anon_db.auth.admin.sign_out, jwt=recovery.session.access_token, scope="global"
+            )
         except Exception:
             logger.warning(
                 "Could not revoke sessions after password reset (best-effort)",
@@ -819,7 +764,7 @@ async def oauth_sync(
     user_email = token_data.email
 
     try:
-        _require_schema(db)
+        await asyncio.to_thread(_require_schema, db)
 
         # Check if user profile already exists
         existing = await auth_service.fetch_user_row_for_sync_lookup(db, user_id)
@@ -830,7 +775,7 @@ async def oauth_sync(
             user_metadata = {}
             try:
                 client = SupabaseDB.get_service_client()
-                auth_user = client.auth.admin.get_user_by_id(user_id)
+                auth_user = await asyncio.to_thread(client.auth.admin.get_user_by_id, user_id)
                 if auth_user and auth_user.user:
                     user_metadata = auth_user.user.user_metadata or {}
                     # Use email from auth if not in token

@@ -1,6 +1,11 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
+
+import '../../../core/utils/changed_fields.dart';
+import '../../../core/utils/server_timestamp.dart';
+import '../../../domain/constants/use_cases.dart';
 import '../../../domain/enums/category.dart';
 import '../../../domain/enums/condition.dart';
+import 'extraction_events.dart';
 
 // ignore_for_file: invalid_annotation_target
 // `@JsonKey` on freezed constructor params is the idiomatic, supported usage
@@ -31,9 +36,9 @@ abstract class ItemModel with _$ItemModel {
     @JsonKey(name: 'occasion_tags') List<String>? occasionTags,
     @JsonKey(name: 'item_images') List<ItemImage>? itemImages,
     @JsonKey(name: 'worn_count') @Default(0) int wornCount,
-    @JsonKey(name: 'last_worn_at') DateTime? lastWornAt,
-    @JsonKey(name: 'created_at') DateTime? createdAt,
-    @JsonKey(name: 'updated_at') DateTime? updatedAt,
+    @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,
+    @JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,
+    @JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt,
   }) = _ItemModel;
 
   factory ItemModel.fromJson(Map<String, dynamic> json) =>
@@ -97,29 +102,37 @@ abstract class CreateItemRequest with _$CreateItemRequest {
       _$CreateItemRequestFromJson(json);
 }
 
-/// Update item request model
-@freezed
-abstract class UpdateItemRequest with _$UpdateItemRequest {
-  const factory UpdateItemRequest({
-    String? name,
-    String? description,
-    Category? category,
-    List<String>? colors,
-    String? brand,
-    String? size,
-    String? material,
-    String? pattern,
-    Condition? condition,
-    double? price,
-    DateTime? purchaseDate,
-    String? location,
-    List<String>? tags,
-    @JsonKey(name: 'occasion_tags') List<String>? occasionTags,
-  }) = _UpdateItemRequest;
-
-  factory UpdateItemRequest.fromJson(Map<String, dynamic> json) =>
-      _$UpdateItemRequestFromJson(json);
-}
+/// The fields of an item its edit form shows, as `PUT /items/{id}` names them.
+/// Null (or an empty list) clears a field. Build one from the item and one from
+/// the form, and send their `changedFields`.
+Map<String, Object?> itemEditFields({
+  required String name,
+  required String? description,
+  required Category category,
+  required Iterable<String>? colors,
+  required String? brand,
+  required String? size,
+  required String? material,
+  required String? pattern,
+  required Condition condition,
+  required double? price,
+  required String? location,
+  required Iterable<String>? occasionTags,
+}) => {
+  'name': name.trim(),
+  'notes': textOrNull(description),
+  'category': category.value,
+  // The server stores both lists in this form.
+  'colors': UseCases.normalizeList(colors),
+  'brand': textOrNull(brand),
+  'size': textOrNull(size),
+  'material': textOrNull(material),
+  'pattern': textOrNull(pattern),
+  'condition': condition.value,
+  'price': price,
+  'purchase_location': textOrNull(location),
+  'occasion_tags': UseCases.normalizeList(occasionTags),
+};
 
 /// Items list response model
 @freezed
@@ -134,37 +147,6 @@ abstract class ItemsListResponse with _$ItemsListResponse {
 
   factory ItemsListResponse.fromJson(Map<String, dynamic> json) =>
       _$ItemsListResponseFromJson(json);
-}
-
-/// Extracted item from AI model
-@freezed
-abstract class ExtractedItem with _$ExtractedItem {
-  const factory ExtractedItem({
-    required String name,
-    required Category category,
-    List<String>? colors,
-    String? material,
-    String? pattern,
-    String? description,
-    @JsonKey(name: 'bounding_box') Map<String, dynamic>? boundingBox,
-  }) = _ExtractedItem;
-
-  factory ExtractedItem.fromJson(Map<String, dynamic> json) =>
-      _$ExtractedItemFromJson(json);
-}
-
-/// Bounding box for detected items in an image
-@freezed
-abstract class BoundingBox with _$BoundingBox {
-  const factory BoundingBox({
-    required double x,
-    required double y,
-    required double width,
-    required double height,
-  }) = _BoundingBox;
-
-  factory BoundingBox.fromJson(Map<String, dynamic> json) =>
-      _$BoundingBoxFromJson(json);
 }
 
 /// Detected item data from synchronous AI extraction (actual backend format)
@@ -216,99 +198,6 @@ abstract class DetectedItemData with _$DetectedItemData {
   }
 }
 
-/// Synchronous AI extraction response (actual backend format)
-/// Backend returns this immediately from /api/v1/ai/extract-items
-@freezed
-abstract class SyncExtractionResponse with _$SyncExtractionResponse {
-  const factory SyncExtractionResponse({
-    required List<DetectedItemData> items,
-    @JsonKey(name: 'overall_confidence') required double overallConfidence,
-    @JsonKey(name: 'image_description') String? imageDescription,
-    @JsonKey(name: 'item_count') required int itemCount,
-    @JsonKey(name: 'requires_review') @Default(true) bool requiresReview,
-    @JsonKey(name: 'has_profile_reference')
-    @Default(false)
-    bool hasProfileReference,
-    @JsonKey(name: 'profile_match_found')
-    @Default(false)
-    bool profileMatchFound,
-  }) = _SyncExtractionResponse;
-
-  factory SyncExtractionResponse.fromJson(Map<String, dynamic> json) {
-    // Defensive parsing to handle backend inconsistencies
-    final itemsList = json['items'] as List<dynamic>?;
-    final items =
-        itemsList
-            ?.map((e) {
-              if (e is Map<String, dynamic>) {
-                return DetectedItemData.fromJson(e);
-              }
-              return null;
-            })
-            .where((e) => e != null)
-            .cast<DetectedItemData>()
-            .toList() ??
-        [];
-
-    return SyncExtractionResponse(
-      items: items,
-      overallConfidence:
-          (json['overall_confidence'] as num?)?.toDouble() ?? 0.0,
-      imageDescription: json['image_description'] as String?,
-      itemCount: (json['item_count'] as num?)?.toInt() ?? items.length,
-      requiresReview: json['requires_review'] as bool? ?? true,
-      hasProfileReference: json['has_profile_reference'] as bool? ?? false,
-      profileMatchFound: json['profile_match_found'] as bool? ?? false,
-    );
-  }
-}
-
-/// Request to generate a product image for a detected item
-@freezed
-abstract class ProductImageGenerationRequest
-    with _$ProductImageGenerationRequest {
-  const factory ProductImageGenerationRequest({
-    required String itemDescription,
-    required String category,
-    String? subCategory,
-    List<String>? colors,
-    String? material,
-    String? pattern,
-    @Default('white') String background,
-    @Default('front') String viewAngle,
-    @Default(false) bool includeShadows,
-    @Default(false) bool saveToStorage,
-  }) = _ProductImageGenerationRequest;
-
-  factory ProductImageGenerationRequest.fromJson(Map<String, dynamic> json) =>
-      _$ProductImageGenerationRequestFromJson(json);
-}
-
-/// Response from product image generation API
-@freezed
-abstract class ProductImageGenerationResponse
-    with _$ProductImageGenerationResponse {
-  const factory ProductImageGenerationResponse({
-    @JsonKey(name: 'image_base64') required String imageBase64,
-    String? imageUrl,
-    String? storagePath,
-    required String prompt,
-    required String model,
-    required String provider,
-  }) = _ProductImageGenerationResponse;
-
-  factory ProductImageGenerationResponse.fromJson(Map<String, dynamic> json) {
-    return ProductImageGenerationResponse(
-      imageBase64: json['image_base64']?.toString() ?? '',
-      imageUrl: json['image_url']?.toString(),
-      storagePath: json['storage_path']?.toString(),
-      prompt: json['prompt']?.toString() ?? '',
-      model: json['model']?.toString() ?? '',
-      provider: json['provider']?.toString() ?? '',
-    );
-  }
-}
-
 /// Enhanced DetectedItemData with product image generation support
 @freezed
 abstract class DetectedItemDataWithImage with _$DetectedItemDataWithImage {
@@ -344,19 +233,6 @@ abstract class DetectedItemDataWithImage with _$DetectedItemDataWithImage {
   }) = _DetectedItemDataWithImage;
 
   factory DetectedItemDataWithImage.fromJson(Map<String, dynamic> json) {
-    final generatedImageBase64 =
-        json['generated_image_base64']?.toString() ??
-        json['generatedImageBase64']?.toString();
-    final generatedImageUrlRaw =
-        json['generated_image_url']?.toString() ??
-        json['generatedImageUrl']?.toString();
-    final generatedImageUrl =
-        (generatedImageUrlRaw != null && generatedImageUrlRaw.isNotEmpty)
-        ? generatedImageUrlRaw
-        : ((generatedImageBase64 != null && generatedImageBase64.isNotEmpty)
-              ? 'data:image/png;base64,$generatedImageBase64'
-              : null);
-
     return DetectedItemDataWithImage(
       tempId: json['temp_id']?.toString() ?? 'unknown',
       category: json['category']?.toString() ?? 'other',
@@ -383,7 +259,7 @@ abstract class DetectedItemDataWithImage with _$DetectedItemDataWithImage {
                 ? json['includeInWardrobe'] as bool
                 : true),
       status: json['status']?.toString() ?? 'detected',
-      generatedImageUrl: generatedImageUrl,
+      generatedImageUrl: generatedImageSource(json),
       generationError:
           json['generation_error']?.toString() ??
           json['generationError']?.toString(),

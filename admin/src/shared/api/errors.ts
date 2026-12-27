@@ -42,7 +42,14 @@ export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError
 }
 
-export const NETWORK_ERROR_CODE = 'NETWORK_ERROR'
+/**
+ * True when the server refused the session itself. Everything else (network
+ * failure, 5xx, 429) says nothing about the tokens, so they must be kept.
+ */
+export function isSessionRejected(error: ApiError): boolean {
+  return error.status === 401 || error.status === 403
+}
+
 export const PARSE_ERROR_CODE = 'PARSE_ERROR'
 export const PERMISSION_DENIED_CODE = 'PERMISSION_DENIED'
 export const UNAUTHORIZED_CODE = 'AUTH_UNAUTHORIZED'
@@ -65,26 +72,4 @@ export function normalizeError(error: unknown): ApiError {
     code: 'INTERNAL_ERROR',
     message: 'An unexpected error occurred',
   })
-}
-
-/**
- * Map an ApiError to an i18n key. Features use this to turn stable codes into
- * user-facing copy; unknown codes fall back to the generic error key.
- */
-export function apiErrorToI18nKey(error: ApiError, prefix = 'errors'): string {
-  if (error.status === 0) return `${prefix}:network.title`
-  switch (error.code) {
-    case PERMISSION_DENIED_CODE:
-      return `${prefix}:forbidden.title`
-    case UNAUTHORIZED_CODE:
-      return `${prefix}:unauthorized.title`
-    case 'AUTH_INVALID_CREDENTIALS':
-      return 'auth:errors.invalidCredentials'
-    case 'AUTH_EMAIL_NOT_CONFIRMED':
-      return 'auth:errors.emailNotConfirmed'
-    case 'AUTH_TOKEN_EXPIRED':
-      return `${prefix}:sessionExpired`
-    default:
-      return `${prefix}:generic.title`
-  }
 }

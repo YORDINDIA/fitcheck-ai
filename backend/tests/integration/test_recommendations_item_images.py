@@ -9,7 +9,7 @@ import pytest
 
 from app.api.v1.recommendations import (
     MatchRequest,
-    _materialize_item_images,
+    _sign_item_images,
     _prepare_item_for_response,
     match_items,
 )
@@ -161,7 +161,7 @@ async def test_match_items_materializes_presigned_image_urls(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_materialize_item_images_keeps_legacy_rows_unchanged(monkeypatch):
+async def test_sign_item_images_keeps_legacy_rows_unchanged(monkeypatch):
     """Rows without storage_path must keep their stored URL untouched."""
     async def _fail_presign(key):
         pytest.fail(f"must not presign legacy row {key}")
@@ -169,6 +169,6 @@ async def test_materialize_item_images_keeps_legacy_rows_unchanged(monkeypatch):
     monkeypatch.setattr(StorageService, "get_public_url", staticmethod(_fail_presign))
 
     legacy = [{"item_images": [{"image_url": "https://cdn/legacy.jpg", "thumbnail_url": "https://cdn/legacy-t.jpg", "is_primary": True}]}]
-    out = await _materialize_item_images(legacy)
+    out = await _sign_item_images(legacy, "user-a")
     assert out[0]["item_images"][0]["image_url"] == "https://cdn/legacy.jpg"
     assert out[0]["item_images"][0]["thumbnail_url"] == "https://cdn/legacy-t.jpg"

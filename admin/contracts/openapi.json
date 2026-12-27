@@ -1350,9 +1350,31 @@
             "title": "Deleted",
             "type": "integer"
           },
+          "failed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed"
+          },
           "remaining": {
             "title": "Remaining",
             "type": "integer"
+          },
+          "scan_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Truncated"
           },
           "truncated": {
             "default": false,
@@ -2611,6 +2633,57 @@
         "title": "BatchJobStatusResponse",
         "type": "object"
       },
+      "BatchSaveEntry": {
+        "description": "One review piece in a batch save: client temp id + full create body.",
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/ItemCreate"
+          },
+          "temp_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Temp Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "temp_id",
+          "item"
+        ],
+        "title": "BatchSaveEntry",
+        "type": "object"
+      },
+      "BatchSaveRequest": {
+        "description": "Save a whole extraction review in one call.\n\n``job_id`` is telemetry only (lets operators tie a save burst to the\nextraction job that produced it). The 50-entry cap mirrors the\nextraction batch maximum (``MAX_UPLOAD_FILES``).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BatchSaveEntry"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BatchSaveRequest",
+        "type": "object"
+      },
       "BlogPostCreate": {
         "description": "Model for creating a new blog post.",
         "properties": {
@@ -3655,6 +3728,7 @@
           "location": {
             "anyOf": [
               {
+                "maxLength": 500,
                 "type": "string"
               },
               {
@@ -3679,6 +3753,7 @@
             "type": "string"
           },
           "title": {
+            "maxLength": 500,
             "title": "Title",
             "type": "string"
           }
@@ -4179,6 +4254,19 @@
         "title": "GenerateProductImageRequest",
         "type": "object"
       },
+      "GenerationFailureRequest": {
+        "description": "Failure detail reported after a client-side generation run.",
+        "properties": {
+          "error": {
+            "default": "Generation failed",
+            "maxLength": 1000,
+            "title": "Error",
+            "type": "string"
+          }
+        },
+        "title": "GenerationFailureRequest",
+        "type": "object"
+      },
       "GenerationRequest": {
         "description": "Request model for AI outfit image generation.",
         "properties": {
@@ -4517,6 +4605,7 @@
           "source_image_storage_path": {
             "anyOf": [
               {
+                "maxLength": 16384,
                 "type": "string"
               },
               {
@@ -4528,6 +4617,7 @@
           "source_image_url": {
             "anyOf": [
               {
+                "maxLength": 16384,
                 "type": "string"
               },
               {
@@ -4576,7 +4666,7 @@
         "type": "object"
       },
       "ItemImageBase": {
-        "description": "Base model for item images.",
+        "description": "An image a client sends with a new item.",
         "properties": {
           "height": {
             "anyOf": [
@@ -4590,6 +4680,7 @@
             "title": "Height"
           },
           "image_url": {
+            "maxLength": 16384,
             "title": "Image Url",
             "type": "string"
           },
@@ -4601,6 +4692,7 @@
           "storage_path": {
             "anyOf": [
               {
+                "maxLength": 16384,
                 "type": "string"
               },
               {
@@ -4612,6 +4704,7 @@
           "thumbnail_url": {
             "anyOf": [
               {
+                "maxLength": 16384,
                 "type": "string"
               },
               {
@@ -7021,6 +7114,7 @@
           "location": {
             "anyOf": [
               {
+                "maxLength": 500,
                 "type": "string"
               },
               {
@@ -7054,6 +7148,7 @@
           "title": {
             "anyOf": [
               {
+                "maxLength": 500,
                 "type": "string"
               },
               {
@@ -7322,6 +7417,17 @@
             ],
             "title": "Language"
           },
+          "language_explicit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language Explicit"
+          },
           "measurement_units": {
             "anyOf": [
               {
@@ -7366,6 +7472,7 @@
           "avatar_url": {
             "anyOf": [
               {
+                "maxLength": 16384,
                 "type": "string"
               },
               {
@@ -9297,7 +9404,7 @@
     },
     "/api/v1/admin/ops/storage/temp": {
       "delete": {
-        "description": "Delete temp objects up to a per-call safety cap (5,000). Audit logged.\n\nDeletes the oldest-first subset of the found temp keys, capped by\n``TEMP_DELETE_MAX_OBJECTS``; ``truncated`` is true when more temp objects\nremain (call again to continue).",
+        "description": "Delete temp objects up to a per-call safety cap (5,000). Audit logged.\n\nDeletes the oldest-first subset of the found temp keys, capped by\n``TEMP_DELETE_MAX_OBJECTS``. Referenced and recent objects are kept and\nnot counted: ``truncated`` is true when another call can delete more (call\nagain to continue). ``scan_truncated`` is true when the bucket holds more\nobjects than one call looks at. ``failed`` counts objects the storage\nprovider refused to delete.",
         "operationId": "admin_ops_storage_cleanup_api_v1_admin_ops_storage_temp_delete",
         "responses": {
           "200": {
@@ -12686,7 +12793,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Logout user by invalidating the session.\n\nWith a Bearer access token, POSTs to Supabase /auth/v1/logout so the\nsession's refresh token is revoked server-side. Without one, falls back\nto the legacy best-effort sign_out() on the anon client. Always\nbest-effort: a failure is logged and 204 is still returned \u2014 the client\ndiscards its tokens regardless.",
+        "description": "Logout user by invalidating the session.\n\nWith a Bearer access token, POSTs to Supabase /auth/v1/logout so the\nsession's refresh token is revoked server-side. Without one there is\nnothing to revoke. Always best-effort: a failure is logged and 204 is\nstill returned \u2014 the client discards its tokens regardless.",
         "operationId": "logout_api_v1_auth_logout_post",
         "requestBody": {
           "content": {
@@ -12789,7 +12896,7 @@
     },
     "/api/v1/auth/refresh": {
       "post": {
-        "description": "Refresh access token using a refresh token.\n\nReturns new access and refresh tokens.\n\nUses deduplication to prevent \"Invalid Refresh Token: Already Used\" errors\nwhen multiple concurrent requests arrive with the same refresh token.",
+        "description": "Refresh access token using a refresh token.\n\nReturns new access and refresh tokens.\n\nUses deduplication to prevent \"Invalid Refresh Token: Already Used\" errors\nwhen multiple concurrent requests arrive with the same refresh token.\n\n401 means the token was rejected: sign in again. 503 means there was no\nverdict: keep the session and try again later.",
         "operationId": "refresh_token_api_v1_auth_refresh_post",
         "requestBody": {
           "content": {
@@ -14915,6 +15022,82 @@
         ]
       }
     },
+    "/api/v1/i18n/languages": {
+      "get": {
+        "description": "Every language the app and store listing support.",
+        "operationId": "list_languages_api_v1_i18n_languages_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Languages Api V1 I18N Languages Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Languages",
+        "tags": [
+          "Internationalization"
+        ]
+      }
+    },
+    "/api/v1/i18n/resolve": {
+      "get": {
+        "description": "Normalize an arbitrary tag, or report what this request resolved to.\n\nUsed by the client when it needs to know which of its locales the server\nwill actually answer in \u2014 for example, to show \"AI answers in {language}\"\nin the picker. With no `tag` this reports the request's *effective*\nlanguage (the `Content-Language` the response carries), not just the\nheader, so an authenticated caller that saved a choice in settings sees\nthat choice here too.",
+        "operationId": "resolve_language_api_v1_i18n_resolve_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Resolve Language Api V1 I18N Resolve Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Language",
+        "tags": [
+          "Internationalization"
+        ]
+      }
+    },
     "/api/v1/images/presigned": {
       "get": {
         "description": "Return a fresh client-fetchable URL for a caller-owned object.\n\nThe ``storage_path`` must be scoped to the authenticated user (key layout\nprefix ``{user_id}/``). A request for another user's object returns 404 so\nobject existence is never revealed across users.\n\nRouted through ``serve_url``, so the URL matches whatever the list/read paths\nare emitting in the current ``IMAGE_SERVING_MODE``. Minting a presigned URL\nhere regardless would hand clients an uncacheable URL for an object every\nother surface serves from the cacheable Worker origin \u2014 the response name is\nhistorical, the contract is \"a URL you can fetch now\".",
@@ -15271,6 +15454,55 @@
           }
         ],
         "summary": "Batch Delete Items",
+        "tags": [
+          "Items"
+        ]
+      }
+    },
+    "/api/v1/items/batch-from-extraction": {
+      "post": {
+        "description": "Save a whole extraction review in one call.\n\nEach entry carries the client's ``temp_id`` plus a full ``ItemCreate``\nbody \u2014 including ``images`` references to the pipeline's generated\npreviews, which the save core promotes server-side (no client\ndownload/re-upload). Entries run sequentially and isolated: a per-item\nfailure lands in ``failed`` with the entry's ``temp_id`` and the batch\ncontinues, so the client retries only the failed subset with the same\n``client_request_id`` values (idempotent replay, no duplicates).",
+        "operationId": "batch_create_from_extraction_api_v1_items_batch_from_extraction_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchSaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Batch Create From Extraction Api V1 Items Batch From Extraction Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Batch Create From Extraction",
         "tags": [
           "Items"
         ]
@@ -17710,6 +17942,76 @@
           }
         ],
         "summary": "Start Generation",
+        "tags": [
+          "Outfits"
+        ]
+      }
+    },
+    "/api/v1/outfits/{outfit_id}/generation/{generation_id}/failed": {
+      "post": {
+        "operationId": "fail_generation_api_v1_outfits__outfit_id__generation__generation_id__failed_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "outfit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Outfit Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "generation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Generation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerationFailureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Fail Generation Api V1 Outfits  Outfit Id  Generation  Generation Id  Failed Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Fail Generation",
         "tags": [
           "Outfits"
         ]

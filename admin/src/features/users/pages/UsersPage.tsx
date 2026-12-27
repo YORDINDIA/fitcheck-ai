@@ -28,6 +28,9 @@ import { useServerTable } from '@/shared/ui/useServerTable'
 /** Value for "no filter" in a Radix Select (empty strings are reserved). */
 const ALL_VALUE = '__all__'
 
+/** Bulk suspend/activate requests in flight at once. */
+const BULK_CONCURRENCY = 5
+
 const PLANS = ['free', 'plus_monthly', 'plus_yearly', 'pro_monthly', 'pro_yearly'] as const
 
 export function UsersPage() {
@@ -68,11 +71,17 @@ export function UsersPage() {
 
   const bulkMutation = useMutation({
     mutationFn: async ({ action, rows }: { action: 'suspend' | 'activate'; rows: AdminUserListItem[] }) => {
-      // Sequential PATCHes so each is individually audited; a slow batch
-      // never hammers the backend with parallel writes.
-      const results = await Promise.allSettled(
-        rows.map((row) => patchUser(row.id, { is_active: action === 'activate' })),
-      )
+      // One audited PATCH per user, a few at a time: a page of 100 users in
+      // parallel would exceed the backend's concurrency limit.
+      const results: PromiseSettledResult<unknown>[] = []
+      for (let start = 0; start < rows.length; start += BULK_CONCURRENCY) {
+        const batch = rows.slice(start, start + BULK_CONCURRENCY)
+        results.push(
+          ...(await Promise.allSettled(
+            batch.map((row) => patchUser(row.id, { is_active: action === 'activate' })),
+          )),
+        )
+      }
       const failed = results.filter(
         (result): result is PromiseRejectedResult => result.status === 'rejected',
       )

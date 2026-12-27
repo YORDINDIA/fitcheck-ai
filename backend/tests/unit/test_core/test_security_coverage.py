@@ -16,7 +16,6 @@ from app.core import security
 from app.core.security import (
     TokenData,
     get_current_user_email,
-    get_current_user_id,
     get_optional_user_id,
     reset_jwks_client,
     verify_token,
@@ -64,10 +63,9 @@ async def test_verify_token_accepts_valid_payload():
 
 
 @pytest.mark.asyncio
-async def test_get_current_user_id_and_email():
+async def test_get_current_user_email():
     token_data = TokenData(sub="user-9", exp=123, aud="authenticated")
     token_data.email = "x@y.z"
-    assert await get_current_user_id(token_data) == "user-9"
     assert await get_current_user_email(token_data) == "x@y.z"
 
 

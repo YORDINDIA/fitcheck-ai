@@ -36,7 +36,7 @@ import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { logger } from '@/lib/logger'
-import { cn } from '@/lib/utils'
+import { addMonths, cn } from '@/lib/utils'
 import type { Outfit } from '@/types'
 import { formatDate, formatMonth, getFormattingLocale, useTranslation } from '@/i18n'
 import { thumbnailErrorFallback } from '@/hooks/useImageWithFallback'
@@ -540,18 +540,10 @@ export function CalendarView({
   // Navigate to previous/next month or week
   const navigate = (direction: 'prev' | 'next') => {
     setCurrentDate((prev) => {
+      const step = direction === 'next' ? 1 : -1
+      if (viewMode !== 'week') return addMonths(prev, step)
       const newDate = new Date(prev)
-      if (viewMode === 'week') {
-        // Navigate by week
-        newDate.setDate(newDate.getDate() + (direction === 'next' ? 7 : -7))
-      } else {
-        // Navigate by month
-        if (direction === 'prev') {
-          newDate.setMonth(newDate.getMonth() - 1)
-        } else {
-          newDate.setMonth(newDate.getMonth() + 1)
-        }
-      }
+      newDate.setDate(newDate.getDate() + 7 * step)
       return newDate
     })
   }

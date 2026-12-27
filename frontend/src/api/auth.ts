@@ -7,7 +7,7 @@ import { getApiError } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import { ENDPOINTS } from '@/lib/endpoints';
 import type { AxiosRequestConfig } from 'axios';
-import type { ApiEnvelope, AuthTokens, LoginRequest, RegisterRequest, AuthResponse, User } from '../types';
+import type { ApiEnvelope, LoginRequest, RegisterRequest, AuthResponse, User } from '../types';
 
 // ============================================================================
 // AUTH API FUNCTIONS
@@ -65,29 +65,6 @@ export async function logout(): Promise<void> {
     logger.warn('Logout request failed:', getApiError(error));
   } finally {
     clearTokens();
-  }
-}
-
-/**
- * Refresh the access token using refresh token
- */
-export async function refreshAccessToken(refreshToken: string): Promise<AuthTokens> {
-  try {
-    const response = await apiClient.post<ApiEnvelope<{ access_token: string; refresh_token: string }>>(
-      ENDPOINTS.AUTH.REFRESH,
-      { refresh_token: refreshToken }
-    );
-
-    const tokens: AuthTokens = {
-      access_token: response.data.data.access_token,
-      refresh_token: response.data.data.refresh_token,
-    };
-
-    setTokens(tokens);
-    return tokens;
-  } catch (error) {
-    clearTokens();
-    throw getApiError(error);
   }
 }
 

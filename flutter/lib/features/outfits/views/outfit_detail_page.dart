@@ -307,7 +307,10 @@ class _Body extends ConsumerWidget {
                     _Figure(
                       value: outfit.lastWornAt == null
                           ? context.l10n.itemNeverWorn
-                          : AppDateUtils.formatRelativeTime(outfit.lastWornAt!),
+                          : AppDateUtils.formatRelativeTime(
+                              context.l10n,
+                              outfit.lastWornAt!,
+                            ),
                       label: context.l10n.itemLastWornLabel,
                     ),
                   ],

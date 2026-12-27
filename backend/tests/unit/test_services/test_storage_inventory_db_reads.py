@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +25,8 @@ from types import SimpleNamespace
 import app
 
 import pytest
+
+from app.services.storage_cleanup import REFERENCE_COLUMNS
 
 BACKEND_ROOT = Path(app.__file__).resolve().parents[1]
 SCRIPT_PATH = BACKEND_ROOT / "scripts" / "storage_inventory.py"
@@ -101,7 +104,7 @@ class _FakeBackend:
 
     async def delete_many(self, keys):
         self.deleted.extend(keys)
-        return len(keys)
+        return list(keys)
 
     async def close(self):
         return None
@@ -112,12 +115,12 @@ def _item_rows(count):
     return [{"id": f"{i:05d}", "storage_path": f"users/u1/items/item-{i:05d}.jpg"} for i in range(count)]
 
 
-def _run_once(script, monkeypatch, tmp_path, db, delete):
+def _run_once(script, monkeypatch, tmp_path, db, delete, bucket_keys=()):
     """Run the inventory against ``db``. Returns ``(exit_code, backend, audit)``."""
     backend = _FakeBackend()
     # Every referenced item is in the bucket, and one orphan is too.
-    listing = {row["storage_path"]: OLD for row in db.rows.get("item_images", [])}
-    listing[ORPHAN] = OLD
+    items = [row["storage_path"] for row in db.rows.get("item_images", [])]
+    listing = dict.fromkeys([*items, *bucket_keys, ORPHAN], OLD)
 
     async def fake_listing(_backend):
         return dict(listing)
@@ -144,32 +147,7 @@ def test_fake_database_enforces_the_row_cap():
     assert len(page) == SERVER_ROW_CAP
 
 
-def test_select_all_reads_past_the_row_cap(script):
-    db = _FakeDB({"item_images": _item_rows(2500)})
-    rows = script._select_all(db, "item_images", "id, storage_path")
-    assert len(rows) == 2500
-    assert len({row["id"] for row in rows}) == 2500
-
-
-def test_collect_db_keys_counts_every_page(script):
-    db = _FakeDB({"item_images": _item_rows(2500)})
-    failures = []
-    keys = script.collect_db_keys(db, failures)
-    assert failures == []
-    assert len(keys) == 2500
-    assert "users/u1/items/item-02499.jpg" in keys
-
-
-def test_failed_table_read_is_recorded(script):
-    db = _FakeDB({"item_images": _item_rows(3)}, failing={"items"})
-    failures = []
-    keys = script.collect_db_keys(db, failures)
-    assert len(keys) == 3
-    assert len(failures) == 1
-    assert failures[0].startswith("items.")
-
-
-@pytest.mark.parametrize("table", ["item_images", "outfit_images", "items", "users", "support_tickets"])
+@pytest.mark.parametrize("table", sorted(REFERENCE_COLUMNS))
 def test_any_failed_read_blocks_delete(script, monkeypatch, tmp_path, table):
     db = _FakeDB({"item_images": _item_rows(3)}, failing={table})
     code, backend, audit = _run_once(script, monkeypatch, tmp_path, db, delete=True)
@@ -197,6 +175,45 @@ def test_delete_removes_only_the_orphan_when_reads_succeed(script, monkeypatch, 
     assert audit.exists()
 
 
+def test_the_audit_does_not_call_a_refused_delete_a_delete(script, monkeypatch, tmp_path, capsys):
+    async def refuse(_backend, _keys):
+        return []
+
+    monkeypatch.setattr(_FakeBackend, "delete_many", refuse)
+    code, _backend, audit = _run_once(script, monkeypatch, tmp_path, _FakeDB({}), delete=True)
+    assert code == 1
+    assert [json.loads(line)["action"] for line in audit.read_text().splitlines()] == ["delete_failed"]
+    assert "deleted=0  failed=1" in capsys.readouterr().out
+
+
+def test_images_of_an_import_that_waits_for_review_are_kept(script, monkeypatch, tmp_path):
+    # The generated image is a tmp/ key, the original is only in the photo's metadata.
+    generated, original = "users/u1/tmp/social-import/a.png", "users/u1/sources/b.jpg"
+    db = _FakeDB(
+        {
+            "social_import_items": [{"id": "1", "generated_storage_path": generated}],
+            "social_import_photos": [{"id": "1", "metadata": {"source_image_storage_path": original}}],
+        }
+    )
+    code, backend, _audit = _run_once(
+        script, monkeypatch, tmp_path, db, delete=True, bucket_keys=[generated, original]
+    )
+    assert code == 0
+    assert backend.deleted == [ORPHAN]
+
+
+def test_images_that_a_row_names_in_another_form_are_kept(script, monkeypatch, tmp_path):
+    """The delete must ask the shared rule, not compare the exact keys."""
+    name = "0123456789abcdef0123456789abcdef"
+    image, thumb = f"users/u1/items/{name}.png", f"users/u1/items/{name}_thumb.webp"
+    db = _FakeDB({"items": [{"id": "1", "source_image_storage_path": f"u1/items/{name}.png"}]})
+
+    code, backend, _audit = _run_once(script, monkeypatch, tmp_path, db, delete=True, bucket_keys=[image, thumb])
+
+    assert code == 0
+    assert backend.deleted == [ORPHAN]
+
+
 class _MidwayFailClient:
     """Lists one page of bucket objects, then fails the listing."""
 
@@ -219,7 +236,7 @@ class _MidwayFailBackend:
 
     async def delete_many(self, keys):
         self.deleted.extend(keys)
-        return len(keys)
+        return list(keys)
 
     async def close(self):
         return None
@@ -235,7 +252,7 @@ def test_failed_bucket_listing_stops_before_any_report_or_delete(script, monkeyp
         pytest.fail("the DB was read after the bucket listing failed")
 
     monkeypatch.setattr(script, "SupabaseDB", SimpleNamespace(get_service_client=lambda: db))
-    monkeypatch.setattr(script, "collect_db_keys", db_read_after_failed_listing)
+    monkeypatch.setattr(script, "read_storage_references", db_read_after_failed_listing)
     audit = tmp_path / "audit.jsonl"
     code = asyncio.run(script._run(delete=True, audit_path=audit, orphan_list=None, min_age_hours=2, backend=backend))
     assert code == 2

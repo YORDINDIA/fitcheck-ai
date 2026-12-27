@@ -165,7 +165,7 @@ async def test_delete_image_also_deletes_thumb():
 async def test_delete_multiple_images_expands_thumbs():
     backend = FakeS3Backend()
     with patch("app.services.storage_service.get_storage_backend", return_value=backend):
-        await StorageService.delete_multiple_images(
+        deleted = await StorageService.delete_multiple_images(
             db=MagicMock(),
             storage_paths=[
                 "users/user-1/items/abc123.jpg",
@@ -173,6 +173,7 @@ async def test_delete_multiple_images_expands_thumbs():
             ],
         )
 
+    assert deleted == 3
     # tmp has no thumb sibling. Sorted: "items/..." sorts before "tmp/...".
     assert sorted(backend.delete_calls) == [
         "users/user-1/items/abc123.jpg",

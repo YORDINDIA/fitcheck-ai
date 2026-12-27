@@ -9,11 +9,12 @@ lookup error path.
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from supabase_auth.errors import AuthApiError
 
 from app.api.v1 import deps
 from app.services import user_service
 from app.api.v1.deps import get_current_user
-from app.core.exceptions import AuthenticationError
+from app.core.exceptions import AuthenticationError, ServiceError
 from app.core.security import TokenData
 
 
@@ -45,7 +46,7 @@ async def test_non_missing_lookup_error_raises_lookup_failure(monkeypatch):
         raise _DBError("boom")
 
     monkeypatch.setattr(user_service, "execute_with_reconnect", _lookup)
-    with pytest.raises(AuthenticationError, match="lookup failed"):
+    with pytest.raises(ServiceError, match="lookup failed"):
         await get_current_user(db=Mock(), token_data=_token())
 
 
@@ -202,7 +203,7 @@ async def test_missing_profile_deleted_auth_user_not_resurrected(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_missing_profile_provision_crash_raises_auth_error(monkeypatch):
+async def test_missing_profile_provision_crash_is_an_outage_not_a_refusal(monkeypatch):
     def _boom(*_a, **_k):
         raise RuntimeError("profile creation crashed")
 
@@ -213,8 +214,23 @@ async def test_missing_profile_provision_crash_raises_auth_error(monkeypatch):
     )
     monkeypatch.setattr(deps.SupabaseDB, "get_service_client", _boom)
 
-    with pytest.raises(AuthenticationError, match="could not be loaded or created"):
+    with pytest.raises(ServiceError, match="could not be loaded or created") as exc_info:
         await get_current_user(db=Mock(), token_data=_token())
+    assert exc_info.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_auth_answering_user_not_found_is_a_refusal(monkeypatch):
+    """The real client raises for a deleted account instead of returning None."""
+    monkeypatch.setattr(user_service, "execute_with_reconnect", AsyncMock(return_value=None))
+    client = Mock()
+    client.auth.admin.get_user_by_id.side_effect = AuthApiError("User not found", 404, "user_not_found")
+    monkeypatch.setattr(deps.SupabaseDB, "get_service_client", lambda: client)
+
+    with pytest.raises(AuthenticationError) as exc_info:
+        await get_current_user(db=Mock(), token_data=_token())
+
+    assert exc_info.value.error_code == "AUTH_PROFILE_NOT_FOUND"
 
 
 @pytest.mark.asyncio

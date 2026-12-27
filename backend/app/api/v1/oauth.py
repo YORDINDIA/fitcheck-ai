@@ -28,7 +28,7 @@ from supabase import Client
 
 from app.core.config import settings
 from app.core.exceptions import AuthenticationError, FitCheckException, ValidationError
-from app.core.security import decode_supabase_token
+from app.core.security import decode_supabase_token, mcp_issuer
 from app.db.connection import get_db
 from app.services import mcp_oauth_service as oauth_service
 
@@ -48,7 +48,7 @@ def _require_enabled() -> None:
 
 
 def _issuer_url(path: str) -> str:
-    return f"{oauth_service.issuer()}{path}"
+    return f"{mcp_issuer()}{path}"
 
 
 # ---------------------------------------------------------------------------
@@ -63,7 +63,7 @@ async def protected_resource_metadata() -> Dict[str, Any]:
     base = (settings.PUBLIC_API_BASE_URL or "").rstrip("/")
     return {
         "resource": f"{base}/mcp",
-        "authorization_servers": [oauth_service.issuer()],
+        "authorization_servers": [mcp_issuer()],
         "scopes_supported": [oauth_service.MCP_SCOPE],
         "bearer_methods_supported": ["header"],
         "resource_documentation": SERVICE_DOCUMENTATION,
@@ -75,7 +75,7 @@ async def authorization_server_metadata() -> Dict[str, Any]:
     """RFC 8414 authorization-server metadata (public clients, PKCE S256)."""
     _require_enabled()
     return {
-        "issuer": oauth_service.issuer(),
+        "issuer": mcp_issuer(),
         "authorization_endpoint": _issuer_url("/authorize"),
         "token_endpoint": _issuer_url("/token"),
         "revocation_endpoint": _issuer_url("/revoke"),

@@ -2,6 +2,7 @@ import '../../../core/network/api_client.dart';
 import '../../../core/constants/api_constants.dart';
 import '../../../core/exceptions/app_exceptions.dart';
 import '../models/gamification_model.dart';
+import '../../../core/utils/server_timestamp.dart';
 
 /// Gamification repository
 class GamificationRepository {
@@ -18,7 +19,7 @@ class GamificationRepository {
         currentStreak: _toInt(data['current_streak']),
         longestStreak: _toInt(data['longest_streak']),
         nextMilestone: _toInt(next?['days']),
-        lastActiveAt: _parseDate(data['last_planned']),
+        lastActiveAt: DateTime.tryParse('${data['last_planned']}'),
       );
     });
   }
@@ -51,7 +52,7 @@ class GamificationRepository {
             progress: _toInt(row['progress']),
             target: _toInt(row['target'], fallback: 1),
             isUnlocked: true,
-            unlockedAt: _parseDate(row['earned_at']),
+            unlockedAt: serverTimestamp(row['earned_at']),
           );
         }).toList();
       }
@@ -68,7 +69,7 @@ class GamificationRepository {
           progress: _toInt(earnedRow?['progress'], fallback: isUnlocked ? 1 : 0),
           target: _toInt(item['target'], fallback: 1),
           isUnlocked: isUnlocked,
-          unlockedAt: _parseDate(earnedRow?['earned_at']),
+          unlockedAt: serverTimestamp(earnedRow?['earned_at']),
         );
       }).toList();
     });
@@ -97,11 +98,6 @@ class GamificationRepository {
     if (value is int) return value;
     if (value is num) return value.toInt();
     return int.tryParse(value?.toString() ?? '') ?? fallback;
-  }
-
-  DateTime? _parseDate(dynamic value) {
-    if (value == null) return null;
-    return DateTime.tryParse(value.toString());
   }
 
   String _iconForAchievement(String id) {

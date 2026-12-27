@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import uuid
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -42,6 +42,19 @@ def _get_asgi_app() -> Any:
     return _asgi_app
 
 
+def _path_segment(name: str, value: str) -> str:
+    """Encode one path argument, refusing values that could pick another route.
+
+    Encoding alone is not enough: ``quote`` leaves "." and ".." for httpx to
+    normalise away, and ASGI matches routes on the decoded path, where %2F is a
+    separator again. Either would reach routes that are not exposed as tools.
+    """
+    for form in (value, unquote(value)):
+        if form in {"", ".", ".."} or "/" in form:
+            raise ValueError(f"Invalid path parameter: {name}")
+    return quote(value, safe="")
+
+
 def build_request(
     method: str,
     path_template: str,
@@ -59,8 +72,7 @@ def build_request(
         value = args.pop(placeholder, None)
         if value is None:
             raise ValueError(f"Missing required path parameter: {placeholder}")
-        # Encode each value so it cannot add path segments or "../" traversal.
-        path = path.replace("{" + placeholder + "}", quote(str(value), safe=""))
+        path = path.replace("{" + placeholder + "}", _path_segment(placeholder, str(value)))
 
     body = args.pop("body", None)
     # Drop empty optional values so agents can omit query params freely.

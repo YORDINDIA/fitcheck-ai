@@ -1,6 +1,6 @@
 # Frontend
 
-Last updated: 2026-11-28
+Last updated: 2026-12-24
 
 React + TypeScript web app under `frontend/`. Package-local agent entry: `frontend/AGENTS.md` (thin pointer here). UI direction: `docs/DESIGN.md`.
 
@@ -45,6 +45,15 @@ The four stages run inside npm lifecycle hooks: `prebuild`
 
 - **Zustand** (`src/stores/`) for client state (often `persist` to localStorage)
 - **TanStack Query** for server state
+- `lib/requestCache.ts` shares and caches store reads for 30s. After a mutation call
+  `invalidateRequest(key)` or `invalidateRequestsByPrefix(prefix)`: the next read
+  always starts a new request, and an older pending one can no longer fill the cache
+- Every way out (logout, rejected refresh, forced logout) runs `clearSession()` in
+  `authStore`. A new store or module-level value with user data must be emptied there;
+  `signOut.test.ts` fails for a store it does not know
+- `useClosetStore.items` holds the pages loaded so far (`fetchMore()` adds one), without
+  filters everywhere except on the closet page. That page calls `leaveClosetPage()` when
+  it closes, which ends its filters
 - **React Hook Form + Zod** for forms
 
 ### API layer
@@ -52,7 +61,7 @@ The four stages run inside npm lifecycle hooks: `prebuild`
 All HTTP goes through `src/api/client.ts`:
 
 - Auth token injection
-- Refresh on 401 with request queue
+- Refresh on 401, one request at a time across tabs (`refreshTokens`)
 - Global error toasts (`skipToast` to opt out)
 - `getApiError()` (from `src/lib/errors.ts`) for consistent messages
 
@@ -62,7 +71,15 @@ Domain modules: `src/api/*.ts` (auth, items, outfits, ai, batch, etc.).
 
 - `useAuthStore` with `hasHydrated` to avoid auth flash
 - `ProtectedRoute` / `PublicRoute` in `App.tsx`
-- Tokens in localStorage (`fitcheck_auth_tokens`)
+- The one source of the tokens is localStorage `fitcheck_auth_tokens`, owned by `lib/auth.ts`
+  (`getTokens` / `setTokens`). It copies the access token to the `sb-<ref>-auth-token`
+  cookie, which the images Worker reads. The auth store persists the user, never tokens; on
+  load it adopts the copy older builds kept in `fitcheck-auth-storage` only when
+  the owner key is empty.
+- `refreshTokens()` in `api/client.ts` is the only refresh. Tabs take turns through
+  Web Locks (at most 20s, then without the lock), and a tab whose refresh is
+  rejected uses the pair another tab stored. Only a rejected (400/401) or missing
+  refresh token signs the user out; offline, timeouts, 429 and 5xx keep the session.
 
 ### Routing (representative)
 
@@ -118,7 +135,9 @@ stores must not import pages
 ### Batch wardrobe upload
 
 - `api/batch.ts` — `startBatchExtractionMultipart`
-- `hooks/useBatchExtraction.ts`
+- `hooks/useBatchExtraction.ts` — Cancel or Reset during the upload also stops the
+  server job, as soon as its id arrives (`lib/abandon-job.ts`, shared with the
+  photoshoot).
 - `components/wardrobe/BatchExtractionFlow.tsx`
 - Background job UI: `jobUiStore`
 
@@ -135,6 +154,9 @@ stores must not import pages
   completed/total), `currentSceneLabel` (next pending slot from
   `batch_started.scene_labels`), rolling `etaSeconds`, `cancelGeneration()`,
   and a bounded poll fallback when the stream dies silently.
+  Each generate, cancel and reset starts a new run, and results of an older run are
+  dropped. Cancel works before the job id is known: the job is cancelled when the
+  id arrives.
 - `components/landing/PhotoshootDemo.tsx` — anonymous demo polls
   `GET /photoshoot/demo/{job_id}/status` every 2.5s and shows partial images.
 

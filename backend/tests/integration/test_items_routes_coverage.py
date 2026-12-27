@@ -2592,22 +2592,14 @@ async def test_search_items_escapes_ilike_wildcards():
 
     assert result["data"]["items"] == []
     or_expr = next(c for c in calls if c[0] == "or")[1]
-    assert r"%50\% off\_%" in or_expr
-    assert or_expr.startswith("name.ilike.")
+    # Inside the quotes PostgREST reads \\ as one backslash.
+    assert or_expr.startswith(r'name.ilike."%50\\% off\\_%",')
 
 
 @pytest.mark.asyncio
-async def test_list_items_escapes_ilike_wildcards(monkeypatch):
+async def test_list_items_escapes_ilike_wildcards():
     """The list-items search filter escapes the term's own %/_ before the
     or_() pattern is built."""
-    seen = []
-    real = item_service.escape_ilike_literal
-
-    def spy(value):
-        seen.append(value)
-        return real(value)
-
-    monkeypatch.setattr(item_service, "escape_ilike_literal", spy)
     db = FakeDB(rows={"items": []})
 
     # Pass every filter kwarg explicitly: the route's Query(...) defaults are
@@ -2627,23 +2619,14 @@ async def test_list_items_escapes_ilike_wildcards(monkeypatch):
     )
 
     assert result["data"]["items"] == []
-    assert "50% off" in seen
     or_filters = [f for f in db.filters if f[1] == "or"]
-    assert any(r"%50\% off%" in f[3] for f in or_filters)
+    assert any(r'"%50\\% off%"' in f[3] for f in or_filters)
 
 
 @pytest.mark.asyncio
 async def test_check_duplicates_fallback_escapes_ilike_wildcards(monkeypatch):
     """The text fallback duplicate check escapes the name's %/_ so a name
     containing them is not widened into a wildcard pattern."""
-    seen = []
-    real = items_module.escape_ilike_literal
-
-    def spy(value):
-        seen.append(value)
-        return real(value)
-
-    monkeypatch.setattr(items_module, "escape_ilike_literal", spy)
     _patch_embedding(monkeypatch, reserved=False)
     # A non-empty wardrobe so the early empty-wardrobe return is not taken.
     db = FakeDB(rows={"items": [_item_row(name="Something else")]})
@@ -2657,6 +2640,5 @@ async def test_check_duplicates_fallback_escapes_ilike_wildcards(monkeypatch):
     )
 
     assert result["message"] == "Fallback text-based duplicate check"
-    assert "50% tee" in seen
     ilike_filters = [f for f in db.filters if f[1] == "ilike"]
     assert any(r"%50\% tee%" in f[3] for f in ilike_filters)

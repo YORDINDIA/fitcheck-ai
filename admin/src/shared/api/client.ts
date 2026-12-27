@@ -1,6 +1,6 @@
 import { env } from '@/config/env'
-import { ApiError, isApiError, PARSE_ERROR_CODE } from '@/shared/api/errors'
-import { getTokens, setTokens } from '@/shared/api/tokens'
+import { ApiError, isSessionRejected, normalizeError, PARSE_ERROR_CODE } from '@/shared/api/errors'
+import { getTokens, getTokenSubject, setTokens } from '@/shared/api/tokens'
 import type { RefreshEnvelope } from '@/shared/api/types'
 
 /**
@@ -13,10 +13,11 @@ import type { RefreshEnvelope } from '@/shared/api/types'
  *     validation errors into a typed ApiError
  *   - on 401 (non-auth endpoint): attempts a silent single-flight token
  *     refresh (`POST /api/v1/auth/refresh`) and retries the failed request
- *     ONCE with the fresh token. Only when the refresh fails (or no refresh
- *     token exists) does it dispatch `session:unauthorized` so the session
- *     store can log out (auth endpoints are excluded — a failed login is
- *     not a session expiry)
+ *     ONCE with the fresh token. Only when the server rejects the refresh
+ *     token (or none exists) does it dispatch `session:unauthorized` so the
+ *     session store can log out (auth endpoints are excluded — a failed login
+ *     is not a session expiry). When the refresh call itself fails, the
+ *     request fails with that error and the session is kept
  *   - honors abort signals
  */
 
@@ -56,62 +57,67 @@ function isAuthPath(path: string): boolean {
 // Silent token refresh (single-flight)
 //
 // Mirrors the proven frontend pattern (frontend/src/api/client.ts
-// ensureFreshToken): concurrent 401s share ONE in-flight refresh request,
-// and a refresh token the server definitively rejected (401/400 — rotated
-// out, expired, revoked) is latched so the burst cannot re-present the dead
-// token once per 401 handler. A fresh login issues a new refresh token, so
-// the latch is scoped to the token value, not a boolean.
+// ensureFreshToken): concurrent 401s share ONE in-flight refresh request per
+// refresh token (another session's refresh says nothing about this one),
+// and a refresh token the server definitively rejected (rotated out, expired,
+// revoked) is latched so the burst cannot re-present the dead token once per
+// 401 handler. A fresh login issues a new refresh token, so the latch is
+// scoped to the token value, not a boolean.
 // ────────────────────────────────────────────────────────────────────────────
 
-/** In-flight refresh promise — concurrent 401s await the same request. */
-let refreshPromise: Promise<boolean> | null = null
+/** In-flight refreshes by refresh token — concurrent 401s await the same request. */
+const refreshes = new Map<string, Promise<boolean>>()
 
 /** Refresh token the server rejected; further refreshes with it fail fast. */
 let failedRefreshToken: string | null = null
 
 /**
  * Refresh the access token via `POST /api/v1/auth/refresh`. Resolves true
- * when new tokens were stored, false when there is nothing to refresh with
- * or the refresh was rejected/failed. Never throws — callers treat `false`
- * as "session is dead".
+ * when a new pair is stored, false when the session is dead (no refresh
+ * token, or the server rejected it). Throws when the refresh could not be
+ * completed (network, 5xx, bad payload) — the session may still be valid.
  */
 export async function refreshAccessToken(): Promise<boolean> {
-  const tokens = getTokens()
-  if (failedRefreshToken !== null && tokens?.refresh_token === failedRefreshToken) {
-    // Definitive rejection — don't re-present a dead token.
-    return false
-  }
-  if (refreshPromise) return refreshPromise
+  const refreshToken = getTokens()?.refresh_token
+  // Nothing to present, or a dead token that must not be presented again.
+  if (!refreshToken || refreshToken === failedRefreshToken) return false
+  const inFlight = refreshes.get(refreshToken)
+  if (inFlight) return inFlight
 
-  refreshPromise = (async () => {
-    const current = getTokens()
-    if (!current?.refresh_token) return false
+  // A sign-out, new sign-in or another tab may replace the pair while the
+  // request runs. Its answer then no longer applies to what is stored.
+  const isCurrent = () => getTokens()?.refresh_token === refreshToken
+
+  const refresh = (async () => {
     try {
       const envelope = await apiRequest<RefreshEnvelope>('/api/v1/auth/refresh', {
         method: 'POST',
-        body: { refresh_token: current.refresh_token },
+        body: { refresh_token: refreshToken },
         skipAuth: true,
         skipUnauthorizedEvent: true,
       })
       const data = envelope?.data
-      if (!data?.access_token || !data?.refresh_token) return false
-      setTokens({ access_token: data.access_token, refresh_token: data.refresh_token })
-      failedRefreshToken = null
-      return true
-    } catch (error) {
-      // Only a definitive server rejection of the token itself is permanent;
-      // a network blip must stay retryable.
-      const status = isApiError(error) ? error.status : 0
-      if (status === 401 || status === 400) {
-        failedRefreshToken = current.refresh_token
+      if (!data?.access_token || !data?.refresh_token) {
+        throw new ApiError({
+          status: 0,
+          code: PARSE_ERROR_CODE,
+          message: 'Unexpected response payload',
+        })
       }
-      return false
+      if (isCurrent()) {
+        setTokens({ access_token: data.access_token, refresh_token: data.refresh_token })
+      }
+      return getTokens() !== null
+    } catch (error) {
+      if (!isSessionRejected(normalizeError(error))) throw error
+      failedRefreshToken = refreshToken
+      return getTokens() !== null && !isCurrent()
     } finally {
-      refreshPromise = null
+      refreshes.delete(refreshToken)
     }
   })()
-
-  return refreshPromise
+  refreshes.set(refreshToken, refresh)
+  return refresh
 }
 
 function buildUrl(path: string): string {
@@ -230,6 +236,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     mergedHeaders.set('Content-Type', 'application/json')
   }
   const tokens = getTokens()
+  const sentAs = getTokenSubject()
   if (!skipAuth && tokens?.access_token) {
     mergedHeaders.set('Authorization', `Bearer ${tokens.access_token}`)
   }
@@ -251,16 +258,28 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     throw new ApiError({ status: 0, code: 'NETWORK_ERROR', message })
   }
 
-  if (response.status === 401 && !skipUnauthorizedEvent && !isAuthPath(path)) {
+  // Another user may have signed in since the request was sent. Its 401 then says
+  // nothing about their session, and it must not be repeated in their name.
+  const isOtherUser = () => getTokens() !== null && getTokenSubject() !== sentAs
+  const isOtherPair = () =>
+    getTokens() !== null && getTokens()?.access_token !== tokens?.access_token
+
+  if (
+    response.status === 401 &&
+    !skipUnauthorizedEvent &&
+    !isAuthPath(path) &&
+    !isOtherUser()
+  ) {
     if (retried) {
       // A retry with a freshly-refreshed token still 401'd — the session is
       // definitively dead. Never refresh again for this request (no loops).
-      dispatchUnauthorized()
+      // A pair stored since then was not refused, so it is not signed out.
+      if (!isOtherPair()) dispatchUnauthorized()
     } else if (await refreshAccessToken()) {
       // Tokens rotated — replay this request exactly once with the new token.
-      return apiRequest<T>(path, { ...options, retried: true })
+      if (!isOtherUser()) return apiRequest<T>(path, { ...options, retried: true })
     } else {
-      // Nothing to refresh with, or the refresh was rejected/expired.
+      // Nothing to refresh with, or the refresh token was rejected.
       dispatchUnauthorized()
     }
   }

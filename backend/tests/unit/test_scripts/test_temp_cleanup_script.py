@@ -2,7 +2,7 @@
 
 The script is imported by path (it lives in scripts/, not a package), the same
 way test_storage_inventory_age.py loads its script. The pure helpers (_TMP_KEY_RE
-matching, temp_source, split_by_age, age_hours) are tested directly; the async
+matching, temp_source, age_hours) are tested directly; the async
 _run dry-run/delete behavior is exercised against a fake backend with no
 network.
 """
@@ -10,13 +10,18 @@ network.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import app
 
 import pytest
+
+from tests.utils.fake_db import FakeDB
 
 BACKEND_ROOT = Path(app.__file__).resolve().parents[1]
 SCRIPT_PATH = BACKEND_ROOT / "scripts" / "cleanup_temp_assets.py"
@@ -72,45 +77,11 @@ def test_temp_source_extraction(script):
     assert script.temp_source(f"users/u1/tmp/social-import/{NAME}.webp") == "social-import"
 
 
-# --------------------------------------------------------------------------- #
-# age gating (pure)
-# --------------------------------------------------------------------------- #
-def test_split_by_age_default_zero_deletes_everything(script):
-    # Default (no age gate): every temp key is deletable, even a fresh one —
-    # weekly cleanup may delete live-TTL previews, which is harmless by policy.
-    key = f"tmp/u1/photoshoot/{NAME}.png"
-    deletable, protected = script.split_by_age([key], {key: NOW}, min_age_hours=0, now=NOW)
-    assert deletable == [key]
-    assert protected == []
-
-
-def test_split_by_age_window_protects_recent_and_unknown(script):
-    key = f"tmp/u1/photoshoot/{NAME}.png"
-    # 30 min old, inside a 2h window -> protected.
-    deletable, protected = script.split_by_age(
-        [key], {key: NOW - timedelta(minutes=30)}, min_age_hours=2, now=NOW
-    )
-    assert deletable == []
-    assert protected == [key]
-    # Unknown mtime -> protected under a positive window (never delete what we
-    # cannot age-verify).
-    deletable, protected = script.split_by_age([key], {}, min_age_hours=2, now=NOW)
-    assert deletable == []
-    assert protected == [key]
-
-
-def test_split_by_age_window_cutoff_is_inclusive(script):
-    key = f"tmp/u1/batch/{NAME}.webp"
-    deletable, protected = script.split_by_age(
-        [key], {key: NOW - timedelta(hours=2)}, min_age_hours=2, now=NOW
-    )
-    assert deletable == [key]
-    assert protected == []
-
-
 def test_age_hours_round_trips(script):
     assert script.age_hours(NOW - timedelta(hours=3, minutes=15), NOW) == 3.25
     assert script.age_hours(None, NOW) is None
+    # is_old_enough() reads a time without a zone as UTC; so must the audit.
+    assert script.age_hours((NOW - timedelta(hours=2)).replace(tzinfo=None), NOW) == 2
 
 
 # --------------------------------------------------------------------------- #
@@ -159,14 +130,15 @@ class _FakeBackend:
 
     async def delete_many(self, keys):
         self.deleted.extend(keys)
-        return len(keys)
+        return list(keys)
 
 
 async def _noop_close():
     return None
 
 
-def _patch_backend(script, backend):
+def _patch_backend(script, backend, db=None):
+    script.SupabaseDB = SimpleNamespace(get_service_client=lambda: db or FakeDB())
     script.get_storage_backend = lambda: backend
     script.close_storage_backend = _noop_close
 
@@ -227,3 +199,63 @@ async def test_run_source_filter_scopes_the_delete(script, tmp_path):
         source="photoshoot",
     )
     assert backend.deleted == [f"tmp/u1/photoshoot/{NAME}.png"]
+
+
+@pytest.mark.asyncio
+async def test_referenced_images_stay_even_without_an_age_window(script, tmp_path):
+    waiting, leftover = (f"users/u1/tmp/social-import/{char * 32}.png" for char in "ab")
+    backend = _FakeBackend([waiting, leftover])
+    db = FakeDB({"social_import_items": [{"id": "i1", "generated_storage_path": waiting}]})
+    _patch_backend(script, backend, db)
+
+    rc = await script._run(delete=True, audit_path=tmp_path / "audit.jsonl", min_age_hours=0, source=None)
+
+    assert rc == 0
+    assert backend.deleted == [leftover]
+
+
+@pytest.mark.asyncio
+async def test_the_audit_does_not_call_a_refused_delete_a_delete(script, tmp_path, capsys):
+    refused, gone = (f"users/u1/tmp/batch/{char * 32}.png" for char in "ab")
+    backend = _FakeBackend([refused, gone])
+    backend.delete_many = AsyncMock(return_value=[gone])
+    _patch_backend(script, backend)
+
+    code = await script._run(delete=True, audit_path=tmp_path / "audit.jsonl", min_age_hours=0, source=None)
+
+    assert code == 1
+    lines = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
+    assert [(line["key"], line["action"]) for line in lines] == [(refused, "delete_failed"), (gone, "delete")]
+    assert "deleted=1  failed=1" in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_stops_the_delete(script, tmp_path):
+    class BrokenDB:
+        def table(self, name):
+            raise RuntimeError("gateway timeout")
+
+    backend = _FakeBackend([f"users/u1/tmp/batch/{NAME}.png"])
+    _patch_backend(script, backend, BrokenDB())
+
+    rc = await script._run(delete=True, audit_path=tmp_path / "audit.jsonl", min_age_hours=0, source=None)
+
+    assert rc == 2
+    assert backend.deleted == []
+
+
+def test_the_default_age_window_is_a_day(script, monkeypatch):
+    seen = {}
+
+    async def fake_run(**kwargs):
+        seen.update(kwargs)
+        return 0
+
+    monkeypatch.delenv("MIN_AGE_HOURS", raising=False)
+    monkeypatch.setattr(script, "_run", fake_run)
+    monkeypatch.setattr(script, "get_storage_backend", lambda: _FakeBackend([]))
+    monkeypatch.setattr("sys.argv", ["cleanup_temp_assets.py"])
+
+    assert script.main() == 0
+    assert seen["min_age_hours"] == 24
+    assert seen["delete"] is False

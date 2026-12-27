@@ -4,7 +4,7 @@ Referral service for managing referral codes and redemptions.
 import asyncio
 import re
 from app.utils.datetime_util import utcnow
-from app.utils.db import unwrap_rpc_result, execute_with_reconnect
+from app.utils.db import execute_with_reconnect, is_unique_violation, unwrap_rpc_result
 from typing import Any, Dict, Optional
 
 from supabase import Client
@@ -20,16 +20,6 @@ from app.models.subscription import (
 )
 
 logger = get_context_logger(__name__)
-
-
-def _is_unique_violation(error: Exception) -> bool:
-    """True when a postgrest error reports a unique-constraint violation (23505)."""
-    error_info = getattr(error, "json", lambda: {})() or {}
-    code = error_info.get("code") or getattr(error, "code", None)
-    if code == "23505":
-        return True
-    text = str(error).lower()
-    return "duplicate key" in text or "unique constraint" in text
 
 
 class ReferralService:
@@ -113,7 +103,7 @@ class ReferralService:
                         inserted_row = insert_result.data[0]
                     break
                 except Exception as e:
-                    if "duplicate" in str(e).lower() or "unique" in str(e).lower():
+                    if is_unique_violation(e):
                         # Collision - add more entropy
                         import uuid
                         extra = uuid.uuid4().hex[:4]
@@ -445,7 +435,7 @@ class ReferralService:
             )
 
         except Exception as e:
-            if _is_unique_violation(e):
+            if is_unique_violation(e):
                 # Two concurrent redemptions of DIFFERENT codes by the same
                 # user (or a retry racing the original) each lock a different
                 # referral_codes row, so neither sees the other's redemption

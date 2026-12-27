@@ -268,7 +268,6 @@
   "filters.gridView": "Tampilan Grid",
   "filters.listView": "Tampilan Daftar",
   "filters.active": "Aktif:",
-  "filters.removeCategory": "Hapus filter kategori",
   "filters.removeColor": "Hapus filter warna",
   "filters.removeUseCase": "Hapus filter penggunaan",
   "filters.removeCondition": "Hapus filter kondisi",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI mengatalogkan tiap item (foto studio dipoles di latar belakang)",
   "dashboard.stepOutfit": "3. Outfit",
   "dashboard.stepOutfitBody": "campurkan item dan buat gaya",
-  "dashboard.aiTools": "Alat AI",
   "dashboard.quickActions": "Aksi cepat",
   "dashboard.recentItems": "Item terbaru",
-  "dashboard.createOutfit": "Buat outfit",
   "dashboard.statItems": "Total Item",
   "dashboard.statOutfits": "Outfit Dibuat",
   "dashboard.statWears": "Total Pemakaian",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Buat satu untuk melihat pakaian ini.",
   "outfits.lastWorn": "Terakhir dipakai",
   "outfits.generationFailed": "Pembuatan gagal. Gunakan Buat Ulang untuk mencoba lagi.",
-  "calendar.upcomingEvents": "Acara Mendatang"
+  "calendar.upcomingEvents": "Acara Mendatang",
+  "filters.allColors": "Semua warna",
+  "filters.allUseCases": "Semua kegunaan"
 }

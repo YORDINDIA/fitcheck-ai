@@ -282,16 +282,6 @@ Return ONLY valid JSON with these keys (the values below show the shape only):
 }}"""
 
 
-COLOR_DETECTION_PROMPT = """Identify the dominant colors of the clothing item in this image.
-
-Rules:
-- Max 4 colors, most dominant (largest area) first.
-- Ignore the background, skin, hair, and shadows.
-- Use lowercase basic color names (e.g. black, white, grey, navy, blue, red, green, beige, brown, pink).
-
-Return only a JSON array (e.g. ["black", "white", "navy"])."""
-
-
 # =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
@@ -813,46 +803,6 @@ class ItemExtractionAgent:
                 category_hint=category_hint,
             )
             return self._empty_single_item()
-
-    async def detect_colors(
-        self,
-        image_base64: str,
-    ) -> List[str]:
-        """
-        Detect dominant colors in an image.
-
-        Args:
-            image_base64: Base64-encoded image
-
-        Returns:
-            List of color names
-        """
-        logger.debug("Detecting colors from image")
-
-        try:
-            response = await self.ai_service.chat_with_vision(
-                prompt=COLOR_DETECTION_PROMPT,
-                images=[image_base64],
-                temperature=EXTRACTION_TEMPERATURE,
-            )
-
-            if not response.text:
-                return []
-
-            parsed = safe_extract_json_array(response.text)
-
-            if isinstance(parsed, list):
-                return [str(c).lower() for c in parsed]
-
-            return []
-
-        except Exception as e:
-            logger.error(
-                "Color detection failed",
-                error=str(e),
-                error_type=type(e).__name__,
-            )
-            return []
 
     def _empty_result(self, description: str = "", has_profile_reference: bool = False) -> Dict[str, Any]:
         """Return an empty extraction result."""

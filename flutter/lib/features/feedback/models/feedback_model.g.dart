@@ -27,7 +27,7 @@ _FeedbackResponse _$FeedbackResponseFromJson(Map<String, dynamic> json) =>
       category: $enumDecode(_$TicketCategoryEnumMap, json['category']),
       subject: json['subject'] as String,
       status: $enumDecode(_$TicketStatusEnumMap, json['status']),
-      createdAt: DateTime.parse(json['created_at'] as String),
+      createdAt: requiredServerTimestamp(json['created_at']),
       message: json['message'] as String,
     );
 
@@ -61,7 +61,7 @@ _TicketListItem _$TicketListItemFromJson(Map<String, dynamic> json) =>
       category: $enumDecode(_$TicketCategoryEnumMap, json['category']),
       subject: json['subject'] as String,
       status: $enumDecode(_$TicketStatusEnumMap, json['status']),
-      createdAt: DateTime.parse(json['created_at'] as String),
+      createdAt: requiredServerTimestamp(json['created_at']),
     );
 
 Map<String, dynamic> _$TicketListItemToJson(_TicketListItem instance) =>

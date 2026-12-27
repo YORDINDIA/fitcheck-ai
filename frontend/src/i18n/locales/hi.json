@@ -268,7 +268,6 @@
   "filters.gridView": "ग्रिड दृश्य",
   "filters.listView": "सूची दृश्य",
   "filters.active": "सक्रिय:",
-  "filters.removeCategory": "श्रेणी फ़िल्टर हटाएँ",
   "filters.removeColor": "रंग फ़िल्टर हटाएँ",
   "filters.removeUseCase": "उपयोग केस फ़िल्टर हटाएँ",
   "filters.removeCondition": "अवस्था फ़िल्टर हटाएँ",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI हर आइटम को सूचीबद्ध करता है (स्टूडियो तस्वीरें पीछे से बेहतर होती हैं)",
   "dashboard.stepOutfit": "3. आउट्फिट",
   "dashboard.stepOutfitBody": "कपड़े मिलाएं और लुक बनाएं",
-  "dashboard.aiTools": "AI टूल्स",
   "dashboard.quickActions": "त्वरित कार्य",
   "dashboard.recentItems": "हाल के आइटम",
-  "dashboard.createOutfit": "आउटफिट बनाएं",
   "dashboard.statItems": "कुल आइटम",
   "dashboard.statOutfits": "बनाए गए आउटफिट",
   "dashboard.statWears": "कुल पहनावे",
@@ -406,7 +403,7 @@
   "share.socialMedia": "सोशल मीडिया",
   "share.social": "सोशल",
   "share.shareLink": "लिंक साझा करें",
-  "share.options": "वैकल्पिक",
+  "share.options": "विकल्प",
   "share.shareableLink": "साझा करने योग्य लिंक",
   "share.publicOutfit": "पब्लिक आउटफ़िट",
   "share.allowFeedback": "फ़ीडबैक दें",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "इस आउटफिट को पहने देखने के लिए एक बनाएं।",
   "outfits.lastWorn": "पिछली बार पहना गया",
   "outfits.generationFailed": "जनरेशन असफल रहा। दोबारा कोशिश करने के लिए रीट्राई लुक का उपयोग करें।",
-  "calendar.upcomingEvents": "आगामी कार्यक्रम"
+  "calendar.upcomingEvents": "आगामी कार्यक्रम",
+  "filters.allColors": "सभी रंग",
+  "filters.allUseCases": "सभी उपयोग"
 }

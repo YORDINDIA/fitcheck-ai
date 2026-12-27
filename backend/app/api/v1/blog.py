@@ -26,7 +26,6 @@ from app.models.common import fill_nulls, sent_fields
 from app.services import blog_service
 from app.services.audit_service import record_audit
 from app.utils import maybe_single_data
-from app.utils.db import safe_search_term
 
 logger = get_context_logger(__name__)
 
@@ -38,31 +37,11 @@ router = APIRouter()
 # =============================================================================
 
 
-def verify_admin(user: Dict[str, Any]) -> None:
-    """
-    Verify that the user has admin privileges.
-
-    Thin wrapper over the shared RBAC gate (app.core.permissions.get_user_role):
-    an explicit admin ``role`` wins; otherwise the legacy ``is_admin`` flag
-    grants admin (the email-domain bootstrap was removed 2026-08-08).
-
-    Legacy: admin CRUD routes now use the fine-grained
-    ``require_permission("content.read"/"content.write")`` dependency (A8-02);
-    this helper remains for the direct-call tests and as the coarse gate.
-    """
-    from app.core.permissions import ADMIN_ROLES, get_user_role
-
-    if get_user_role(user) not in ADMIN_ROLES:
-        logger.warning(f"Non-admin user {user.get('id')} attempted admin operation")
-        raise PermissionDeniedError("Admin access required for this operation")
-
-
 def _require_content_permission(user: Dict[str, Any], permission: str) -> None:
     """Fine-grained gate used inside the handlers (A8-02).
 
     The router-level ``Depends(require_permission(...))`` enforces this at
-    request time; the in-handler check keeps direct calls (and tests) honest
-    and mirrors the old ``verify_admin`` placement.
+    request time; the in-handler check keeps direct calls (and tests) honest.
     """
     from app.core.permissions import has_permission
 
@@ -116,15 +95,6 @@ async def list_posts(
     Supports filtering by category and searching by title/excerpt.
     """
     try:
-        # Sanitize the search term only when the search filter applies. The
-        # term is interpolated into postgrest's .or_() filter syntax; sanitize
-        # it exactly like the admin path (A4-20) so a crafted query cannot
-        # inject extra filter clauses or 500 the route.
-        search_term = None
-        if params.search:
-            safe_term = safe_search_term(params.search)
-            search_term = f"%{safe_term}%"
-
         # Apply pagination and execute ONCE: PostgREST returns the exact count
         # of the full filtered set alongside the page, so the previous
         # count-then-page pattern (two Supabase round trips) is halved. This
@@ -132,7 +102,7 @@ async def list_posts(
         # 2026-08-07 PSI run), so the round trip matters.
         offset = (params.page - 1) * params.page_size
         result = await blog_service.fetch_published_posts_page(
-            db, params.category, search_term, offset, params.page_size
+            db, params.category, params.search, offset, params.page_size
         )
         total = result.count if hasattr(result, "count") else 0
 
@@ -265,7 +235,7 @@ async def create_post(
             )
 
         # Insert the new post
-        insert_data = post_data.model_dump()
+        insert_data = post_data.model_dump(mode="json")
         result = await blog_service.insert_post_row(db, insert_data)
 
         if not result.data:
@@ -456,17 +426,6 @@ async def list_all_posts(
     _require_content_permission(user, "content.read")
 
     try:
-        # Sanitize the search term only when the search filter applies. The
-        # term is interpolated into postgrest's .or_() filter syntax; strip
-        # characters that would inject extra filter clauses (`,` , `(`, `)`,
-        # the `*` wildcard) or break the ilike value (`.` and `:` are
-        # PostgREST-reserved separators) while keeping % and _ as the intended
-        # ilike wildcards.
-        search_term = None
-        if search:
-            safe_term = safe_search_term(search)
-            search_term = f"%{safe_term}%"
-
         # Map the status filter to a plain value. None means no filter applies.
         status_filter = None
         if post_status == "published":
@@ -477,17 +436,16 @@ async def list_all_posts(
         # Apply pagination
         offset = (page - 1) * page_size
 
-        # Count query and page query run in the service, as at HEAD
-        count_result, result = await blog_service.fetch_admin_posts_page(
+        result = await blog_service.fetch_admin_posts_page(
             db,
             published_only=not include_unpublished,
             category=category,
-            search_term=search_term,
+            search_term=search,
             status_filter=status_filter,
             offset=offset,
             page_size=page_size,
         )
-        total = count_result.count if hasattr(count_result, "count") else 0
+        total = result.count or 0
 
         # Convert to response models (use full BlogPost for admin)
         posts = [BlogPost(**fill_nulls(BlogPost, post)) for post in (result.data or [])]

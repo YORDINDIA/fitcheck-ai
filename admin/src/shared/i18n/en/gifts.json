@@ -122,12 +122,7 @@
     "reason": "Reason",
     "recipientUserId": "Recipient user ID",
     "userId": "User ID",
-    "addCount": "Extra slots",
-    "required": "This field is required",
-    "nameLength": "Use 1 to 80 characters",
-    "messageLength": "Use no more than 240 characters",
-    "reasonLength": "Use at least 3 characters",
-    "uuid": "Enter a valid UUID"
+    "addCount": "Extra slots"
   },
   "occasions": {
     "none": "No occasion",

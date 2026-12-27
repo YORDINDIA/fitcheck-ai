@@ -7,7 +7,8 @@ client (no ORM, no local DB — see ``app/db/connection.py``). Routes run
 through ``execute_with_reconnect`` (worker thread), so the fake only needs to
 be thread-safe for plain attribute access. It supports the filter operators
 the services use (eq/neq/gte/lte/gt/lt/ilike/like/in_/or_/not_.in_), the
-``maybe_single``/``single`` semantics, ``limit``/``range``, and records every
+``maybe_single``/``single`` semantics, SQL NULL semantics (a comparison on a
+NULL column matches nothing), ``limit``/``range``, and records every
 ``select``/``insert``/``update``/``delete``/``rpc`` call for assertions
 (``db.selects`` / ``db.inserts`` / ``db.updates`` / ``db.deletes`` /
 ``db.rpc_calls`` / ``db.filters``).
@@ -18,7 +19,7 @@ Every test receives a brand-new instance via the ``fake_db`` fixture in
 
 from __future__ import annotations
 
-import re
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -27,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover - postgrest is a backend dependency
     PostgrestAPIError = RuntimeError  # type: ignore[assignment,misc]
 
-from app.core.predicates import evaluate_predicate, resolve_dotted, split_or
+from app.core.predicates import evaluate_predicate, like_matches, parse_predicate, resolve_dotted, split_or
 from app.utils.datetime_util import utcnow
 
 
@@ -55,15 +56,11 @@ UNIQUE_KEYS: Dict[str, Tuple[str, ...]] = {
     "referral_redemptions": ("referred_user_id",),
     # 005_waitlist.sql: waitlist_email_unique UNIQUE (email)
     "waitlist": ("email",),
+    # 022 / 030: webhook ledgers, keyed by the provider's own event ID
+    "stripe_webhook_events": ("event_id",),
+    "apple_iap_events": ("notification_id",),
+    "google_rtdn_events": ("message_id",),
 }
-
-
-def _is_like(value: Any, pattern: str, ignore_case: bool) -> bool:
-    """Match as Postgres does: % is any text, _ one character, a backslash makes
-    the next one literal. PostgREST turns * into %, and has no escape for that."""
-    parts = re.findall(r"\\.|.", pattern.replace("*", "%"), re.DOTALL)
-    regex = "".join({"%": ".*", "_": "."}.get(part, re.escape(part[-1])) for part in parts)
-    return re.fullmatch(regex, str(value), re.DOTALL | (re.IGNORECASE if ignore_case else 0)) is not None
 
 
 def _key_values(row: Dict[str, Any], keys: Tuple[str, ...]) -> Tuple[Any, ...]:
@@ -115,8 +112,8 @@ class PGRSTDuplicateError(PostgrestAPIError):
         )
 
 
-class PGRST116Error(RuntimeError):
-    """Mirror of postgrest-py's zero-row ``.single()`` failure.
+class PGRST116Error(PostgrestAPIError):
+    """Mirror of postgrest-py's ``.single()`` failure (zero rows, or several).
 
     The real client RAISES ``APIError`` (406/PGRST116) when ``.single()``
     matches zero rows; it never returns a falsy result. Returning
@@ -127,9 +124,28 @@ class PGRST116Error(RuntimeError):
     """
 
     def __init__(self):
-        super().__init__("JSON object requested, multiple (or no) rows returned")
-        self.code = "PGRST116"
-        self.http_status = 406
+        super().__init__(
+            {
+                "code": "PGRST116",
+                "message": "JSON object requested, multiple (or no) rows returned",
+                "hint": None,
+                "details": None,
+            }
+        )
+
+
+class MaybeSingleManyRowsError(PostgrestAPIError):
+    """Mirror of SyncMaybeSingleRequestBuilder.execute on more than one row."""
+
+    def __init__(self):
+        super().__init__(
+            {
+                "code": "406",
+                "message": "Cannot coerce the result to a single JSON object",
+                "hint": "Please check traceback of the code",
+                "details": "The result contains more than one row.",
+            }
+        )
 
 
 def _split_predicates(expr: str) -> List[str]:
@@ -156,6 +172,13 @@ class FakeRpcBuilder:
 
     def execute(self) -> FakeResult:
         return self._db._execute_rpc(self._name, self._params)
+
+
+def as_sent(payload: Any) -> Any:
+    """The payload, if the real client could send it: httpx encodes it as JSON,
+    so a date, a UUID or a Decimal raises before any request is made."""
+    json.dumps(payload, allow_nan=False)
+    return payload
 
 
 class FakeNotBuilder:
@@ -203,6 +226,7 @@ class FakeBuilder:
         self._db = db
         self._table = table
         self._filters: List[tuple] = []
+        self._select = ""
         self._mode: Optional[str] = None  # None | "insert" | "update" | "delete"
         self._payload: Optional[Dict[str, Any]] = None
         self._on_conflict: Optional[str] = None
@@ -211,12 +235,13 @@ class FakeBuilder:
         self._bare_none = False
         self._limit: Optional[int] = None
         self._range: Optional[tuple] = None
-        self._order: Optional[tuple] = None  # (column, desc, nullsfirst)
+        self._order: list = []  # (column, desc, nullsfirst), most significant first
         self._not: FakeNotBuilder = FakeNotBuilder(self)
 
     # --- query modifiers (recorded; filters also applied on execute) ---------
     def select(self, *args, **kwargs):
         self._db.selects.append((self._table, args))
+        self._select = ",".join(str(arg) for arg in args)
         return self
 
     def _add_filter(self, op: str, col: str, value: Any) -> None:
@@ -248,7 +273,8 @@ class FakeBuilder:
         return self
 
     def ilike(self, col: str, value: Any):
-        self._add_filter("ilike", col, str(value))
+        # PostgREST reads * as %, and offers no way to escape it.
+        self._add_filter("ilike", col, str(value).replace("*", "%"))
         return self
 
     def like(self, col: str, value: Any):
@@ -263,8 +289,16 @@ class FakeBuilder:
         self._add_filter("is", col, value)
         return self
 
-    def or_(self, expression: str):
-        self._add_filter("or", "", expression)
+    def or_(self, expression: str, reference_table: Optional[str] = None):
+        # PostgREST ends a column name at the first dot inside or=(). Columns of
+        # an embedded table need reference_table, which filters the embedded
+        # rows; only an inner embed then drops the parent rows too.
+        for predicate in _split_predicates(expression):
+            if "." in parse_predicate(predicate)[0]:
+                raise ValueError(f"PostgREST cannot parse a dotted column in or=(): {predicate}")
+        if reference_table and f"{reference_table}!inner(" not in self._select:
+            raise ValueError(f"or=() on {reference_table} keeps every row without {reference_table}!inner(...)")
+        self._add_filter("or", reference_table or "", expression)
         return self
 
     @property
@@ -280,7 +314,8 @@ class FakeBuilder:
     def order(self, column: str, desc: bool = False, nullsfirst: bool = False, **kwargs):
         # Mirror postgrest-py's QueryRequestBuilder.order: nullsfirst=False is
         # the default and means NULLS LAST (independent of direction).
-        self._order = (column, bool(desc), bool(nullsfirst))
+        # A second order() call adds a tie-break, as in the real client.
+        self._order.append((column, bool(desc), bool(nullsfirst)))
         self._db.orders.append((self._table, column, bool(desc), bool(nullsfirst)))
         return self
 
@@ -304,7 +339,7 @@ class FakeBuilder:
     # --- mutations -----------------------------------------------------------
     def insert(self, row: Dict[str, Any]):
         self._mode = "insert"
-        self._payload = row
+        self._payload = as_sent(row)
         return self
 
     def upsert(
@@ -324,7 +359,7 @@ class FakeBuilder:
         """
         self._mode = "insert"
         self._ignore_duplicates = ignore_duplicates
-        self._payload = row
+        self._payload = as_sent(row)
         if on_conflict is None:
             on_conflict = ",".join(UNIQUE_KEYS.get(self._table, ()))
         self._on_conflict = on_conflict
@@ -332,7 +367,7 @@ class FakeBuilder:
 
     def update(self, row: Dict[str, Any]):
         self._mode = "update"
-        self._payload = row
+        self._payload = as_sent(row)
         return self
 
     def delete(self):
@@ -346,24 +381,26 @@ class FakeBuilder:
         for row in rows:
             keep = True
             for op, col, value in self._filters:
-                row_value = resolve_dotted(row, col)
-                if op == "eq" and row_value != value:
+                row_value = resolve_dotted(row, col.replace("->>", "."))
+                if row_value is None and op not in ("is", "not_is", "or"):
+                    # SQL: NULL compared with anything is unknown, never a
+                    # match, and NOT unknown is still unknown.
+                    keep = False
+                elif op == "eq" and row_value != value:
                     keep = False
                 elif op == "neq" and row_value == value:
                     keep = False
-                elif op == "gte" and str(row_value or "") < str(value):
+                elif op == "gte" and str(row_value) < str(value):
                     keep = False
-                elif op == "lte" and str(row_value or "") > str(value):
+                elif op == "lte" and str(row_value) > str(value):
                     keep = False
-                elif op == "gt" and str(row_value or "") <= str(value):
+                elif op == "gt" and str(row_value) <= str(value):
                     keep = False
-                elif op == "lt" and str(row_value or "") >= str(value):
+                elif op == "lt" and str(row_value) >= str(value):
                     keep = False
-                elif op in ("ilike", "like", "not_ilike", "not_like") and row_value is None:
-                    keep = False  # NULL [NOT] LIKE anything is NULL
-                elif op in ("ilike", "like") and not _is_like(row_value, value, op == "ilike"):
-                    keep = False
-                elif op == "in" and str(row_value or "") not in [str(v) for v in value]:
+                elif op in ("ilike", "like"):
+                    keep = like_matches(str(value), str(row_value), ignore_case=op == "ilike")
+                elif op == "in" and str(row_value) not in [str(v) for v in value]:
                     keep = False
                 elif op == "is":
                     want_null = value is None or str(value).lower() == "null"
@@ -377,16 +414,17 @@ class FakeBuilder:
                         keep = False
                     elif not want_null and row_value is not None:
                         keep = False
-                elif op == "not_in" and str(row_value or "") in [str(v) for v in value]:
+                elif op == "not_in" and str(row_value) in [str(v) for v in value]:
                     keep = False
                 elif op == "not_eq" and row_value == value:
                     keep = False
                 elif op == "not_neq" and row_value != value:
                     keep = False
-                elif op in ("not_ilike", "not_like") and _is_like(row_value, value, op == "not_ilike"):
-                    keep = False
+                elif op in ("not_ilike", "not_like"):
+                    keep = not like_matches(str(value), str(row_value), ignore_case=op == "not_ilike")
                 elif op == "or":
-                    if not any(evaluate_predicate(row, p) for p in _split_predicates(value)):
+                    target = (row_value or {}) if col else row
+                    if not any(evaluate_predicate(target, p) for p in _split_predicates(value)):
                         keep = False
                 if not keep:
                     break
@@ -417,7 +455,8 @@ class FakeBuilder:
                     for idx, existing in enumerate(rows):
                         if all(existing.get(k) == row.get(k) for k in conflict_keys):
                             if not self._ignore_duplicates:
-                                rows[idx] = row
+                                # ON CONFLICT DO UPDATE sets only the sent columns.
+                                row = rows[idx] = {**existing, **row}
                             replaced = True
                             break
                     if replaced and self._ignore_duplicates:
@@ -457,8 +496,7 @@ class FakeBuilder:
 
         rows = self._matched_rows()
         count = len(rows)
-        if self._order is not None:
-            column, desc, nullsfirst = self._order
+        for column, desc, nullsfirst in reversed(self._order):
             # Partition NULLs out of the value sort (None is not comparable
             # with numbers/strings) and place them per Postgres semantics:
             # NULLS LAST by default, matching postgrest-py's
@@ -483,6 +521,8 @@ class FakeBuilder:
                 # on zero rows instead of returning a falsy result — the
                 # divergence that used to mask dead not-found branches.
                 raise PGRST116Error()
+            if len(rows) > 1:
+                raise MaybeSingleManyRowsError() if self._bare_none else PGRST116Error()
             return FakeResult(data=rows[0], count=count)
         return FakeResult(data=rows, count=count)
 

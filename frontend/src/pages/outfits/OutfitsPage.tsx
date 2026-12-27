@@ -154,13 +154,11 @@ export default function OutfitsPage() {
     // re-hit the network for a list already loaded. Closet items are only
     // requested when the wardrobe store is empty (dashboard already loaded it).
     fetchOutfits()
-    if (wardrobeItems.length === 0) {
+    // Read the store, not this render: closing the closet page may have just
+    // dropped a filtered list.
+    if (useClosetStore.getState().items.length === 0) {
       void fetchItems().catch(() => null)
     }
-    // Run once on mount. `wardrobeItems.length` was a dependency before, which
-    // re-ran this whole effect (and re-fetched outfits) the moment the closet
-    // arrived from `fetchItems` — a duplicate network round-trip on every load.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchOutfits, fetchItems])
 
   // Deep link only. `getState()` rather than a reactive read so this cannot
@@ -417,27 +415,22 @@ export default function OutfitsPage() {
         title={t('outfits.title')}
         description={`${displayedOutfits.length} ${displayedOutfits.length === 1 ? 'outfit' : 'outfits'}`}
       >
-        <Button variant="outline" onClick={() => navigate('/try-on')} className="w-full md:w-auto">
-          <Camera className="h-4 w-4 me-2" />
-          Try My Look
-        </Button>
-        <Button onClick={() => navigate('/outfits/new')} className="w-full md:w-auto hidden md:inline-flex">
-          <Plus className="h-4 w-4 me-2" />
-          Create Outfit
-        </Button>
+        <div className="grid grid-cols-2 gap-2 md:flex">
+          <Button variant="outline" onClick={() => navigate('/try-on')} className="px-3 md:px-4">
+            <Camera className="h-4 w-4 me-2" />
+            Try My Look
+          </Button>
+          <Button onClick={() => navigate('/outfits/new')} className="px-3 md:px-4">
+            <Plus className="h-4 w-4 me-2" />
+            Create Outfit
+          </Button>
+        </div>
       </PageHeader>
-
-      <div className="md:hidden mb-4">
-        <Button onClick={() => navigate('/outfits/new')} className="w-full">
-          <Plus className="h-4 w-4 me-2" />
-          Create Outfit
-        </Button>
-      </div>
 
       {/* Search + filters stay full width ABOVE the split — the list shrinks, the
           page does not change. */}
-      <div className="flex flex-col sm:flex-row gap-2 mb-4">
-        <div className="flex-1">
+      <div className="flex flex-wrap gap-2 mb-4">
+        <div className="min-w-48 flex-1">
           <SearchBar
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}

@@ -24,6 +24,7 @@ from app.core.exceptions import (
 )
 from app.models.social_import import SocialAuthType
 from app.utils.crypto import derive_fernet_key, legacy_derive_fernet_key
+from app.utils.db import execute_with_reconnect
 
 _KEY_PURPOSE = b"fitcheck-social-auth-session-v1"
 
@@ -258,22 +259,14 @@ class SocialAuthService:
         return row
 
     @staticmethod
-    async def delete_sessions(db, *, job_id: str, user_id: str) -> None:
-        await asyncio.to_thread(
-            db.table("social_import_auth_sessions")
-            .delete()
-            .eq("job_id", job_id)
-            .eq("user_id", user_id)
-            .execute
-        )
-
-    @staticmethod
     async def cleanup_expired_sessions(db) -> int:
         now_iso = utcnow_iso()
-        result = await asyncio.to_thread(
-            db.table("social_import_auth_sessions")
+        # Also called hours after a sign-in, when ``db`` may be a retired client.
+        result = await execute_with_reconnect(
+            lambda d: d.table("social_import_auth_sessions")
             .delete()
             .lt("expires_at", now_iso)
-            .execute
+            .execute(),
+            db,
         )
         return len(result.data or [])

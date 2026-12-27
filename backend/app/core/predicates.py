@@ -16,10 +16,12 @@ Keeping the grammar in one place means a qualified column
 The grammar (mirrors PostgREST logical operators):
 
     predicate := column "." op "." value
-    column    := segment ("." segment)*     # dotted for embedded resources
+    column    := segment ("." segment)*     # PostgREST refuses a dot inside or=():
+                                            # use or_(..., reference_table=...)
     segment   := [A-Za-z0-9_]+
     op        := [a-z_]+
-    value     := anything (may contain dots/commas/parens)
+    value     := '"' anything, with " and \\ escaped by \\ '"' | anything without a
+                 top-level comma
 
 This module is pure (no I/O, no app imports) so both services and tests can
 use it, and ``app/core`` is the one layer both may import (ARCHITECTURE.md).
@@ -37,7 +39,8 @@ from typing import Any, Dict, List, Tuple
 PREDICATE_RE = re.compile(
     r"^(?P<col>[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)"
     r"\.(?P<op>[a-z_]+)"
-    r"\.(?P<val>.+)$"
+    r"\.(?P<val>.+)$",
+    re.DOTALL,
 )
 
 _COLUMN_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -72,9 +75,8 @@ def build_predicate(column: str, op: str, value: Any) -> str:
     through ``parse_predicate``: the grammar is the single source of truth,
     so a column that smuggles an operator (``email.ilike``) or a wildcard
     (``email%``) can never be emitted. ``value`` is free-form — dots are fine
-    (``GPA.123``), but a value containing a top-level comma must not be
-    embedded in an ``or_`` list (PostgREST would split it); use parentheses
-    (``in`` lists) or a direct ``.eq()`` for those.
+    (``GPA.123``), but text that a user typed must go through ``quote_value``
+    first: a comma or parenthesis in it would end the predicate.
     """
     column = column.strip()
     op = op.strip()
@@ -89,12 +91,25 @@ def build_predicate(column: str, op: str, value: Any) -> str:
     return built
 
 
+def quote_value(value: str) -> str:
+    """Quote a value so that PostgREST reads every character of it literally."""
+    return '"' + re.sub(r'(["\\])', r"\\\1", value) + '"'
+
+
+def unquote_value(raw: str) -> str:
+    """The value PostgREST reads from a quoted or a plain one."""
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        return re.sub(r"\\(.)", r"\1", raw[1:-1])
+    return raw
+
+
 def split_or(expression: str) -> List[str]:
-    """Split an ``or_`` expression on top-level commas (parens are respected)."""
+    """Split an ``or_`` expression on commas outside parentheses and quotes."""
     parts: List[str] = []
     depth = 0
     current = ""
-    for ch in expression:
+    # A quoted value is one token: whatever is inside does not split.
+    for ch in re.findall(r'(?<=\.)"(?:\\.|[^"\\])*"|.', expression, re.DOTALL):
         if ch == "(":
             depth += 1
         elif ch == ")":
@@ -131,6 +146,15 @@ def _coerce_literal(raw: str) -> Any:
     return raw
 
 
+def like_matches(pattern: str, value: str, *, ignore_case: bool) -> bool:
+    """LIKE as Postgres runs it behind PostgREST, which reads ``*`` as ``%``."""
+    wildcards = {"%": ".*", "*": ".*", "_": "."}
+    regex = "".join(
+        wildcards.get(token) or re.escape(token[-1]) for token in re.findall(r"\\.|.", pattern, re.DOTALL)
+    )
+    return re.fullmatch(regex, value, re.DOTALL | (re.IGNORECASE if ignore_case else 0)) is not None
+
+
 def evaluate_predicate(row: Dict[str, Any], predicate: str) -> bool:
     """Evaluate one ``col.op.value`` predicate against an in-memory row.
 
@@ -143,8 +167,13 @@ def evaluate_predicate(row: Dict[str, Any], predicate: str) -> bool:
     column, op, raw = parse_predicate(predicate)
     if op not in _EVALUATABLE_OPS:
         return False
+    raw = unquote_value(raw)
     value = resolve_dotted(row, column)
 
+    if value is None and op != "is":
+        # SQL: a comparison with NULL is unknown. In an ``or_`` list unknown
+        # keeps a row no more than false does.
+        return False
     if op == "eq":
         return value == _coerce_literal(raw)
     if op == "neq":
@@ -158,26 +187,18 @@ def evaluate_predicate(row: Dict[str, Any], predicate: str) -> bool:
             return value is not None
         return False
     if op == "gte":
-        return str(value or "") >= raw
+        return str(value) >= raw
     if op == "lte":
-        return str(value or "") <= raw
+        return str(value) <= raw
     if op == "gt":
-        return str(value or "") > raw
+        return str(value) > raw
     if op == "lt":
-        return str(value or "") < raw
-    if op == "ilike":
-        pattern = raw.strip("%")
-        if pattern == raw:  # no wildcards -> case-insensitive equality
-            return str(value or "").lower() == raw.lower()
-        return pattern.lower() in str(value or "").lower()
-    if op == "like":
-        pattern = raw.strip("%")
-        if pattern == raw:
-            return str(value or "") == raw
-        return pattern in str(value or "")
+        return str(value) < raw
+    if op in ("ilike", "like"):
+        return like_matches(raw, str(value), ignore_case=op == "ilike")
     if op == "in":
         allowed = [item.strip() for item in raw.strip("()").split(",") if item.strip()]
-        return str(value or "") in allowed or value in allowed
+        return str(value) in allowed or value in allowed
     # Unreachable: ops not in _EVALUATABLE_OPS return False above, and every
     # evaluatable op is handled by one of the ifs.
     return False  # pragma: no cover - all evaluatable ops handled above

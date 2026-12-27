@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$BodyProfileModel {
 
- String get id;@JsonKey(name: 'user_id') String get userId; String get name;@JsonKey(name: 'height_cm') double get heightCm;@JsonKey(name: 'weight_kg') double get weightKg;@JsonKey(name: 'body_shape') String get bodyShape;@JsonKey(name: 'skin_tone') String get skinTone;@JsonKey(name: 'is_default') bool get isDefault;@JsonKey(name: 'created_at') DateTime? get createdAt;@JsonKey(name: 'updated_at') DateTime? get updatedAt;
+ String get id;@JsonKey(name: 'user_id') String get userId; String get name;@JsonKey(name: 'height_cm') double get heightCm;@JsonKey(name: 'weight_kg') double get weightKg;@JsonKey(name: 'body_shape') String get bodyShape;@JsonKey(name: 'skin_tone') String get skinTone;@JsonKey(name: 'is_default') bool get isDefault;@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? get createdAt;@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? get updatedAt;
 /// Create a copy of BodyProfileModel
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -48,7 +48,7 @@ abstract mixin class $BodyProfileModelCopyWith<$Res>  {
   factory $BodyProfileModelCopyWith(BodyProfileModel value, $Res Function(BodyProfileModel) _then) = _$BodyProfileModelCopyWithImpl;
 @useResult
 $Res call({
- String id,@JsonKey(name: 'user_id') String userId, String name,@JsonKey(name: 'height_cm') double heightCm,@JsonKey(name: 'weight_kg') double weightKg,@JsonKey(name: 'body_shape') String bodyShape,@JsonKey(name: 'skin_tone') String skinTone,@JsonKey(name: 'is_default') bool isDefault,@JsonKey(name: 'created_at') DateTime? createdAt,@JsonKey(name: 'updated_at') DateTime? updatedAt
+ String id,@JsonKey(name: 'user_id') String userId, String name,@JsonKey(name: 'height_cm') double heightCm,@JsonKey(name: 'weight_kg') double weightKg,@JsonKey(name: 'body_shape') String bodyShape,@JsonKey(name: 'skin_tone') String skinTone,@JsonKey(name: 'is_default') bool isDefault,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt
 });
 
 
@@ -162,7 +162,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name, @JsonKey(name: 'height_cm')  double heightCm, @JsonKey(name: 'weight_kg')  double weightKg, @JsonKey(name: 'body_shape')  String bodyShape, @JsonKey(name: 'skin_tone')  String skinTone, @JsonKey(name: 'is_default')  bool isDefault, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name, @JsonKey(name: 'height_cm')  double heightCm, @JsonKey(name: 'weight_kg')  double weightKg, @JsonKey(name: 'body_shape')  String bodyShape, @JsonKey(name: 'skin_tone')  String skinTone, @JsonKey(name: 'is_default')  bool isDefault, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _BodyProfileModel() when $default != null:
 return $default(_that.id,_that.userId,_that.name,_that.heightCm,_that.weightKg,_that.bodyShape,_that.skinTone,_that.isDefault,_that.createdAt,_that.updatedAt);case _:
@@ -183,7 +183,7 @@ return $default(_that.id,_that.userId,_that.name,_that.heightCm,_that.weightKg,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name, @JsonKey(name: 'height_cm')  double heightCm, @JsonKey(name: 'weight_kg')  double weightKg, @JsonKey(name: 'body_shape')  String bodyShape, @JsonKey(name: 'skin_tone')  String skinTone, @JsonKey(name: 'is_default')  bool isDefault, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name, @JsonKey(name: 'height_cm')  double heightCm, @JsonKey(name: 'weight_kg')  double weightKg, @JsonKey(name: 'body_shape')  String bodyShape, @JsonKey(name: 'skin_tone')  String skinTone, @JsonKey(name: 'is_default')  bool isDefault, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)  $default,) {final _that = this;
 switch (_that) {
 case _BodyProfileModel():
 return $default(_that.id,_that.userId,_that.name,_that.heightCm,_that.weightKg,_that.bodyShape,_that.skinTone,_that.isDefault,_that.createdAt,_that.updatedAt);case _:
@@ -203,7 +203,7 @@ return $default(_that.id,_that.userId,_that.name,_that.heightCm,_that.weightKg,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'user_id')  String userId,  String name, @JsonKey(name: 'height_cm')  double heightCm, @JsonKey(name: 'weight_kg')  double weightKg, @JsonKey(name: 'body_shape')  String bodyShape, @JsonKey(name: 'skin_tone')  String skinTone, @JsonKey(name: 'is_default')  bool isDefault, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'user_id')  String userId,  String name, @JsonKey(name: 'height_cm')  double heightCm, @JsonKey(name: 'weight_kg')  double weightKg, @JsonKey(name: 'body_shape')  String bodyShape, @JsonKey(name: 'skin_tone')  String skinTone, @JsonKey(name: 'is_default')  bool isDefault, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)?  $default,) {final _that = this;
 switch (_that) {
 case _BodyProfileModel() when $default != null:
 return $default(_that.id,_that.userId,_that.name,_that.heightCm,_that.weightKg,_that.bodyShape,_that.skinTone,_that.isDefault,_that.createdAt,_that.updatedAt);case _:
@@ -218,7 +218,7 @@ return $default(_that.id,_that.userId,_that.name,_that.heightCm,_that.weightKg,_
 @JsonSerializable()
 
 class _BodyProfileModel implements BodyProfileModel {
-  const _BodyProfileModel({required this.id, @JsonKey(name: 'user_id') required this.userId, required this.name, @JsonKey(name: 'height_cm') required this.heightCm, @JsonKey(name: 'weight_kg') required this.weightKg, @JsonKey(name: 'body_shape') required this.bodyShape, @JsonKey(name: 'skin_tone') required this.skinTone, @JsonKey(name: 'is_default') this.isDefault = false, @JsonKey(name: 'created_at') this.createdAt, @JsonKey(name: 'updated_at') this.updatedAt});
+  const _BodyProfileModel({required this.id, @JsonKey(name: 'user_id') required this.userId, required this.name, @JsonKey(name: 'height_cm') required this.heightCm, @JsonKey(name: 'weight_kg') required this.weightKg, @JsonKey(name: 'body_shape') required this.bodyShape, @JsonKey(name: 'skin_tone') required this.skinTone, @JsonKey(name: 'is_default') this.isDefault = false, @JsonKey(name: 'created_at', fromJson: serverTimestamp) this.createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp) this.updatedAt});
   factory _BodyProfileModel.fromJson(Map<String, dynamic> json) => _$BodyProfileModelFromJson(json);
 
 @override final  String id;
@@ -229,8 +229,8 @@ class _BodyProfileModel implements BodyProfileModel {
 @override@JsonKey(name: 'body_shape') final  String bodyShape;
 @override@JsonKey(name: 'skin_tone') final  String skinTone;
 @override@JsonKey(name: 'is_default') final  bool isDefault;
-@override@JsonKey(name: 'created_at') final  DateTime? createdAt;
-@override@JsonKey(name: 'updated_at') final  DateTime? updatedAt;
+@override@JsonKey(name: 'created_at', fromJson: serverTimestamp) final  DateTime? createdAt;
+@override@JsonKey(name: 'updated_at', fromJson: serverTimestamp) final  DateTime? updatedAt;
 
 /// Create a copy of BodyProfileModel
 /// with the given fields replaced by the non-null parameter values.
@@ -265,7 +265,7 @@ abstract mixin class _$BodyProfileModelCopyWith<$Res> implements $BodyProfileMod
   factory _$BodyProfileModelCopyWith(_BodyProfileModel value, $Res Function(_BodyProfileModel) _then) = __$BodyProfileModelCopyWithImpl;
 @override @useResult
 $Res call({
- String id,@JsonKey(name: 'user_id') String userId, String name,@JsonKey(name: 'height_cm') double heightCm,@JsonKey(name: 'weight_kg') double weightKg,@JsonKey(name: 'body_shape') String bodyShape,@JsonKey(name: 'skin_tone') String skinTone,@JsonKey(name: 'is_default') bool isDefault,@JsonKey(name: 'created_at') DateTime? createdAt,@JsonKey(name: 'updated_at') DateTime? updatedAt
+ String id,@JsonKey(name: 'user_id') String userId, String name,@JsonKey(name: 'height_cm') double heightCm,@JsonKey(name: 'weight_kg') double weightKg,@JsonKey(name: 'body_shape') String bodyShape,@JsonKey(name: 'skin_tone') String skinTone,@JsonKey(name: 'is_default') bool isDefault,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt
 });
 
 
@@ -779,8 +779,8 @@ return $default(_that.name,_that.heightCm,_that.weightKg,_that.bodyShape,_that.s
 }
 
 /// @nodoc
-@JsonSerializable()
 
+@JsonSerializable(includeIfNull: false)
 class _UpdateBodyProfileRequest implements UpdateBodyProfileRequest {
   const _UpdateBodyProfileRequest({this.name, @JsonKey(name: 'height_cm') this.heightCm, @JsonKey(name: 'weight_kg') this.weightKg, @JsonKey(name: 'body_shape') this.bodyShape, @JsonKey(name: 'skin_tone') this.skinTone, @JsonKey(name: 'is_default') this.isDefault});
   factory _UpdateBodyProfileRequest.fromJson(Map<String, dynamic> json) => _$UpdateBodyProfileRequestFromJson(json);

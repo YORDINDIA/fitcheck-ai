@@ -127,6 +127,7 @@ class SSEService {
       }
 
       String buffer = '';
+      var skipLineFeed = false;
       // ponytail: cap the buffer so a stalled/malformed stream (no "\n\n"
       // boundary ever arriving) can't grow it unbounded. 4MB: live
       // image_complete events carry full base64 (a 1024px photo at ~85%
@@ -134,23 +135,32 @@ class SSEService {
       // event larger than the cap throws mid-event and kills the stream.
       // The backend strips base64 from replayed history, so the cap only
       // needs to fit one live event, not a replay burst.
-      const maxBufferBytes = 4 * 1024 * 1024;
+      const maxEventLength = 4 * 1024 * 1024;
 
       await for (final chunk in response.stream.transform(utf8.decoder)) {
+        if (chunk.isEmpty) continue;
         // Normalize line endings because many SSE servers (including
         // sse-starlette) emit CRLF. Our parser operates on LF-delimited chunks.
-        buffer += chunk.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-
-        if (buffer.length > maxBufferBytes) {
-          throw SSEException(
-            'SSE buffer exceeded maximum size of $maxBufferBytes bytes '
-            'without a complete event',
-          );
-        }
+        // A CRLF split across two chunks already ended its line at the CR, so
+        // the LF that opens the next chunk is not a second line ending.
+        final text = skipLineFeed && chunk.startsWith('\n')
+            ? chunk.substring(1)
+            : chunk;
+        skipLineFeed = chunk.endsWith('\r');
+        buffer += text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
 
         // Parse SSE format: "event: type\ndata: {...}\n\n"
         while (true) {
           final eventEnd = buffer.indexOf('\n\n');
+          // Measured per event, not per read: several complete events may
+          // arrive in one chunk. An unfinished event may hold the first of
+          // its two closing newlines.
+          final length = eventEnd == -1 ? buffer.length - 1 : eventEnd;
+          if (length > maxEventLength) {
+            throw SSEException(
+              'SSE event exceeded the maximum size of $maxEventLength',
+            );
+          }
           if (eventEnd == -1) {
             break;
           }

@@ -20,10 +20,6 @@ class JobNotifications {
   bool _ready = false;
   bool _permissionsRequested = false;
 
-  /// Payloads the registry emits. `jobs` opens the activity list;
-  /// `job:<id>` opens it too (the list highlights the job).
-  static const String jobsPayload = 'jobs';
-
   static String jobPayload(String jobId) => 'job:$jobId';
 
   /// Notification ids are 32-bit signed on Android: mask to 31 bits. The

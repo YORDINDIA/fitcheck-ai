@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../../core/utils/server_timestamp.dart';
+
 // ignore_for_file: invalid_annotation_target
 // `@JsonKey` on freezed constructor params is the idiomatic, supported usage
 // (freezed FAQ); the analyzer emits a false-positive warning for it.
@@ -52,7 +54,7 @@ abstract class FeedbackResponse with _$FeedbackResponse {
     required TicketCategory category,
     required String subject,
     required TicketStatus status,
-    @JsonKey(name: 'created_at') required DateTime createdAt,
+    @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) required DateTime createdAt,
     required String message,
   }) = _FeedbackResponse;
 
@@ -68,7 +70,7 @@ abstract class TicketListItem with _$TicketListItem {
     required TicketCategory category,
     required String subject,
     required TicketStatus status,
-    @JsonKey(name: 'created_at') required DateTime createdAt,
+    @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) required DateTime createdAt,
   }) = _TicketListItem;
 
   factory TicketListItem.fromJson(Map<String, dynamic> json) =>

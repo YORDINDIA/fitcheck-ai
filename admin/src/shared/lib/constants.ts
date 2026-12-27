@@ -36,13 +36,3 @@ export const STORAGE_KEYS = {
   /** returnTo stashed before the Google OAuth redirect, consumed by /auth/callback */
   oauthReturnTo: 'fitcheck-admin-oauth-return-to',
 } as const
-
-/** Date-range presets for filters (days). */
-export const DATE_RANGE_OPTIONS = [
-  { key: '7d', labelKey: 'dateRanges.last7d', days: 7 },
-  { key: '30d', labelKey: 'dateRanges.last30d', days: 30 },
-  { key: '90d', labelKey: 'dateRanges.last90d', days: 90 },
-  { key: 'all', labelKey: 'dateRanges.all', days: null },
-] as const
-
-export type DateRangeKey = (typeof DATE_RANGE_OPTIONS)[number]['key']

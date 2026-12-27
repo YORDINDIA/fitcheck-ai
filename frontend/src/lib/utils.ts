@@ -20,6 +20,16 @@ export function formatUsd(cents: number): string {
   return formatCurrencyFromCentsLocalized(cents);
 }
 
+/** Move a date by whole months. A day the target month lacks becomes its last day. */
+export function addMonths(date: Date, months: number): Date {
+  const result = new Date(date);
+  result.setDate(1);
+  result.setMonth(result.getMonth() + months);
+  const lastDay = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+  result.setDate(Math.min(date.getDate(), lastDay));
+  return result;
+}
+
 /**
  * Convert file to base64
  */

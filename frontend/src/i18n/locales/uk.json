@@ -209,8 +209,6 @@
   "common.termsOfService": "Умови використання",
   "common.unsavedChanges": "Незбережені зміни — натисніть Зберегти налаштування.",
   "dashboard.addFirstPhotos": "Додати перші фото",
-  "dashboard.aiTools": "Інструменти ШІ",
-  "dashboard.createOutfit": "Створити образ",
   "dashboard.emptySubtitle": "Почніть з кількох фото одягу. ШІ знайде кожну річ, щоб ви могли складати образи.",
   "dashboard.howItWorks": "Як це працює",
   "dashboard.loadErrorBody": "Не вдалося підключитися до сервера. Перевірте зв'язок і спробуйте знову.",
@@ -331,7 +329,6 @@
   "filters.listView": "Список",
   "filters.name": "Назва",
   "filters.quickFilters": "Швидкі фільтри",
-  "filters.removeCategory": "Прибрати фільтр категорії",
   "filters.removeColor": "Прибрати фільтр кольору",
   "filters.removeCondition": "Прибрати фільтр стану",
   "filters.removeFavorites": "Прибрати фільтр улюблених",
@@ -784,7 +781,7 @@
   "taxonomy.style.sporty": "Спортивний",
   "taxonomy.style.streetwear": "Стрітвір",
   "taxonomy.style.vintage": "Вінтаж",
-  "taxonomy.usecase.date": "Співбесіда",
+  "taxonomy.usecase.date": "Побачення",
   "taxonomy.usecase.dinner": "Вечеря",
   "taxonomy.usecase.formal": "Офіційний",
   "taxonomy.usecase.gym": "Тренування",
@@ -842,5 +839,7 @@
   "welcome.styles": "Стилі",
   "welcome.whatDoYouWearMost": "Що ви носите найчастіше?",
   "welcome.whoAreWeStyling": "Кого ми стилізуємо?",
-  "welcome.whoDescription": "Визначає модель для спроб та фотосесій. Зміняється в профілі."
+  "welcome.whoDescription": "Визначає модель для спроб та фотосесій. Зміняється в профілі.",
+  "filters.allColors": "Усі кольори",
+  "filters.allUseCases": "Усі призначення"
 }

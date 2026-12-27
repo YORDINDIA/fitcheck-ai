@@ -110,7 +110,7 @@ class FeedbackService:
             "id, category, subject, status, created_at"
         ).eq("user_id", user_id).order(
             "created_at", desc=True
-        ).range(offset, offset + limit - 1).execute)
+        ).order("id").range(offset, offset + limit - 1).execute)
 
         tickets = [
             TicketListItem(

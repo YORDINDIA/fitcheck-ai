@@ -256,7 +256,7 @@
   "filters.category": "Categorie",
   "filters.color": "Kleur",
   "filters.condition": "Staat",
-  "filters.useCase": "Gebruiksgedeelte",
+  "filters.useCase": "Gelegenheid",
   "filters.customUseCase": "Eigengebruik",
   "filters.customUseCasePlaceholder": "Eigengebruik…",
   "filters.quickFilters": "Snel filters",
@@ -268,7 +268,6 @@
   "filters.gridView": "Rasterweergave",
   "filters.listView": "Lijstweergave",
   "filters.active": "Actief:",
-  "filters.removeCategory": "Verwijder categorie-filter",
   "filters.removeColor": "Verwijder kleur-filter",
   "filters.removeUseCase": "Verwijder gebruiksgedeelte-filter",
   "filters.removeCondition": "Verwijder staat-filter",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI catalogeert elk item (studiofoto's optimaliseren op de achtergrond)",
   "dashboard.stepOutfit": "3. Outfit",
   "dashboard.stepOutfitBody": "combineer items en genereer looks",
-  "dashboard.aiTools": "AI tools",
   "dashboard.quickActions": "Snelacties",
   "dashboard.recentItems": "Recent items",
-  "dashboard.createOutfit": "Styling maken",
   "dashboard.statItems": "Totaal items",
   "dashboard.statOutfits": "Outfits gemaakt",
   "dashboard.statWears": "Keer gedragen",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Genereer er een om deze outfit te zien.",
   "outfits.lastWorn": "Laat gedragen",
   "outfits.generationFailed": "Genereren mislukt. Gebruik 'Nog een poging' om opnieuw te proberen.",
-  "calendar.upcomingEvents": "Aankomende evenementen"
+  "calendar.upcomingEvents": "Aankomende evenementen",
+  "filters.allColors": "Alle kleuren",
+  "filters.allUseCases": "Alle gelegenheden"
 }

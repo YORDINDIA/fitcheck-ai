@@ -18,7 +18,7 @@ mixin _$OutfitModel {
  String get id;@JsonKey(name: 'user_id') String get userId; String get name; String? get description;@JsonKey(name: 'item_ids') List<String> get itemIds;// Tolerant decode: unknown/null → null. One legacy row (e.g.
 // style='Old Money') must not fail the whole list (see
 // tolerant_enum_converter.dart).
-@TolerantStyleConverter() Style? get style;@SeasonApiConverter() Season? get season; String? get occasion; List<String>? get tags;@JsonKey(name: 'is_favorite') bool get isFavorite;@JsonKey(name: 'is_draft') bool get isDraft;@JsonKey(name: 'is_public') bool get isPublic;@JsonKey(name: 'worn_count') int get wornCount;@JsonKey(name: 'last_worn_at') DateTime? get lastWornAt;@JsonKey(name: 'outfit_images') List<OutfitImage>? get outfitImages; List<ItemModel>? get items;@JsonKey(name: 'created_at') DateTime? get createdAt;@JsonKey(name: 'updated_at') DateTime? get updatedAt;
+@TolerantStyleConverter() Style? get style;@SeasonApiConverter() Season? get season; String? get occasion; List<String>? get tags;@JsonKey(name: 'is_favorite') bool get isFavorite;@JsonKey(name: 'is_draft') bool get isDraft;@JsonKey(name: 'is_public') bool get isPublic;@JsonKey(name: 'worn_count') int get wornCount;@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? get lastWornAt;@JsonKey(name: 'outfit_images') List<OutfitImage>? get outfitImages; List<ItemModel>? get items;@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? get createdAt;@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? get updatedAt;
 /// Create a copy of OutfitModel
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -51,7 +51,7 @@ abstract mixin class $OutfitModelCopyWith<$Res>  {
   factory $OutfitModelCopyWith(OutfitModel value, $Res Function(OutfitModel) _then) = _$OutfitModelCopyWithImpl;
 @useResult
 $Res call({
- String id,@JsonKey(name: 'user_id') String userId, String name, String? description,@JsonKey(name: 'item_ids') List<String> itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool isFavorite,@JsonKey(name: 'is_draft') bool isDraft,@JsonKey(name: 'is_public') bool isPublic,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at') DateTime? lastWornAt,@JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages, List<ItemModel>? items,@JsonKey(name: 'created_at') DateTime? createdAt,@JsonKey(name: 'updated_at') DateTime? updatedAt
+ String id,@JsonKey(name: 'user_id') String userId, String name, String? description,@JsonKey(name: 'item_ids') List<String> itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool isFavorite,@JsonKey(name: 'is_draft') bool isDraft,@JsonKey(name: 'is_public') bool isPublic,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,@JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages, List<ItemModel>? items,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt
 });
 
 
@@ -173,7 +173,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at')  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp)  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _OutfitModel() when $default != null:
 return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds,_that.style,_that.season,_that.occasion,_that.tags,_that.isFavorite,_that.isDraft,_that.isPublic,_that.wornCount,_that.lastWornAt,_that.outfitImages,_that.items,_that.createdAt,_that.updatedAt);case _:
@@ -194,7 +194,7 @@ return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at')  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp)  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)  $default,) {final _that = this;
 switch (_that) {
 case _OutfitModel():
 return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds,_that.style,_that.season,_that.occasion,_that.tags,_that.isFavorite,_that.isDraft,_that.isPublic,_that.wornCount,_that.lastWornAt,_that.outfitImages,_that.items,_that.createdAt,_that.updatedAt);case _:
@@ -214,7 +214,7 @@ return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at')  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at')  DateTime? createdAt, @JsonKey(name: 'updated_at')  DateTime? updatedAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'user_id')  String userId,  String name,  String? description, @JsonKey(name: 'item_ids')  List<String> itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool isFavorite, @JsonKey(name: 'is_draft')  bool isDraft, @JsonKey(name: 'is_public')  bool isPublic, @JsonKey(name: 'worn_count')  int wornCount, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp)  DateTime? lastWornAt, @JsonKey(name: 'outfit_images')  List<OutfitImage>? outfitImages,  List<ItemModel>? items, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp)  DateTime? updatedAt)?  $default,) {final _that = this;
 switch (_that) {
 case _OutfitModel() when $default != null:
 return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds,_that.style,_that.season,_that.occasion,_that.tags,_that.isFavorite,_that.isDraft,_that.isPublic,_that.wornCount,_that.lastWornAt,_that.outfitImages,_that.items,_that.createdAt,_that.updatedAt);case _:
@@ -229,7 +229,7 @@ return $default(_that.id,_that.userId,_that.name,_that.description,_that.itemIds
 @JsonSerializable()
 
 class _OutfitModel implements OutfitModel {
-  const _OutfitModel({required this.id, @JsonKey(name: 'user_id') required this.userId, required this.name, this.description, @JsonKey(name: 'item_ids') required final  List<String> itemIds, @TolerantStyleConverter() this.style, @SeasonApiConverter() this.season, this.occasion, final  List<String>? tags, @JsonKey(name: 'is_favorite') this.isFavorite = false, @JsonKey(name: 'is_draft') this.isDraft = false, @JsonKey(name: 'is_public') this.isPublic = false, @JsonKey(name: 'worn_count') this.wornCount = 0, @JsonKey(name: 'last_worn_at') this.lastWornAt, @JsonKey(name: 'outfit_images') final  List<OutfitImage>? outfitImages, final  List<ItemModel>? items, @JsonKey(name: 'created_at') this.createdAt, @JsonKey(name: 'updated_at') this.updatedAt}): _itemIds = itemIds,_tags = tags,_outfitImages = outfitImages,_items = items;
+  const _OutfitModel({required this.id, @JsonKey(name: 'user_id') required this.userId, required this.name, this.description, @JsonKey(name: 'item_ids') required final  List<String> itemIds, @TolerantStyleConverter() this.style, @SeasonApiConverter() this.season, this.occasion, final  List<String>? tags, @JsonKey(name: 'is_favorite') this.isFavorite = false, @JsonKey(name: 'is_draft') this.isDraft = false, @JsonKey(name: 'is_public') this.isPublic = false, @JsonKey(name: 'worn_count') this.wornCount = 0, @JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) this.lastWornAt, @JsonKey(name: 'outfit_images') final  List<OutfitImage>? outfitImages, final  List<ItemModel>? items, @JsonKey(name: 'created_at', fromJson: serverTimestamp) this.createdAt, @JsonKey(name: 'updated_at', fromJson: serverTimestamp) this.updatedAt}): _itemIds = itemIds,_tags = tags,_outfitImages = outfitImages,_items = items;
   factory _OutfitModel.fromJson(Map<String, dynamic> json) => _$OutfitModelFromJson(json);
 
 @override final  String id;
@@ -262,7 +262,7 @@ class _OutfitModel implements OutfitModel {
 @override@JsonKey(name: 'is_draft') final  bool isDraft;
 @override@JsonKey(name: 'is_public') final  bool isPublic;
 @override@JsonKey(name: 'worn_count') final  int wornCount;
-@override@JsonKey(name: 'last_worn_at') final  DateTime? lastWornAt;
+@override@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) final  DateTime? lastWornAt;
  final  List<OutfitImage>? _outfitImages;
 @override@JsonKey(name: 'outfit_images') List<OutfitImage>? get outfitImages {
   final value = _outfitImages;
@@ -281,8 +281,8 @@ class _OutfitModel implements OutfitModel {
   return EqualUnmodifiableListView(value);
 }
 
-@override@JsonKey(name: 'created_at') final  DateTime? createdAt;
-@override@JsonKey(name: 'updated_at') final  DateTime? updatedAt;
+@override@JsonKey(name: 'created_at', fromJson: serverTimestamp) final  DateTime? createdAt;
+@override@JsonKey(name: 'updated_at', fromJson: serverTimestamp) final  DateTime? updatedAt;
 
 /// Create a copy of OutfitModel
 /// with the given fields replaced by the non-null parameter values.
@@ -317,7 +317,7 @@ abstract mixin class _$OutfitModelCopyWith<$Res> implements $OutfitModelCopyWith
   factory _$OutfitModelCopyWith(_OutfitModel value, $Res Function(_OutfitModel) _then) = __$OutfitModelCopyWithImpl;
 @override @useResult
 $Res call({
- String id,@JsonKey(name: 'user_id') String userId, String name, String? description,@JsonKey(name: 'item_ids') List<String> itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool isFavorite,@JsonKey(name: 'is_draft') bool isDraft,@JsonKey(name: 'is_public') bool isPublic,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at') DateTime? lastWornAt,@JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages, List<ItemModel>? items,@JsonKey(name: 'created_at') DateTime? createdAt,@JsonKey(name: 'updated_at') DateTime? updatedAt
+ String id,@JsonKey(name: 'user_id') String userId, String name, String? description,@JsonKey(name: 'item_ids') List<String> itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool isFavorite,@JsonKey(name: 'is_draft') bool isDraft,@JsonKey(name: 'is_public') bool isPublic,@JsonKey(name: 'worn_count') int wornCount,@JsonKey(name: 'last_worn_at', fromJson: serverTimestamp) DateTime? lastWornAt,@JsonKey(name: 'outfit_images') List<OutfitImage>? outfitImages, List<ItemModel>? items,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt,@JsonKey(name: 'updated_at', fromJson: serverTimestamp) DateTime? updatedAt
 });
 
 
@@ -961,314 +961,6 @@ as List<String>?,
 
 
 /// @nodoc
-mixin _$UpdateOutfitRequest {
-
- String? get name; String? get description;@JsonKey(name: 'item_ids') List<String>? get itemIds;// toJson emits the backend-canonical 'all-season' spelling.
-@TolerantStyleConverter() Style? get style;@SeasonApiConverter() Season? get season; String? get occasion; List<String>? get tags;@JsonKey(name: 'is_favorite') bool? get isFavorite;@JsonKey(name: 'is_draft') bool? get isDraft;@JsonKey(name: 'is_public') bool? get isPublic;
-/// Create a copy of UpdateOutfitRequest
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$UpdateOutfitRequestCopyWith<UpdateOutfitRequest> get copyWith => _$UpdateOutfitRequestCopyWithImpl<UpdateOutfitRequest>(this as UpdateOutfitRequest, _$identity);
-
-  /// Serializes this UpdateOutfitRequest to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is UpdateOutfitRequest&&(identical(other.name, name) || other.name == name)&&(identical(other.description, description) || other.description == description)&&const DeepCollectionEquality().equals(other.itemIds, itemIds)&&(identical(other.style, style) || other.style == style)&&(identical(other.season, season) || other.season == season)&&(identical(other.occasion, occasion) || other.occasion == occasion)&&const DeepCollectionEquality().equals(other.tags, tags)&&(identical(other.isFavorite, isFavorite) || other.isFavorite == isFavorite)&&(identical(other.isDraft, isDraft) || other.isDraft == isDraft)&&(identical(other.isPublic, isPublic) || other.isPublic == isPublic));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode => Object.hash(runtimeType,name,description,const DeepCollectionEquality().hash(itemIds),style,season,occasion,const DeepCollectionEquality().hash(tags),isFavorite,isDraft,isPublic);
-
-@override
-String toString() {
-  return 'UpdateOutfitRequest(name: $name, description: $description, itemIds: $itemIds, style: $style, season: $season, occasion: $occasion, tags: $tags, isFavorite: $isFavorite, isDraft: $isDraft, isPublic: $isPublic)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $UpdateOutfitRequestCopyWith<$Res>  {
-  factory $UpdateOutfitRequestCopyWith(UpdateOutfitRequest value, $Res Function(UpdateOutfitRequest) _then) = _$UpdateOutfitRequestCopyWithImpl;
-@useResult
-$Res call({
- String? name, String? description,@JsonKey(name: 'item_ids') List<String>? itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool? isFavorite,@JsonKey(name: 'is_draft') bool? isDraft,@JsonKey(name: 'is_public') bool? isPublic
-});
-
-
-
-
-}
-/// @nodoc
-class _$UpdateOutfitRequestCopyWithImpl<$Res>
-    implements $UpdateOutfitRequestCopyWith<$Res> {
-  _$UpdateOutfitRequestCopyWithImpl(this._self, this._then);
-
-  final UpdateOutfitRequest _self;
-  final $Res Function(UpdateOutfitRequest) _then;
-
-/// Create a copy of UpdateOutfitRequest
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? name = freezed,Object? description = freezed,Object? itemIds = freezed,Object? style = freezed,Object? season = freezed,Object? occasion = freezed,Object? tags = freezed,Object? isFavorite = freezed,Object? isDraft = freezed,Object? isPublic = freezed,}) {
-  return _then(_self.copyWith(
-name: freezed == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
-as String?,description: freezed == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
-as String?,itemIds: freezed == itemIds ? _self.itemIds : itemIds // ignore: cast_nullable_to_non_nullable
-as List<String>?,style: freezed == style ? _self.style : style // ignore: cast_nullable_to_non_nullable
-as Style?,season: freezed == season ? _self.season : season // ignore: cast_nullable_to_non_nullable
-as Season?,occasion: freezed == occasion ? _self.occasion : occasion // ignore: cast_nullable_to_non_nullable
-as String?,tags: freezed == tags ? _self.tags : tags // ignore: cast_nullable_to_non_nullable
-as List<String>?,isFavorite: freezed == isFavorite ? _self.isFavorite : isFavorite // ignore: cast_nullable_to_non_nullable
-as bool?,isDraft: freezed == isDraft ? _self.isDraft : isDraft // ignore: cast_nullable_to_non_nullable
-as bool?,isPublic: freezed == isPublic ? _self.isPublic : isPublic // ignore: cast_nullable_to_non_nullable
-as bool?,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [UpdateOutfitRequest].
-extension UpdateOutfitRequestPatterns on UpdateOutfitRequest {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _UpdateOutfitRequest value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _UpdateOutfitRequest() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _UpdateOutfitRequest value)  $default,){
-final _that = this;
-switch (_that) {
-case _UpdateOutfitRequest():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _UpdateOutfitRequest value)?  $default,){
-final _that = this;
-switch (_that) {
-case _UpdateOutfitRequest() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? name,  String? description, @JsonKey(name: 'item_ids')  List<String>? itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool? isFavorite, @JsonKey(name: 'is_draft')  bool? isDraft, @JsonKey(name: 'is_public')  bool? isPublic)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _UpdateOutfitRequest() when $default != null:
-return $default(_that.name,_that.description,_that.itemIds,_that.style,_that.season,_that.occasion,_that.tags,_that.isFavorite,_that.isDraft,_that.isPublic);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? name,  String? description, @JsonKey(name: 'item_ids')  List<String>? itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool? isFavorite, @JsonKey(name: 'is_draft')  bool? isDraft, @JsonKey(name: 'is_public')  bool? isPublic)  $default,) {final _that = this;
-switch (_that) {
-case _UpdateOutfitRequest():
-return $default(_that.name,_that.description,_that.itemIds,_that.style,_that.season,_that.occasion,_that.tags,_that.isFavorite,_that.isDraft,_that.isPublic);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? name,  String? description, @JsonKey(name: 'item_ids')  List<String>? itemIds, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season,  String? occasion,  List<String>? tags, @JsonKey(name: 'is_favorite')  bool? isFavorite, @JsonKey(name: 'is_draft')  bool? isDraft, @JsonKey(name: 'is_public')  bool? isPublic)?  $default,) {final _that = this;
-switch (_that) {
-case _UpdateOutfitRequest() when $default != null:
-return $default(_that.name,_that.description,_that.itemIds,_that.style,_that.season,_that.occasion,_that.tags,_that.isFavorite,_that.isDraft,_that.isPublic);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _UpdateOutfitRequest implements UpdateOutfitRequest {
-  const _UpdateOutfitRequest({this.name, this.description, @JsonKey(name: 'item_ids') final  List<String>? itemIds, @TolerantStyleConverter() this.style, @SeasonApiConverter() this.season, this.occasion, final  List<String>? tags, @JsonKey(name: 'is_favorite') this.isFavorite, @JsonKey(name: 'is_draft') this.isDraft, @JsonKey(name: 'is_public') this.isPublic}): _itemIds = itemIds,_tags = tags;
-  factory _UpdateOutfitRequest.fromJson(Map<String, dynamic> json) => _$UpdateOutfitRequestFromJson(json);
-
-@override final  String? name;
-@override final  String? description;
- final  List<String>? _itemIds;
-@override@JsonKey(name: 'item_ids') List<String>? get itemIds {
-  final value = _itemIds;
-  if (value == null) return null;
-  if (_itemIds is EqualUnmodifiableListView) return _itemIds;
-  // ignore: implicit_dynamic_type
-  return EqualUnmodifiableListView(value);
-}
-
-// toJson emits the backend-canonical 'all-season' spelling.
-@override@TolerantStyleConverter() final  Style? style;
-@override@SeasonApiConverter() final  Season? season;
-@override final  String? occasion;
- final  List<String>? _tags;
-@override List<String>? get tags {
-  final value = _tags;
-  if (value == null) return null;
-  if (_tags is EqualUnmodifiableListView) return _tags;
-  // ignore: implicit_dynamic_type
-  return EqualUnmodifiableListView(value);
-}
-
-@override@JsonKey(name: 'is_favorite') final  bool? isFavorite;
-@override@JsonKey(name: 'is_draft') final  bool? isDraft;
-@override@JsonKey(name: 'is_public') final  bool? isPublic;
-
-/// Create a copy of UpdateOutfitRequest
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$UpdateOutfitRequestCopyWith<_UpdateOutfitRequest> get copyWith => __$UpdateOutfitRequestCopyWithImpl<_UpdateOutfitRequest>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$UpdateOutfitRequestToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _UpdateOutfitRequest&&(identical(other.name, name) || other.name == name)&&(identical(other.description, description) || other.description == description)&&const DeepCollectionEquality().equals(other._itemIds, _itemIds)&&(identical(other.style, style) || other.style == style)&&(identical(other.season, season) || other.season == season)&&(identical(other.occasion, occasion) || other.occasion == occasion)&&const DeepCollectionEquality().equals(other._tags, _tags)&&(identical(other.isFavorite, isFavorite) || other.isFavorite == isFavorite)&&(identical(other.isDraft, isDraft) || other.isDraft == isDraft)&&(identical(other.isPublic, isPublic) || other.isPublic == isPublic));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode => Object.hash(runtimeType,name,description,const DeepCollectionEquality().hash(_itemIds),style,season,occasion,const DeepCollectionEquality().hash(_tags),isFavorite,isDraft,isPublic);
-
-@override
-String toString() {
-  return 'UpdateOutfitRequest(name: $name, description: $description, itemIds: $itemIds, style: $style, season: $season, occasion: $occasion, tags: $tags, isFavorite: $isFavorite, isDraft: $isDraft, isPublic: $isPublic)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$UpdateOutfitRequestCopyWith<$Res> implements $UpdateOutfitRequestCopyWith<$Res> {
-  factory _$UpdateOutfitRequestCopyWith(_UpdateOutfitRequest value, $Res Function(_UpdateOutfitRequest) _then) = __$UpdateOutfitRequestCopyWithImpl;
-@override @useResult
-$Res call({
- String? name, String? description,@JsonKey(name: 'item_ids') List<String>? itemIds,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season, String? occasion, List<String>? tags,@JsonKey(name: 'is_favorite') bool? isFavorite,@JsonKey(name: 'is_draft') bool? isDraft,@JsonKey(name: 'is_public') bool? isPublic
-});
-
-
-
-
-}
-/// @nodoc
-class __$UpdateOutfitRequestCopyWithImpl<$Res>
-    implements _$UpdateOutfitRequestCopyWith<$Res> {
-  __$UpdateOutfitRequestCopyWithImpl(this._self, this._then);
-
-  final _UpdateOutfitRequest _self;
-  final $Res Function(_UpdateOutfitRequest) _then;
-
-/// Create a copy of UpdateOutfitRequest
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? name = freezed,Object? description = freezed,Object? itemIds = freezed,Object? style = freezed,Object? season = freezed,Object? occasion = freezed,Object? tags = freezed,Object? isFavorite = freezed,Object? isDraft = freezed,Object? isPublic = freezed,}) {
-  return _then(_UpdateOutfitRequest(
-name: freezed == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
-as String?,description: freezed == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
-as String?,itemIds: freezed == itemIds ? _self._itemIds : itemIds // ignore: cast_nullable_to_non_nullable
-as List<String>?,style: freezed == style ? _self.style : style // ignore: cast_nullable_to_non_nullable
-as Style?,season: freezed == season ? _self.season : season // ignore: cast_nullable_to_non_nullable
-as Season?,occasion: freezed == occasion ? _self.occasion : occasion // ignore: cast_nullable_to_non_nullable
-as String?,tags: freezed == tags ? _self._tags : tags // ignore: cast_nullable_to_non_nullable
-as List<String>?,isFavorite: freezed == isFavorite ? _self.isFavorite : isFavorite // ignore: cast_nullable_to_non_nullable
-as bool?,isDraft: freezed == isDraft ? _self.isDraft : isDraft // ignore: cast_nullable_to_non_nullable
-as bool?,isPublic: freezed == isPublic ? _self.isPublic : isPublic // ignore: cast_nullable_to_non_nullable
-as bool?,
-  ));
-}
-
-
-}
-
-
-/// @nodoc
 mixin _$OutfitsListResponse {
 
  List<OutfitModel> get outfits; int get total; int get page; int get limit;@JsonKey(name: 'has_more') bool get hasMore;
@@ -1550,278 +1242,6 @@ as bool,
 
 
 /// @nodoc
-mixin _$AIGenerationRequest {
-
-@JsonKey(name: 'outfit_id') String get outfitId; String? get pose; String? get lighting;@JsonKey(name: 'body_profile_id') String? get bodyProfileId;
-/// Create a copy of AIGenerationRequest
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$AIGenerationRequestCopyWith<AIGenerationRequest> get copyWith => _$AIGenerationRequestCopyWithImpl<AIGenerationRequest>(this as AIGenerationRequest, _$identity);
-
-  /// Serializes this AIGenerationRequest to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AIGenerationRequest&&(identical(other.outfitId, outfitId) || other.outfitId == outfitId)&&(identical(other.pose, pose) || other.pose == pose)&&(identical(other.lighting, lighting) || other.lighting == lighting)&&(identical(other.bodyProfileId, bodyProfileId) || other.bodyProfileId == bodyProfileId));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode => Object.hash(runtimeType,outfitId,pose,lighting,bodyProfileId);
-
-@override
-String toString() {
-  return 'AIGenerationRequest(outfitId: $outfitId, pose: $pose, lighting: $lighting, bodyProfileId: $bodyProfileId)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $AIGenerationRequestCopyWith<$Res>  {
-  factory $AIGenerationRequestCopyWith(AIGenerationRequest value, $Res Function(AIGenerationRequest) _then) = _$AIGenerationRequestCopyWithImpl;
-@useResult
-$Res call({
-@JsonKey(name: 'outfit_id') String outfitId, String? pose, String? lighting,@JsonKey(name: 'body_profile_id') String? bodyProfileId
-});
-
-
-
-
-}
-/// @nodoc
-class _$AIGenerationRequestCopyWithImpl<$Res>
-    implements $AIGenerationRequestCopyWith<$Res> {
-  _$AIGenerationRequestCopyWithImpl(this._self, this._then);
-
-  final AIGenerationRequest _self;
-  final $Res Function(AIGenerationRequest) _then;
-
-/// Create a copy of AIGenerationRequest
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? outfitId = null,Object? pose = freezed,Object? lighting = freezed,Object? bodyProfileId = freezed,}) {
-  return _then(_self.copyWith(
-outfitId: null == outfitId ? _self.outfitId : outfitId // ignore: cast_nullable_to_non_nullable
-as String,pose: freezed == pose ? _self.pose : pose // ignore: cast_nullable_to_non_nullable
-as String?,lighting: freezed == lighting ? _self.lighting : lighting // ignore: cast_nullable_to_non_nullable
-as String?,bodyProfileId: freezed == bodyProfileId ? _self.bodyProfileId : bodyProfileId // ignore: cast_nullable_to_non_nullable
-as String?,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [AIGenerationRequest].
-extension AIGenerationRequestPatterns on AIGenerationRequest {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _AIGenerationRequest value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _AIGenerationRequest() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _AIGenerationRequest value)  $default,){
-final _that = this;
-switch (_that) {
-case _AIGenerationRequest():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _AIGenerationRequest value)?  $default,){
-final _that = this;
-switch (_that) {
-case _AIGenerationRequest() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(name: 'outfit_id')  String outfitId,  String? pose,  String? lighting, @JsonKey(name: 'body_profile_id')  String? bodyProfileId)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _AIGenerationRequest() when $default != null:
-return $default(_that.outfitId,_that.pose,_that.lighting,_that.bodyProfileId);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(name: 'outfit_id')  String outfitId,  String? pose,  String? lighting, @JsonKey(name: 'body_profile_id')  String? bodyProfileId)  $default,) {final _that = this;
-switch (_that) {
-case _AIGenerationRequest():
-return $default(_that.outfitId,_that.pose,_that.lighting,_that.bodyProfileId);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(name: 'outfit_id')  String outfitId,  String? pose,  String? lighting, @JsonKey(name: 'body_profile_id')  String? bodyProfileId)?  $default,) {final _that = this;
-switch (_that) {
-case _AIGenerationRequest() when $default != null:
-return $default(_that.outfitId,_that.pose,_that.lighting,_that.bodyProfileId);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _AIGenerationRequest implements AIGenerationRequest {
-  const _AIGenerationRequest({@JsonKey(name: 'outfit_id') required this.outfitId, this.pose, this.lighting, @JsonKey(name: 'body_profile_id') this.bodyProfileId});
-  factory _AIGenerationRequest.fromJson(Map<String, dynamic> json) => _$AIGenerationRequestFromJson(json);
-
-@override@JsonKey(name: 'outfit_id') final  String outfitId;
-@override final  String? pose;
-@override final  String? lighting;
-@override@JsonKey(name: 'body_profile_id') final  String? bodyProfileId;
-
-/// Create a copy of AIGenerationRequest
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$AIGenerationRequestCopyWith<_AIGenerationRequest> get copyWith => __$AIGenerationRequestCopyWithImpl<_AIGenerationRequest>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$AIGenerationRequestToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AIGenerationRequest&&(identical(other.outfitId, outfitId) || other.outfitId == outfitId)&&(identical(other.pose, pose) || other.pose == pose)&&(identical(other.lighting, lighting) || other.lighting == lighting)&&(identical(other.bodyProfileId, bodyProfileId) || other.bodyProfileId == bodyProfileId));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode => Object.hash(runtimeType,outfitId,pose,lighting,bodyProfileId);
-
-@override
-String toString() {
-  return 'AIGenerationRequest(outfitId: $outfitId, pose: $pose, lighting: $lighting, bodyProfileId: $bodyProfileId)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$AIGenerationRequestCopyWith<$Res> implements $AIGenerationRequestCopyWith<$Res> {
-  factory _$AIGenerationRequestCopyWith(_AIGenerationRequest value, $Res Function(_AIGenerationRequest) _then) = __$AIGenerationRequestCopyWithImpl;
-@override @useResult
-$Res call({
-@JsonKey(name: 'outfit_id') String outfitId, String? pose, String? lighting,@JsonKey(name: 'body_profile_id') String? bodyProfileId
-});
-
-
-
-
-}
-/// @nodoc
-class __$AIGenerationRequestCopyWithImpl<$Res>
-    implements _$AIGenerationRequestCopyWith<$Res> {
-  __$AIGenerationRequestCopyWithImpl(this._self, this._then);
-
-  final _AIGenerationRequest _self;
-  final $Res Function(_AIGenerationRequest) _then;
-
-/// Create a copy of AIGenerationRequest
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? outfitId = null,Object? pose = freezed,Object? lighting = freezed,Object? bodyProfileId = freezed,}) {
-  return _then(_AIGenerationRequest(
-outfitId: null == outfitId ? _self.outfitId : outfitId // ignore: cast_nullable_to_non_nullable
-as String,pose: freezed == pose ? _self.pose : pose // ignore: cast_nullable_to_non_nullable
-as String?,lighting: freezed == lighting ? _self.lighting : lighting // ignore: cast_nullable_to_non_nullable
-as String?,bodyProfileId: freezed == bodyProfileId ? _self.bodyProfileId : bodyProfileId // ignore: cast_nullable_to_non_nullable
-as String?,
-  ));
-}
-
-
-}
-
-
-/// @nodoc
 mixin _$SharedOutfitModel {
 
  String get id; String get name; String? get description;// Nullable + tolerant decode: the DB columns are nullable, the public
@@ -1831,7 +1251,7 @@ mixin _$SharedOutfitModel {
 @TolerantStyleConverter() Style? get style;@SeasonApiConverter() Season? get season;@JsonKey(name: 'item_images') List<String> get itemImages;@JsonKey(name: 'outfit_images') List<String>? get outfitImages;/// Durable bucket key of the primary outfit image (A10b-10): the share
 /// endpoint serves short-lived presigned URLs, so the key lets the page
 /// re-mint a fresh URL when a long-open share's cached one expires.
-@JsonKey(name: 'outfit_storage_path') String? get outfitStoragePath;@JsonKey(name: 'created_at') DateTime get createdAt;@JsonKey(name: 'share_count') int get shareCount;@JsonKey(name: 'view_count') int get viewCount;
+@JsonKey(name: 'outfit_storage_path') String? get outfitStoragePath;@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime get createdAt;@JsonKey(name: 'share_count') int get shareCount;@JsonKey(name: 'view_count') int get viewCount;
 /// Create a copy of SharedOutfitModel
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1864,7 +1284,7 @@ abstract mixin class $SharedOutfitModelCopyWith<$Res>  {
   factory $SharedOutfitModelCopyWith(SharedOutfitModel value, $Res Function(SharedOutfitModel) _then) = _$SharedOutfitModelCopyWithImpl;
 @useResult
 $Res call({
- String id, String name, String? description,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season,@JsonKey(name: 'item_images') List<String> itemImages,@JsonKey(name: 'outfit_images') List<String>? outfitImages,@JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,@JsonKey(name: 'created_at') DateTime createdAt,@JsonKey(name: 'share_count') int shareCount,@JsonKey(name: 'view_count') int viewCount
+ String id, String name, String? description,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season,@JsonKey(name: 'item_images') List<String> itemImages,@JsonKey(name: 'outfit_images') List<String>? outfitImages,@JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime createdAt,@JsonKey(name: 'share_count') int shareCount,@JsonKey(name: 'view_count') int viewCount
 });
 
 
@@ -1979,7 +1399,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at')  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _SharedOutfitModel() when $default != null:
 return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_that.itemImages,_that.outfitImages,_that.outfitStoragePath,_that.createdAt,_that.shareCount,_that.viewCount);case _:
@@ -2000,7 +1420,7 @@ return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at')  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)  $default,) {final _that = this;
 switch (_that) {
 case _SharedOutfitModel():
 return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_that.itemImages,_that.outfitImages,_that.outfitStoragePath,_that.createdAt,_that.shareCount,_that.viewCount);case _:
@@ -2020,7 +1440,7 @@ return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at')  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String? description, @TolerantStyleConverter()  Style? style, @SeasonApiConverter()  Season? season, @JsonKey(name: 'item_images')  List<String> itemImages, @JsonKey(name: 'outfit_images')  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path')  String? outfitStoragePath, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp)  DateTime createdAt, @JsonKey(name: 'share_count')  int shareCount, @JsonKey(name: 'view_count')  int viewCount)?  $default,) {final _that = this;
 switch (_that) {
 case _SharedOutfitModel() when $default != null:
 return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_that.itemImages,_that.outfitImages,_that.outfitStoragePath,_that.createdAt,_that.shareCount,_that.viewCount);case _:
@@ -2035,7 +1455,7 @@ return $default(_that.id,_that.name,_that.description,_that.style,_that.season,_
 @JsonSerializable()
 
 class _SharedOutfitModel implements SharedOutfitModel {
-  const _SharedOutfitModel({required this.id, required this.name, this.description, @TolerantStyleConverter() this.style, @SeasonApiConverter() this.season, @JsonKey(name: 'item_images') required final  List<String> itemImages, @JsonKey(name: 'outfit_images') final  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path') this.outfitStoragePath, @JsonKey(name: 'created_at') required this.createdAt, @JsonKey(name: 'share_count') this.shareCount = 0, @JsonKey(name: 'view_count') this.viewCount = 0}): _itemImages = itemImages,_outfitImages = outfitImages;
+  const _SharedOutfitModel({required this.id, required this.name, this.description, @TolerantStyleConverter() this.style, @SeasonApiConverter() this.season, @JsonKey(name: 'item_images') required final  List<String> itemImages, @JsonKey(name: 'outfit_images') final  List<String>? outfitImages, @JsonKey(name: 'outfit_storage_path') this.outfitStoragePath, @JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) required this.createdAt, @JsonKey(name: 'share_count') this.shareCount = 0, @JsonKey(name: 'view_count') this.viewCount = 0}): _itemImages = itemImages,_outfitImages = outfitImages;
   factory _SharedOutfitModel.fromJson(Map<String, dynamic> json) => _$SharedOutfitModelFromJson(json);
 
 @override final  String id;
@@ -2067,7 +1487,7 @@ class _SharedOutfitModel implements SharedOutfitModel {
 /// endpoint serves short-lived presigned URLs, so the key lets the page
 /// re-mint a fresh URL when a long-open share's cached one expires.
 @override@JsonKey(name: 'outfit_storage_path') final  String? outfitStoragePath;
-@override@JsonKey(name: 'created_at') final  DateTime createdAt;
+@override@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) final  DateTime createdAt;
 @override@JsonKey(name: 'share_count') final  int shareCount;
 @override@JsonKey(name: 'view_count') final  int viewCount;
 
@@ -2104,7 +1524,7 @@ abstract mixin class _$SharedOutfitModelCopyWith<$Res> implements $SharedOutfitM
   factory _$SharedOutfitModelCopyWith(_SharedOutfitModel value, $Res Function(_SharedOutfitModel) _then) = __$SharedOutfitModelCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String name, String? description,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season,@JsonKey(name: 'item_images') List<String> itemImages,@JsonKey(name: 'outfit_images') List<String>? outfitImages,@JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,@JsonKey(name: 'created_at') DateTime createdAt,@JsonKey(name: 'share_count') int shareCount,@JsonKey(name: 'view_count') int viewCount
+ String id, String name, String? description,@TolerantStyleConverter() Style? style,@SeasonApiConverter() Season? season,@JsonKey(name: 'item_images') List<String> itemImages,@JsonKey(name: 'outfit_images') List<String>? outfitImages,@JsonKey(name: 'outfit_storage_path') String? outfitStoragePath,@JsonKey(name: 'created_at', fromJson: requiredServerTimestamp) DateTime createdAt,@JsonKey(name: 'share_count') int shareCount,@JsonKey(name: 'view_count') int viewCount
 });
 
 
@@ -2145,7 +1565,7 @@ as int,
 /// @nodoc
 mixin _$OutfitVisualizationResult {
 
- String get id; String get status; String? get imageUrl;@JsonKey(name: 'image_base64') String? get imageBase64; String? get error;@JsonKey(name: 'created_at') DateTime? get createdAt;
+ String get id; String get status; String? get imageUrl;@JsonKey(name: 'image_base64') String? get imageBase64; String? get error;@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? get createdAt;
 /// Create a copy of OutfitVisualizationResult
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -2178,7 +1598,7 @@ abstract mixin class $OutfitVisualizationResultCopyWith<$Res>  {
   factory $OutfitVisualizationResultCopyWith(OutfitVisualizationResult value, $Res Function(OutfitVisualizationResult) _then) = _$OutfitVisualizationResultCopyWithImpl;
 @useResult
 $Res call({
- String id, String status, String? imageUrl,@JsonKey(name: 'image_base64') String? imageBase64, String? error,@JsonKey(name: 'created_at') DateTime? createdAt
+ String id, String status, String? imageUrl,@JsonKey(name: 'image_base64') String? imageBase64, String? error,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt
 });
 
 
@@ -2288,7 +1708,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at')  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _OutfitVisualizationResult() when $default != null:
 return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.error,_that.createdAt);case _:
@@ -2309,7 +1729,7 @@ return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.err
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at')  DateTime? createdAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)  $default,) {final _that = this;
 switch (_that) {
 case _OutfitVisualizationResult():
 return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.error,_that.createdAt);case _:
@@ -2329,7 +1749,7 @@ return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.err
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at')  DateTime? createdAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String status,  String? imageUrl, @JsonKey(name: 'image_base64')  String? imageBase64,  String? error, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)?  $default,) {final _that = this;
 switch (_that) {
 case _OutfitVisualizationResult() when $default != null:
 return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.error,_that.createdAt);case _:
@@ -2344,7 +1764,7 @@ return $default(_that.id,_that.status,_that.imageUrl,_that.imageBase64,_that.err
 @JsonSerializable()
 
 class _OutfitVisualizationResult implements OutfitVisualizationResult {
-  const _OutfitVisualizationResult({required this.id, required this.status, this.imageUrl, @JsonKey(name: 'image_base64') this.imageBase64, this.error, @JsonKey(name: 'created_at') this.createdAt});
+  const _OutfitVisualizationResult({required this.id, required this.status, this.imageUrl, @JsonKey(name: 'image_base64') this.imageBase64, this.error, @JsonKey(name: 'created_at', fromJson: serverTimestamp) this.createdAt});
   factory _OutfitVisualizationResult.fromJson(Map<String, dynamic> json) => _$OutfitVisualizationResultFromJson(json);
 
 @override final  String id;
@@ -2352,7 +1772,7 @@ class _OutfitVisualizationResult implements OutfitVisualizationResult {
 @override final  String? imageUrl;
 @override@JsonKey(name: 'image_base64') final  String? imageBase64;
 @override final  String? error;
-@override@JsonKey(name: 'created_at') final  DateTime? createdAt;
+@override@JsonKey(name: 'created_at', fromJson: serverTimestamp) final  DateTime? createdAt;
 
 /// Create a copy of OutfitVisualizationResult
 /// with the given fields replaced by the non-null parameter values.
@@ -2387,7 +1807,7 @@ abstract mixin class _$OutfitVisualizationResultCopyWith<$Res> implements $Outfi
   factory _$OutfitVisualizationResultCopyWith(_OutfitVisualizationResult value, $Res Function(_OutfitVisualizationResult) _then) = __$OutfitVisualizationResultCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String status, String? imageUrl,@JsonKey(name: 'image_base64') String? imageBase64, String? error,@JsonKey(name: 'created_at') DateTime? createdAt
+ String id, String status, String? imageUrl,@JsonKey(name: 'image_base64') String? imageBase64, String? error,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt
 });
 
 
@@ -2423,7 +1843,7 @@ as DateTime?,
 /// @nodoc
 mixin _$WearHistoryEntry {
 
- String get id;@JsonKey(name: 'outfit_id') String get outfitId;@JsonKey(name: 'worn_at') DateTime get wornAt; String? get notes;@JsonKey(name: 'created_at') DateTime? get createdAt;
+ String get id;@JsonKey(name: 'outfit_id') String get outfitId;@JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) DateTime get wornAt; String? get notes;@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? get createdAt;
 /// Create a copy of WearHistoryEntry
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -2456,7 +1876,7 @@ abstract mixin class $WearHistoryEntryCopyWith<$Res>  {
   factory $WearHistoryEntryCopyWith(WearHistoryEntry value, $Res Function(WearHistoryEntry) _then) = _$WearHistoryEntryCopyWithImpl;
 @useResult
 $Res call({
- String id,@JsonKey(name: 'outfit_id') String outfitId,@JsonKey(name: 'worn_at') DateTime wornAt, String? notes,@JsonKey(name: 'created_at') DateTime? createdAt
+ String id,@JsonKey(name: 'outfit_id') String outfitId,@JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) DateTime wornAt, String? notes,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt
 });
 
 
@@ -2565,7 +1985,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at')  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at')  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp)  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _WearHistoryEntry() when $default != null:
 return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt);case _:
@@ -2586,7 +2006,7 @@ return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at')  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at')  DateTime? createdAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp)  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)  $default,) {final _that = this;
 switch (_that) {
 case _WearHistoryEntry():
 return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt);case _:
@@ -2606,7 +2026,7 @@ return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at')  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at')  DateTime? createdAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id, @JsonKey(name: 'outfit_id')  String outfitId, @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp)  DateTime wornAt,  String? notes, @JsonKey(name: 'created_at', fromJson: serverTimestamp)  DateTime? createdAt)?  $default,) {final _that = this;
 switch (_that) {
 case _WearHistoryEntry() when $default != null:
 return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt);case _:
@@ -2621,14 +2041,14 @@ return $default(_that.id,_that.outfitId,_that.wornAt,_that.notes,_that.createdAt
 @JsonSerializable()
 
 class _WearHistoryEntry implements WearHistoryEntry {
-  const _WearHistoryEntry({required this.id, @JsonKey(name: 'outfit_id') required this.outfitId, @JsonKey(name: 'worn_at') required this.wornAt, this.notes, @JsonKey(name: 'created_at') this.createdAt});
+  const _WearHistoryEntry({required this.id, @JsonKey(name: 'outfit_id') required this.outfitId, @JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) required this.wornAt, this.notes, @JsonKey(name: 'created_at', fromJson: serverTimestamp) this.createdAt});
   factory _WearHistoryEntry.fromJson(Map<String, dynamic> json) => _$WearHistoryEntryFromJson(json);
 
 @override final  String id;
 @override@JsonKey(name: 'outfit_id') final  String outfitId;
-@override@JsonKey(name: 'worn_at') final  DateTime wornAt;
+@override@JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) final  DateTime wornAt;
 @override final  String? notes;
-@override@JsonKey(name: 'created_at') final  DateTime? createdAt;
+@override@JsonKey(name: 'created_at', fromJson: serverTimestamp) final  DateTime? createdAt;
 
 /// Create a copy of WearHistoryEntry
 /// with the given fields replaced by the non-null parameter values.
@@ -2663,7 +2083,7 @@ abstract mixin class _$WearHistoryEntryCopyWith<$Res> implements $WearHistoryEnt
   factory _$WearHistoryEntryCopyWith(_WearHistoryEntry value, $Res Function(_WearHistoryEntry) _then) = __$WearHistoryEntryCopyWithImpl;
 @override @useResult
 $Res call({
- String id,@JsonKey(name: 'outfit_id') String outfitId,@JsonKey(name: 'worn_at') DateTime wornAt, String? notes,@JsonKey(name: 'created_at') DateTime? createdAt
+ String id,@JsonKey(name: 'outfit_id') String outfitId,@JsonKey(name: 'worn_at', fromJson: requiredServerTimestamp) DateTime wornAt, String? notes,@JsonKey(name: 'created_at', fromJson: serverTimestamp) DateTime? createdAt
 });
 
 

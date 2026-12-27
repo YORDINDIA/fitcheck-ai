@@ -1,6 +1,7 @@
 """Tests for the IAP API router (register endpoint + store webhooks)."""
 import base64
 import json
+import time
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
@@ -23,6 +24,7 @@ from app.services.google_play_service import (
     GooglePlayVerificationError,
 )
 from app.services.subscription_service import SubscriptionService
+from tests.utils.fake_db import FakeDB as StatefulDB
 
 
 class FakeRequest:
@@ -271,7 +273,7 @@ async def test_apple_notification_syncs_subscription():
         subscriptions_lookup={"orig-1": {"user_id": "user-1"}}
     )
     notification = {
-        "notificationId": "n1",
+        "notificationUUID": "n1",
         "notificationType": "SUBSCRIBED",
         "data": {"signedTransactionInfo": "tx.jws"},
     }
@@ -312,7 +314,7 @@ async def test_apple_notification_auto_renew_off_sets_cancel_at_period_end():
     UI can never show 'access until', so a cancel looks like a no-op."""
     db = FakeDB(subscriptions_lookup={"orig-1": {"user_id": "user-1"}})
     notification = {
-        "notificationId": "n-cancel",
+        "notificationUUID": "n-cancel",
         "notificationType": "DID_CHANGE_RENEWAL_STATUS",
         "subtype": "AUTO_RENEW_DISABLED",
         "data": {
@@ -359,7 +361,7 @@ async def test_apple_notification_resolves_user_from_app_account_token():
     appAccountToken is the recovery path."""
     db = FakeDB(subscriptions_lookup={}, users={"user-42"})
     notification = {
-        "notificationId": "n-token",
+        "notificationUUID": "n-token",
         "notificationType": "SUBSCRIBED",
         "data": {"environment": "Sandbox", "signedTransactionInfo": "tx.jws"},
     }
@@ -395,7 +397,7 @@ async def test_apple_notification_ignores_an_app_account_token_for_no_such_user(
     would violate the subscriptions FK and 500 the webhook into a retry loop."""
     db = FakeDB(subscriptions_lookup={}, users=set())
     notification = {
-        "notificationId": "n-bad-token",
+        "notificationUUID": "n-bad-token",
         "notificationType": "SUBSCRIBED",
         "data": {"signedTransactionInfo": "tx.jws"},
     }
@@ -428,7 +430,7 @@ async def test_apple_notification_ignores_an_app_account_token_for_no_such_user(
 async def test_apple_notification_duplicate_is_acked_once():
     db = FakeDB(subscriptions_lookup={"orig-1": {"user_id": "user-1"}})
     notification = {
-        "notificationId": "dup-1",
+        "notificationUUID": "dup-1",
         "notificationType": "SUBSCRIBED",
         "data": {"signedTransactionInfo": "tx.jws"},
     }
@@ -473,7 +475,7 @@ async def test_apple_notification_expired_downgrades_user():
         subscriptions_lookup={"orig-1": {"user_id": "user-1"}}
     )
     notification = {
-        "notificationId": "exp-1",
+        "notificationUUID": "exp-1",
         "notificationType": "EXPIRED",
         "data": {"signedRenewalInfo": "renewal.jws"},
     }
@@ -503,7 +505,7 @@ async def test_apple_notification_failed_renewal_keeps_entitlement():
     user to free via the renewal-info-only path."""
     db = FakeDB(subscriptions_lookup={"orig-1": {"user_id": "user-1"}})
     notification = {
-        "notificationId": "fail-1",
+        "notificationUUID": "fail-1",
         "notificationType": "DID_FAIL_TO_RENEW",
         "data": {"signedRenewalInfo": "renewal.jws"},
     }
@@ -531,7 +533,7 @@ async def test_apple_notification_price_increase_keeps_entitlement():
     the user to free via the renewal-info-only path."""
     db = FakeDB(subscriptions_lookup={"orig-1": {"user_id": "user-1"}})
     notification = {
-        "notificationId": "pi-1",
+        "notificationUUID": "pi-1",
         "notificationType": "PRICE_INCREASE",
         "data": {"signedRenewalInfo": "renewal.jws"},
     }
@@ -554,7 +556,7 @@ async def test_apple_notification_refund_with_transaction_downgrades():
     maps it to status="free" so the entitlement is revoked."""
     db = FakeDB(subscriptions_lookup={"orig-1": {"user_id": "user-1"}})
     notification = {
-        "notificationId": "ref-1",
+        "notificationUUID": "ref-1",
         "notificationType": "REFUND",
         "data": {"signedTransactionInfo": "tx.jws"},
     }
@@ -577,6 +579,36 @@ async def test_apple_notification_refund_with_transaction_downgrades():
     assert result == {"received": True}
     assert sync.await_count == 1
     assert sync.call_args.kwargs["status"] == "free"
+
+
+@pytest.mark.asyncio
+async def test_apple_notification_of_a_refunded_transaction_restores_only_on_reversal():
+    """Apple may deliver the renewal after the refund of the same transaction."""
+    tx_info = {
+        "transactionId": "tx-1",
+        "originalTransactionId": "orig-1",
+        "bundleId": "com.fitcheckaiapp.fitcheckai",
+        "productId": "com.fitcheck.plus.monthly",
+        "purchaseDate": int((time.time() - 86_400) * 1000),
+        "expiresDate": int((time.time() + 29 * 86_400) * 1000),
+    }
+    row = {"id": str(uuid4()), "user_id": str(uuid4()), "plan_type": "free", "status": "active", "billing_provider": "stripe"}
+    db = StatefulDB(rows={"subscriptions": [{**row, "apple_original_transaction_id": "orig-1"}]})
+    plans = []
+    with patch.multiple(settings, **_iap_settings()):
+        for number, kind in enumerate(["DID_RENEW", "REFUND", "DID_RENEW", "REFUND_REVERSED"]):
+            notification = {
+                "notificationUUID": f"n-{number}",
+                "notificationType": kind,
+                "data": {"signedTransactionInfo": "tx.jws"},
+            }
+            info = {**tx_info, "revocationDate": 1} if kind == "REFUND" else tx_info
+            with patch.object(AppleIAPService, "verify_notification", return_value=notification), patch.object(
+                AppleIAPService, "verify_jws", return_value=info
+            ):
+                await iap.apple_notifications(FakeRequest({"signedPayload": "jws"}), db)
+            plans.append(db.rows["subscriptions"][0]["plan_type"])
+    assert plans == ["plus_monthly", "free", "free", "plus_monthly"]
 
 
 # ---------------------------------------------------------------------------

@@ -43,6 +43,97 @@ describe('SubscriptionsPage', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
   })
 
+  it('says under Renewal which subscriptions renew and which end', async () => {
+    const { handlers } = createSubscriptionsHandlers()
+    server.use(...handlers)
+    renderSubscriptions()
+
+    await screen.findByText('alice@example.com')
+    const headers = screen.getAllByRole('columnheader').map((header) => header.textContent)
+    const renewalOf = (email: string) => {
+      const row = screen.getByText(email).closest('tr') as HTMLElement
+      return within(row).getAllByRole('cell')[headers.indexOf('Renewal')]?.textContent
+    }
+    expect(renewalOf('alice@example.com')).toBe('Renews')
+    expect(renewalOf('bob@example.com')).toBe('Ends')
+  })
+
+  it('claims a renewal only for a paid plan that is billed again', async () => {
+    const plans = ['free', 'plus_monthly', 'pro_yearly', null]
+    // Every value the backend stores (models/subscription.py SubscriptionStatus).
+    const statuses = ['active', 'trial', 'past_due', 'cancelled', 'refunded']
+    const rows = plans.flatMap((plan) =>
+      statuses.flatMap((status) =>
+        // null: the store has not said whether it renews.
+        [true, false, null].flatMap((cancels) =>
+          ['sub_stripe', null].map((stripeId) => {
+            const renews =
+              plan !== null &&
+              plan !== 'free' &&
+              (status === 'active' ||
+                status === 'past_due' ||
+                // A promo or referral trial has no subscription to charge.
+                (status === 'trial' && stripeId !== null))
+            return {
+              item: {
+                id: `${plan}-${status}-${cancels}-${stripeId}`,
+                user_id: `${plan}-${status}-${cancels}-${stripeId}`,
+                user: {},
+                plan_type: plan,
+                status,
+                cancel_at_period_end: cancels,
+                stripe_subscription_id: stripeId,
+              },
+              shown: cancels ? 'Ends' : renews && cancels === false ? 'Renews' : '—',
+            }
+          }),
+        ),
+      ),
+    )
+    server.use(
+      http.get('*/api/v1/admin/subscriptions', () =>
+        HttpResponse.json({
+          items: rows.map((row) => row.item),
+          total: rows.length,
+          page: 1,
+          page_size: rows.length,
+        }),
+      ),
+    )
+    renderSubscriptions()
+
+    const lines = (await screen.findAllByText('Refund')).map((action) => action.closest('tr'))
+    const column = screen
+      .getAllByRole('columnheader')
+      .findIndex((header) => header.textContent === 'Renewal')
+    expect(lines.map((line) => line?.cells[column]?.textContent)).toEqual(
+      rows.map((row) => row.shown),
+    )
+  })
+
+  it('filters by the statuses the backend stores', async () => {
+    const { handlers, state } = createSubscriptionsHandlers()
+    server.use(...handlers)
+    renderSubscriptions()
+    await screen.findByText('alice@example.com')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Status' }))
+
+    const options = (await screen.findAllByRole('option')).map((option) => option.textContent)
+    expect(options).toEqual([
+      'All statuses',
+      'Active',
+      'Trial',
+      'Past due',
+      'Cancelled',
+      'Refunded',
+    ])
+    await user.click(screen.getByRole('option', { name: 'Trial' }))
+    await waitFor(() => {
+      expect(state.requests.at(-1)?.searchParams.get('status')).toBe('trial')
+    })
+  })
+
   it('refund flow: confirm dialog and success toast show the amount converted from cents', async () => {
     const { handlers, state } = createSubscriptionsHandlers()
     server.use(...handlers)
@@ -74,6 +165,32 @@ describe('SubscriptionsPage', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['JPY', 1999, '¥1,999'],
+    ['INR', 199900, '₹1,999.00'],
+    ['KWD', 1999, 'KWD 1.999'],
+  ])('refund toast uses the minor unit of %s', async (currency, amount, shown) => {
+    const { handlers } = createSubscriptionsHandlers()
+    server.use(
+      http.post('*/api/v1/admin/subscriptions/user/:userId/refund', () =>
+        HttpResponse.json({ refund_id: 're_1', amount, currency, status: 'succeeded' }),
+      ),
+      ...handlers,
+    )
+    renderSubscriptions()
+
+    await screen.findByText('alice@example.com')
+    const user = userEvent.setup()
+    await user.click(screen.getAllByRole('button', { name: 'Refund' })[0] as HTMLElement)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Refund $19.99' }))
+
+    // Intl puts a no-break space after a currency code; the matcher collapses it.
+    expect(
+      await screen.findByText(`Refund re_1 issued (${shown}, succeeded).`),
+    ).toBeInTheDocument()
+  })
+
   it('hides refund actions for roles without subscriptions.refund', async () => {
     authedAs(['subscriptions.read'])
     const { handlers } = createSubscriptionsHandlers()
@@ -100,6 +217,14 @@ describe('SubscriptionsPage', () => {
     expect(filename).toBe('subscriptions.csv')
     expect(content).toContain('alice@example.com')
     expect(content).toContain('pro_monthly')
+
+    // The file keeps the yes/no question as its header, so true means "ends".
+    const [header, ...lines] = content.split(/\r?\n/).map((line) => line.split(','))
+    const cancels = header?.findIndex((cell) => cell.includes('Cancels at period end')) ?? -1
+    const cellOf = (email: string) =>
+      lines.find((line) => line.some((cell) => cell.includes(email)))?.[cancels]
+    expect(cellOf('alice@example.com')).toContain('false')
+    expect(cellOf('bob@example.com')).toContain('true')
   })
 
   it('filters provider SERVER-side via the billing_provider query param', async () => {

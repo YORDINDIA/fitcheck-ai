@@ -268,7 +268,6 @@
   "filters.gridView": "عرض شبكي",
   "filters.listView": "عرض القائمة",
   "filters.active": "نشط:",
-  "filters.removeCategory": "إزالة فلتر التصنيف",
   "filters.removeColor": "إزالة فلتر اللون",
   "filters.removeUseCase": "إزالة فلتر الاستخدام",
   "filters.removeCondition": "إزالة فلتر الحالة",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "يقهر AI كل قطعة (صور الاستوديو تُحسّن في الخلفية)",
   "dashboard.stepOutfit": "3. تنسيق",
   "dashboard.stepOutfitBody": "نسق القطع واقترح إطلالات",
-  "dashboard.aiTools": "أدوات الذكاء الاصطناعي",
   "dashboard.quickActions": "إجراءات سريعة",
   "dashboard.recentItems": "القطع الأخيرة",
-  "dashboard.createOutfit": "إنشاء إطلالة",
   "dashboard.statItems": "إجمالي القطع",
   "dashboard.statOutfits": "الإطلالات المنشأة",
   "dashboard.statWears": "مرات الارتداء",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "ولّد مظهراً لرؤية هذا الإطلالة.",
   "outfits.lastWorn": "آخر ارتداء",
   "outfits.generationFailed": "فشل الإنشاء. استخدم إعادة المحاولة",
-  "calendar.upcomingEvents": "الفعاليات القادمة"
+  "calendar.upcomingEvents": "الفعاليات القادمة",
+  "filters.allColors": "جميع الألوان",
+  "filters.allUseCases": "جميع الاستخدامات"
 }

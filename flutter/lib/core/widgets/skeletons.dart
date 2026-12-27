@@ -261,55 +261,6 @@ class SkeletonGridLoaderBox extends StatelessWidget {
   );
 }
 
-/// Profile header skeleton.
-class SkeletonProfileHeader extends StatelessWidget {
-  const SkeletonProfileHeader({super.key});
-
-  @override
-  Widget build(BuildContext context) => const SkeletonPulse(
-    child: Padding(
-      padding: EdgeInsets.all(AppConstants.spacing16),
-      child: Row(
-        children: [
-          SkeletonBox(width: 80, height: 80, circle: true),
-          SizedBox(width: AppConstants.spacing16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SkeletonBox(width: 150, height: 20),
-                SizedBox(height: AppConstants.spacing8),
-                SkeletonBox(width: 100, height: 14),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-/// Row of stat card skeletons.
-class SkeletonStatsRow extends StatelessWidget {
-  const SkeletonStatsRow({super.key, this.itemCount = 3});
-
-  final int itemCount;
-
-  @override
-  Widget build(BuildContext context) => SkeletonPulse(
-    child: Row(
-      children: [
-        for (var i = 0; i < itemCount; i++) ...[
-          if (i > 0) const SizedBox(width: AppConstants.spacing12),
-          const Expanded(
-            child: SkeletonBox(height: 80, borderRadius: AppConstants.radius12),
-          ),
-        ],
-      ],
-    ),
-  );
-}
-
 /// Detail page skeleton: image, title, subtitle, two info cards.
 class SkeletonDetailPage extends StatelessWidget {
   const SkeletonDetailPage({super.key});

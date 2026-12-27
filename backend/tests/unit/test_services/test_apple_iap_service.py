@@ -74,7 +74,7 @@ def jws_fixture():
 
 
 def test_verify_jws_accepts_valid_chain(jws_fixture):
-    payload = {"notificationType": "SUBSCRIBED", "notificationId": "n1"}
+    payload = {"notificationType": "SUBSCRIBED", "notificationUUID": "n1"}
     jws = sign_jws(payload, jws_fixture["leaf_key"], jws_fixture["chain"])
 
     decoded = AppleIAPService.verify_jws(
@@ -84,13 +84,13 @@ def test_verify_jws_accepts_valid_chain(jws_fixture):
 
 
 def test_verify_jws_rejects_tampered_payload(jws_fixture):
-    payload = {"notificationType": "SUBSCRIBED", "notificationId": "n1"}
+    payload = {"notificationType": "SUBSCRIBED", "notificationUUID": "n1"}
     jws = sign_jws(payload, jws_fixture["leaf_key"], jws_fixture["chain"])
     # Flip one character inside the payload segment.
     head, _, sig = jws.rpartition(".")
     header_segment, payload_segment = head.split(".")
     tampered = json.loads(base64.urlsafe_b64decode(payload_segment + "=="))
-    tampered["notificationId"] = "EVIL"
+    tampered["notificationUUID"] = "EVIL"
     tampered_payload_segment = (
         base64.urlsafe_b64encode(json.dumps(tampered).encode())
         .rstrip(b"=")

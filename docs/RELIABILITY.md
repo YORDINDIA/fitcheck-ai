@@ -1,7 +1,7 @@
 # Reliability
 
 Status: verified  
-Last updated: 2026-09-18
+Last updated: 2026-12-25
 
 The [user-story ledger](./product-specs/user-story-ledger.md) is the source of
 truth for verification status. Current tests are primarily unit/service/widget
@@ -101,6 +101,8 @@ Stripe, browser-E2E, mobile integration, or production-load behavior.
 
 ## Client expectations
 
+- A 401 means the session was refused and makes the apps sign the person out. When the database gives no answer about
+  the profile, `get_current_user` answers a 503 (`AUTH_PROFILE_LOOKUP_ERROR`, `AUTH_PROFILE_ERROR`) instead.
 - Web: token refresh queue on 401; background job UI (`jobUiStore`) for multi-step AI.
 - Duplicate checks: use `checkDuplicatesQueued` (3-slot concurrency queue) during batch save—not unbounded parallel embedding calls. Per-card one-shot keys live in `ExtractedItemCard`, not the queue itself.
 - Empty wardrobe: server short-circuits `POST /items/check-duplicates` without embedding/Pinecone.
@@ -123,8 +125,8 @@ Stripe, browser-E2E, mobile integration, or production-load behavior.
   writes tracked `frontend/public/sitemap.xml`.
 - Batch extraction and asynchronous photoshoot jobs persist ownership-scoped
   metadata, progress, and final storage URLs in hosted Supabase. A process
-  restart does not resume an active provider call; clients receive a durable
-  `job_recovered` snapshot for polling and retry UX. Social-import workers
+  restart does not resume an active provider call; the event stream
+  ends with `job_failed` and an "interrupted by a server restart" message. Social-import workers
   remain process-local, and synchronous photoshoot generation plus advisory
   cancellation remain known contract gaps (TD-009/TD-018/TD-019).
 - Provider garment-reference count remains unverified and the current backend
@@ -148,6 +150,57 @@ Stripe, browser-E2E, mobile integration, or production-load behavior.
 
 ## Failure modes to preserve
 
+- Batch and photoshoot jobs share one lifecycle (`app/services/in_memory_job_service.py`): a job always
+  reaches a terminal status in memory, even when the database is down; the row write is then retried every
+  60 s and the job is not evicted before its row is terminal (after 6 h it is given up on, with an error log).
+  If another worker ended the job first, that status wins and the local one is not announced. An end that was
+  announced never changes; later writes only add progress to the row.
+- A job's row writes and its quota release run one at a time (`job.persistence_lock`), and the release needs a
+  current terminal row, because the RPC counts the generated images in it. `reserved_generations` is written
+  only when the row is created. The store lock is never held across a database call.
+- Batch and photoshoot reconnects get past events directly from the generator, not through the bounded live
+  queue: images without a URL keep their base64 in history and would exceed its byte budget.
+- A batch or photoshoot job whose process is gone is reported as failed ("interrupted by a server restart") by
+  both the event stream and `/status`. The row is not changed, because another worker may be running the job,
+  and it is read again on every request, so an end written there is reported instead. Once nobody has written
+  to the row for 30 minutes, the cleanup tick ends it as `failed` and returns the unused generation quota.
+- Both job event routes share one stream (`app/api/v1/job_events.py`); `test_job_sse_wire.py` pins its bytes.
+- Only jobs with a pipeline in this process use one of the two slots per engine. A full engine answers 429
+  `SERVER_BUSY`, never the user's own plan-limit code.
+- A social import run holds its per-job lock only while it reads and writes the review slots, never during a
+  provider call, so approve, reject and sign-in return at once. Cancel writes `cancelled` and stops the run
+  before it waits for anything, then cleans up. A run decides under
+  the lock that nothing is left to do and ends without waiting again, so an approval is never missed.
+- Two instances share an import while a deploy overlaps them. A photo in `processing` is taken over only when
+  it started more than 10 minutes ago, with a compare-and-set on its start time. After a crash, the photo that
+  was being processed therefore continues after up to 10 minutes. A graceful shutdown puts it back to `queued`,
+  and the next status read on any server goes on with the import at once: it starts a run when the import has work
+  left, no photo is in `processing` and no capacity retry is pending. An interrupted discovery waits the 10 minutes.
+- An approval can fail at any write and be repeated: the wardrobe item takes the id of the import item, rows that
+  exist are not overwritten, and the generated image is copied and deleted only after `saved` is written.
+  Items that could not be saved stay up for review with their photo, the others are saved, and approve answers 503
+  with how many failed. The web app repeats a 503 twice by itself. A successful answer lists all saved items of the
+  photo, also those of an earlier attempt.
+- While it saves, an approval marks the photo (`metadata.saving_since`) and then reads the job status; a cancel
+  writes the status and then reads the marks. So of two instances one always sees the other: the approval stops, or
+  the cancel leaves the images to the approval, which cleans up when it ends. During a save, a reject and a second
+  approval answer 409: every review write is a compare-and-set on the mark, so only the approval that wrote a mark
+  takes it off. A mark older than 10 minutes (the server died) is ignored, and a cancel that met one cleans up again
+  after that time (a timer in the process: a restart in between loses it, and the images then stay until account
+  deletion).
+- What was extracted from an import photo is stored in the photo row (`metadata.pending_extraction`) until the photo
+  is delivered. A run that takes up an interrupted photo makes only the items that have no image yet, so a restart
+  neither repeats the extraction nor adds items twice.
+- An import paused by the daily limit resumes on a status read only when the remaining quota covers the next
+  photo with all its items; otherwise each read would resume and pause it again.
+- A delivered import photo stays delivered: errors after that are logged, and `failed` is written only while the
+  photo is still `processing`.
+- Stale-import recovery (10 min without a write, or handed back as above) skips jobs that have a live run or only wait for the user's review.
+- Social import quota: a photo's unused reservation is returned once, when its processing ends for any reason
+  (including cancel), and only on the UTC day it was made. A generation call the provider answered stays
+  charged, even with an error; a capacity refusal is free because the retry reserves again.
+- The social import event stream ends with the job's terminal event when the job has finished, also on a
+  reconnect that has nothing left to replay.
 - Clear error JSON with codes for clients.
 - SSE event streams should not silently die without a terminal error/complete event when the server knows the job failed.
 - A retried write must be safe to replay: `execute_with_reconnect` only wraps reads, upserts on a client-minted PK, or idempotent RPCs (2026-09-17: replaying a plain insert 23505'd on `item_images_pkey`).

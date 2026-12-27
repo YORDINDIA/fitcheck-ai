@@ -112,8 +112,7 @@ def _avatar_host_allowed(url: str) -> bool:
     return any(host == base or host.endswith("." + base) for base in _AVATAR_HOST_ALLOWLIST)
 
 # EXTRACTION_SEMAPHORE / GENERATION_SEMAPHORE live in app.core.concurrency so
-# they are shared process-wide across all concurrent jobs AND the variation
-# fan-out in image_generation_agent. Cap is configurable via
+# they are shared process-wide across all concurrent jobs. Cap is configurable via
 # AI_EXTRACTION_CONCURRENCY / AI_GENERATION_CONCURRENCY env vars (default 30).
 
 OnItemsReady = Optional[Callable[[List[DetectedItemData]], Awaitable[None]]]
@@ -203,18 +202,11 @@ class BatchExtractionService:
                 raise consumer_task.exception()
 
             if not job.is_cancelled():
-                await BatchJobService.update_status(job.job_id, BatchJobStatus.COMPLETED)
-                await self._broadcast_job_complete(job)
-                # Keep generated_image_base64 on items until job TTL so
-                # GET status / Flutter poll fallback still works. Free the
-                # SSE replay buffer which duplicates those payloads.
-                await BatchJobService.clear_event_history(job.job_id)
-                # Every successfully generated image was also persisted to a
-                # durable storage URL; drop the in-memory base64 so a finished
-                # job no longer pins multi-MB payloads for the whole finished
-                # TTL. Items whose upload failed keep their base64 (the URL is
-                # absent), so they still render from status polls.
-                await BatchJobService.release_generated_payloads(job.job_id)
+                # False when another worker ended the job first: then there is
+                # no completion to announce.
+                if await BatchJobService.update_status(job.job_id, BatchJobStatus.COMPLETED):
+                    await self._broadcast_job_complete(job)
+                await BatchJobService.release_payloads(job.job_id)
                 # Admission reserved total_images*3 generation slots up front;
                 # hand back whatever this run did not consume (A2-02).
                 await BatchJobService.release_unused_generation_quota(job, db=self.db)
@@ -226,7 +218,7 @@ class BatchExtractionService:
             # Best-effort: free whatever completed generation payloads have
             # durable URLs so a shutdown-triggered cancellation does not leave
             # the job store pinning multi-MB base64 until its TTL.
-            await BatchJobService.release_generated_payloads(job.job_id)
+            await BatchJobService.release_payloads(job.job_id)
             raise
         except Exception as e:
             logger.error(
@@ -245,15 +237,7 @@ class BatchExtractionService:
                 consumer_exc = consumer_task.exception()
                 if consumer_exc is not None and consumer_exc is not e:
                     error_msg = f"{e} (generation consumer also failed: {consumer_exc})"
-            await BatchJobService.set_error(job.job_id, error_msg)
-            await BatchJobService.broadcast_event(job.job_id, "job_failed", {
-                "job_id": job.job_id,
-                "error": error_msg,
-                "timestamp": utcnow_iso(),
-            })
-            await BatchJobService.release_image_payloads(job.job_id)
-            await BatchJobService.clear_event_history(job.job_id)
-            await BatchJobService.release_generated_payloads(job.job_id)
+            await BatchJobService.fail_job(job.job_id, error_msg)
             # The failed run never consumed its full generation reservation;
             # hand the unused remainder back so the user's daily quota is not
             # burned by a pipeline that did not finish (A2-02).
@@ -322,7 +306,7 @@ class BatchExtractionService:
         # _extract_single_image already freed each finished image (including
         # the single-image cache write, which runs there before the release);
         # this is the phase-end backstop for cancelled/never-started images.
-        await BatchJobService.release_image_payloads(job.job_id)
+        await BatchJobService.release_inputs(job.job_id)
 
     async def _skip_due_to_capacity(self, job: BatchJob, image_id: str) -> bool:
         """Mark an image skipped when upstream AI capacity is exhausted.
@@ -378,16 +362,6 @@ class BatchExtractionService:
             if await self._skip_due_to_capacity(job, image_id):
                 return []
 
-            # A prior image already exhausted the upstream AI capacity
-            # (Gemini free-tier quota + Agnes fallback both failed). Don't
-            # burn another guaranteed-to-fail VLM call; mark this image
-            # skipped and move on. Checked here too (not only at semaphore
-            # entry): tasks admitted concurrently can all pass the first
-            # check before the flag is set, so only truly in-flight calls
-            # proceed past this point.
-            if await self._skip_due_to_capacity(job, image_id):
-                return []
-
             # Persist the source photo to object storage (R2) BEFORE the vision
             # call. The returned URL is attached to every item detected in
             # this photo so the generation phase can re-fetch it as a
@@ -417,6 +391,12 @@ class BatchExtractionService:
             # multiply past IMAGE_PROCESS_WORKERS (see app/core/image_executor).
             # Cache keys use the original payload (route looks up before this).
             image_base64 = await run_image_op(downscale_base64_image, image_base64)
+
+            # Another image may have run into the exhausted provider during
+            # the upload and downscale above.
+            if await self._skip_due_to_capacity(job, image_id):
+                await self._delete_failed_source_image(job, image_id)
+                return []
 
             try:
                 result = await with_retry(
@@ -655,8 +635,7 @@ class BatchExtractionService:
         prefix BEFORE the vision call, and failed extractions used to leave
         the object behind permanently (canonical category, no sweep) — A2-06.
         Success keeps the object: generation re-fetches it as the reference
-        image. No-ops when the upload never happened (upload failure or
-        capacity-skip paths mark the image failed before any upload).
+        image. No-ops when the upload never happened.
         """
         image_data = job.images.get(image_id)
         storage_path = image_data.source_image_storage_path if image_data else None
@@ -947,7 +926,7 @@ class BatchExtractionService:
                 image_base64 = result.image_base64
 
                 # Persist a durable URL so the item's base64 can be freed at
-                # job end (see release_generated_payloads), status polls and
+                # job end (see release_payloads), status polls and
                 # SSE history stay base64-free, and a recovered/reloaded job
                 # still returns the image. Best-effort: a failed upload
                 # degrades to base64-only delivery, exactly like photoshoot.
@@ -1089,7 +1068,7 @@ class BatchExtractionService:
         Items with a persisted storage URL ship without their base64 (the URL
         is authoritative and already uploaded; clients render URL-first). Items
         whose upload failed keep base64 so their image still reaches the
-        client — see release_generated_payloads for the matching memory rule.
+        client — see release_payloads for the matching memory rule.
         """
         await BatchJobService.broadcast_event(job.job_id, "job_complete", {
             "job_id": job.job_id,

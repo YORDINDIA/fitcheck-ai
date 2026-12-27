@@ -1,5 +1,7 @@
 import 'package:json_annotation/json_annotation.dart';
 
+import '../../../core/utils/server_timestamp.dart';
+
 part 'calendar_connection_model.g.dart';
 
 enum CalendarProvider { google, outlook, apple, local }
@@ -15,9 +17,9 @@ class CalendarConnectionModel {
   final bool isConnected;
   @JsonKey(name: 'is_sync_enabled')
   final bool isSyncEnabled;
-  @JsonKey(name: 'last_sync_at')
+  @JsonKey(name: 'last_sync_at', fromJson: serverTimestamp)
   final DateTime? lastSyncAt;
-  @JsonKey(name: 'created_at')
+  @JsonKey(name: 'created_at', fromJson: serverTimestamp)
   final DateTime? createdAt;
 
   CalendarConnectionModel({
@@ -36,25 +38,4 @@ class CalendarConnectionModel {
 
   Map<String, dynamic> toJson() => _$CalendarConnectionModelToJson(this);
 
-  CalendarConnectionModel copyWith({
-    String? id,
-    CalendarProvider? provider,
-    String? email,
-    String? displayName,
-    bool? isConnected,
-    bool? isSyncEnabled,
-    DateTime? lastSyncAt,
-    DateTime? createdAt,
-  }) {
-    return CalendarConnectionModel(
-      id: id ?? this.id,
-      provider: provider ?? this.provider,
-      email: email ?? this.email,
-      displayName: displayName ?? this.displayName,
-      isConnected: isConnected ?? this.isConnected,
-      isSyncEnabled: isSyncEnabled ?? this.isSyncEnabled,
-      lastSyncAt: lastSyncAt ?? this.lastSyncAt,
-      createdAt: createdAt ?? this.createdAt,
-    );
-  }
 }

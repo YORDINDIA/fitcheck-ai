@@ -209,8 +209,6 @@
   "common.termsOfService": "תנאי שימוש",
   "common.unsavedChanges": "שינויים שלא נשמרו: לחץ על שמור הגדרות להחלה.",
   "dashboard.addFirstPhotos": "הוסף תמונות ראשונות",
-  "dashboard.aiTools": "כלי AI",
-  "dashboard.createOutfit": "צור אאוטפיט",
   "dashboard.emptySubtitle": "התחל עם כמה תמונות בגדים. ה-AI מזהה כל פריט כדי שתוכל להרכיב אאוטפיטים.",
   "dashboard.howItWorks": "איך זה עובד",
   "dashboard.loadErrorBody": "לא הצלחנו להתחבר לשרת. בדוק את החיבור ונסה שוב.",
@@ -331,7 +329,6 @@
   "filters.listView": "מבט תצוגת רשימה",
   "filters.name": "שם",
   "filters.quickFilters": "מסננים מהירים",
-  "filters.removeCategory": "הסרת סינון קטגוריה",
   "filters.removeColor": "הסרת סינון צבע",
   "filters.removeCondition": "הסרת סינון מצב",
   "filters.removeFavorites": "הסרת סינון מועדפים",
@@ -842,5 +839,7 @@
   "welcome.styles": "סגנונות",
   "welcome.whatDoYouWearMost": "מה לובשים הכי הרבה?",
   "welcome.whoAreWeStyling": "מי אנחנו עיצבים?",
-  "welcome.whoDescription": "מגדיר את הדגם לניסוי וצילומים. ניתן לשנותו בפרופיל."
+  "welcome.whoDescription": "מגדיר את הדגם לניסוי וצילומים. ניתן לשנותו בפרופיל.",
+  "filters.allColors": "כל הצבעים",
+  "filters.allUseCases": "כל השימושים"
 }

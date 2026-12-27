@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:intl/intl.dart';
 import '../constants/api_constants.dart';
 import 'api_interceptors.dart';
+import 'job_start.dart';
 
 /// Dio API client with configured interceptors
 class ApiClient {
@@ -44,6 +46,17 @@ class ApiClient {
     if (_dio == null) return;
 
     _dio!.interceptors.addAll([
+      // The app root keeps `Intl.defaultLocale` on the language it renders in
+      // (the user's pick, else the device's). The backend falls back to this
+      // header when the account has no language of its own.
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (Intl.defaultLocale case final tag?) {
+            options.headers['Accept-Language'] = tag;
+          }
+          handler.next(options);
+        },
+      ),
       AuthInterceptor(),
       TokenRefreshInterceptor(_dio!), // Pass Dio instance to preserve interceptors
       LogInterceptor(
@@ -144,6 +157,20 @@ class ApiClient {
       onReceiveProgress: onReceiveProgress,
     );
   }
+
+  /// Uploads photos to an endpoint that answers with a job id (202) as soon as
+  /// it has them: a long send, but the normal wait for the answer.
+  Future<Response<T>> postJobStart<T>(
+    String path, {
+    dynamic data,
+    JobStart? start,
+  }) => post<T>(
+    path,
+    data: data,
+    options: Options(sendTimeout: ApiConstants.aiSendTimeout),
+    cancelToken: start?.cancelToken,
+    onSendProgress: start?.onSendProgress,
+  );
 
   /// Make a PUT request
   Future<Response<T>> put<T>(
@@ -260,7 +287,7 @@ class ApiClient {
     );
   }
 
-  /// Multipart bodies are up to [AppConstants.maxFileSize] and can crawl on a
+  /// Multipart bodies are up to `ImageUtils.maxFileSize` and can crawl on a
   /// mobile link, so uploads never run on the base CRUD timeouts.
   static Options get _uploadOptions => Options(
     sendTimeout: ApiConstants.aiSendTimeout,

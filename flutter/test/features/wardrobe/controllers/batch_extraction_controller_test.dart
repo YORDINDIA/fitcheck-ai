@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fitcheck_ai/core/exceptions/app_exceptions.dart';
+import 'package:fitcheck_ai/core/network/job_start.dart';
 import 'package:fitcheck_ai/core/providers.dart' show noRetry;
 import 'package:fitcheck_ai/core/services/persistence_service.dart';
 import 'package:fitcheck_ai/core/utils/error_handler.dart';
@@ -31,6 +33,11 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 class FakeBatchExtractionRepository extends BatchExtractionRepository {
   int getJobStatusCalls = 0;
   int startCalls = 0;
+  Object? startError;
+
+  /// Holds a start request "on the wire" until completed.
+  Completer<void>? startGate;
+  final cancelled = <String>[];
   Future<BatchJobStatusResponse> Function(String jobId)? onGetJobStatus;
   Stream<SSEEvent> Function(String jobId)? onSubscribeToEvents;
 
@@ -39,14 +46,20 @@ class FakeBatchExtractionRepository extends BatchExtractionRepository {
     required List<BatchImageInput> images,
     bool autoGenerate = true,
     int generationBatchSize = 5,
+    JobStart? start,
   }) async {
-    startCalls++;
+    final jobId = 'job-${++startCalls}';
+    await startGate?.future;
+    if (startError != null) throw startError!;
     return BatchExtractionResponse(
-      jobId: 'job-$startCalls',
+      jobId: jobId,
       status: 'pending',
       totalImages: images.length,
     );
   }
+
+  @override
+  Future<void> cancelJob(String jobId) async => cancelled.add(jobId);
 
   @override
   Future<BatchJobStatusResponse> getJobStatus(String jobId) {
@@ -116,6 +129,13 @@ class FakeSocialImportRepository extends SocialImportRepository {
     String jobId, {
     int? lastEventId,
   }) => events.stream;
+
+  Object? reviewError;
+
+  @override
+  Future<void> approvePhoto(String jobId, String photoId) async {
+    if (reviewError != null) throw reviewError!;
+  }
 
   @override
   Future<void> submitScraperLogin(
@@ -650,6 +670,108 @@ void main() {
       expect(h.notifier.claimReviewNavigation(), isTrue);
     });
 
+    test('a full server ends the start with the server\'s message', () async {
+      final repo = FakeBatchExtractionRepository()
+        ..startError = const RateLimitException(
+          message: 'Please try again in a minute.',
+          errorCode: 'SERVER_BUSY',
+        );
+      final h = host(batch: repo);
+      h.notifier.debugSetState(
+        const BatchState(images: [BatchImage(id: 'a', filePath: '/tmp/a.jpg')]),
+      );
+
+      await h.notifier.startExtraction();
+
+      expect(read(h.container).isFailed, isTrue);
+      expect(read(h.container).error, 'Please try again in a minute.');
+    });
+
+    group('while the photos upload', () {
+      late FakeBatchExtractionRepository repo;
+      late ({ProviderContainer container, BatchExtractionNotifier notifier}) h;
+      late Completer<void> wire;
+      late Future<void> start;
+
+      setUp(() async {
+        wire = Completer<void>();
+        repo = FakeBatchExtractionRepository()..startGate = wire;
+        h = host(batch: repo);
+        h.notifier.debugSetState(
+          const BatchState(
+            images: [BatchImage(id: 'a', filePath: '/tmp/a.jpg')],
+          ),
+        );
+        start = h.notifier.startExtraction();
+        await pumpEventQueue();
+        expect(repo.startCalls, 1);
+      });
+
+      test('Stop ends the session and cancels the job it still got', () async {
+        await h.notifier.cancelExtraction();
+        wire.complete();
+        await start;
+
+        expect(repo.cancelled, ['job-1']);
+        expect(read(h.container).jobId, isEmpty);
+        expect(read(h.container).isIdle, isTrue);
+        expect(h.container.read(extractionJobsProvider).active, isEmpty);
+      });
+
+      test('a stopped start that then fails shows no error', () async {
+        await h.notifier.cancelExtraction();
+        repo.startError = Exception('connection closed');
+        wire.complete();
+        await start;
+
+        expect(read(h.container).isIdle, isTrue);
+        expect(read(h.container).error, isEmpty);
+      });
+
+      test('a new start after Stop is not held up by the old one', () async {
+        await h.notifier.cancelExtraction();
+        repo.startGate = null;
+        await h.notifier.startExtraction();
+        expect(read(h.container).jobId, 'job-2');
+
+        wire.complete();
+        await start;
+
+        expect(read(h.container).jobId, 'job-2');
+        expect(repo.cancelled, ['job-1']);
+      });
+
+      // Signing out redirects away from the page, which disposes the session
+      // the same way as leaving it.
+      test('leaving the page or signing out cancels the job', () async {
+        h.container.invalidate(batchExtractionProvider);
+        await pumpEventQueue();
+        wire.complete();
+        await start;
+
+        expect(repo.cancelled, ['job-1']);
+        expect(h.container.read(extractionJobsProvider).active, isEmpty);
+      });
+    });
+
+    test('Stop between two photos sends nothing', () async {
+      final encoding = Completer<String?>();
+      final repo = FakeBatchExtractionRepository();
+      final h = host(batch: repo, encoder: (_) => encoding.future);
+      h.notifier.debugSetState(
+        const BatchState(images: [BatchImage(id: 'a', filePath: '/tmp/a.jpg')]),
+      );
+      final start = h.notifier.startExtraction();
+      await pumpEventQueue();
+
+      await h.notifier.cancelExtraction();
+      encoding.complete('QUJD');
+      await start;
+
+      expect(repo.startCalls, 0);
+      expect(read(h.container).isIdle, isTrue);
+    });
+
     test('a job event from an earlier job is ignored', () async {
       final events = StreamController<SSEEvent>.broadcast();
       addTearDown(events.close);
@@ -664,6 +786,295 @@ void main() {
       await pumpEventQueue();
 
       expect(read(h.container).isFailed, isFalse);
+    });
+  });
+
+  group('BatchExtractionNotifier replayed events', () {
+    const extracted = SSEEvent(
+      type: 'image_extraction_complete',
+      data: {
+        'image_id': 'a',
+        'items': [
+          {'temp_id': 'p1', 'category': 'tops', 'name': 'Shirt'},
+          {'temp_id': 'p2', 'category': 'shoes', 'name': 'Boots'},
+        ],
+      },
+    );
+    SSEEvent generated(Map<String, dynamic> image) => SSEEvent(
+      type: 'item_generation_complete',
+      data: {'temp_id': 'p1', 'total_items': 2, ...image},
+    );
+
+    /// A session on job-1 and a function that delivers events to it.
+    Future<
+      ({
+        ProviderContainer container,
+        BatchExtractionNotifier notifier,
+        Future<void> Function(List<SSEEvent>) send,
+      })
+    >
+    live({FakeBatchExtractionRepository? batch, FakeItemRepository? items}) async {
+      final events = StreamController<SSEEvent>.broadcast();
+      addTearDown(events.close);
+      final h = host(
+        batch: (batch ?? FakeBatchExtractionRepository())
+          ..onSubscribeToEvents = ((_) => events.stream),
+        items: items,
+      );
+      h.notifier.debugSetState(
+        const BatchState(
+          jobId: 'job-1',
+          images: [BatchImage(id: 'a', filePath: '/tmp/a.jpg')],
+        ),
+      );
+      await h.container
+          .read(extractionJobsProvider.notifier)
+          .trackBatch(jobId: 'job-1', label: '1 photo', sourcePaths: const []);
+      h.notifier.subscribeToEventsForTesting('job-1');
+      return (
+        container: h.container,
+        notifier: h.notifier,
+        send: (batch) async {
+          batch.forEach(events.add);
+          await pumpEventQueue();
+        },
+      );
+    }
+
+    BatchExtractedItem piece(ProviderContainer c, String id) =>
+        read(c).items.singleWhere((i) => i.id == id);
+
+    test('an interrupted job ends failed with its message and keeps the pieces',
+        () async {
+      final h = await live();
+      await h.send([
+        extracted,
+        const SSEEvent(
+          type: 'job_failed',
+          data: {
+            'job_id': 'job-1',
+            'status': 'extracting',
+            'error': 'This job was interrupted by a server restart.',
+          },
+        ),
+      ]);
+
+      final state = read(h.container);
+      expect(state.isFailed, isTrue);
+      expect(state.error, 'This job was interrupted by a server restart.');
+      expect(state.items, hasLength(2));
+    });
+
+    test('a studio photo is taken from the URL first, then from base64',
+        () async {
+      final h = await live();
+      await h.send([
+        extracted,
+        generated({
+          'generated_image_url': 'https://cdn.example.com/p1.png',
+          'generated_image_base64': 'QUJD',
+        }),
+      ]);
+      expect(
+        piece(h.container, 'p1').generatedImageUrl,
+        'https://cdn.example.com/p1.png',
+      );
+
+      await h.send([
+        generated({'generated_image_url': '', 'generated_image_base64': 'QUJD'}),
+      ]);
+      expect(
+        piece(h.container, 'p1').generatedImageUrl,
+        'data:image/png;base64,QUJD',
+      );
+    });
+
+    test('a replayed event with no image keeps the photo already shown',
+        () async {
+      final h = await live();
+      await h.send([
+        extracted,
+        generated({'generated_image_url': 'https://cdn.example.com/p1.png'}),
+        generated({'generated_image_url': null, 'generated_image_base64': null}),
+      ]);
+      expect(
+        piece(h.container, 'p1').generatedImageUrl,
+        'https://cdn.example.com/p1.png',
+      );
+    });
+
+    test('a replayed history adds no piece twice and keeps the edits',
+        () async {
+      final h = await live();
+      final history = [
+        extracted,
+        generated({'generated_image_url': 'https://cdn.example.com/p1.png'}),
+      ];
+      await h.send(history);
+      h.notifier.toggleItemInclude('p1');
+      final before = read(h.container);
+
+      await h.send(history);
+
+      final after = read(h.container);
+      expect(after.items, before.items);
+      expect(after.items.map((i) => i.id), ['p1', 'p2']);
+      expect(after.extractedCount, 1);
+      expect(after.generatedCount, 1);
+    });
+
+    test('a removed piece stays removed after a replay and job_complete',
+        () async {
+      final h = await live();
+      await h.send([extracted]);
+      h.notifier
+        ..removeItem('p2')
+        ..toggleItemInclude('p1');
+
+      await h.send([
+        extracted,
+        const SSEEvent(
+          type: 'job_complete',
+          data: {
+            'items': [
+              {
+                'temp_id': 'p1',
+                'image_id': 'a',
+                'category': 'tops',
+                'status': 'generated',
+                'generated_image_url': 'https://cdn.example.com/p1.png',
+              },
+              {'temp_id': 'p2', 'image_id': 'a', 'category': 'shoes'},
+            ],
+          },
+        ),
+      ]);
+
+      final only = read(h.container).items.single;
+      expect(only.id, 'p1');
+      expect(only.includeInWardrobe, isFalse);
+      expect(only.isSelected, isFalse);
+      expect(only.generatedImageUrl, 'https://cdn.example.com/p1.png');
+    });
+
+    test('a complete list with no image keeps the photo already shown',
+        () async {
+      final h = await live();
+      await h.send([
+        extracted,
+        generated({'generated_image_url': 'https://cdn.example.com/p1.png'}),
+        const SSEEvent(
+          type: 'job_complete',
+          data: {
+            'items': [
+              {'temp_id': 'p1', 'image_id': 'a', 'category': 'tops'},
+            ],
+          },
+        ),
+      ]);
+
+      expect(read(h.container).isComplete, isTrue);
+      expect(
+        piece(h.container, 'p1').generatedImageUrl,
+        'https://cdn.example.com/p1.png',
+      );
+    });
+
+    test('a poll keeps the edits, the photo and the removed piece', () async {
+      final h = await live(
+        batch: FakeBatchExtractionRepository()
+          ..onGetJobStatus = (id) async => BatchJobStatusResponse(
+            jobId: id,
+            status: 'completed',
+            totalImages: 1,
+            detectedItems: [generatedItem(id: 'p1'), generatedItem(id: 'p2')],
+          ),
+      );
+      await h.send([
+        extracted,
+        generated({'generated_image_url': 'https://cdn.example.com/p1.png'}),
+      ]);
+      h.notifier
+        ..removeItem('p2')
+        ..toggleItemInclude('p1');
+
+      await h.notifier.pollJobStatus('job-1');
+
+      final only = read(h.container).items.single;
+      expect(only.id, 'p1');
+      expect(only.includeInWardrobe, isFalse);
+      expect(only.generatedImageUrl, 'https://cdn.example.com/p1.png');
+    });
+
+    test('a piece already saved does not return with a replay', () async {
+      final h = await live(
+        items: FakeItemRepository()
+          ..onSaveBatch = (entries) async => BatchSaveResult(
+            saved: [
+              (
+                tempId: 'p1',
+                item: ItemModel(
+                  id: 'item-1',
+                  userId: 'user-1',
+                  name: 'Shirt',
+                  category: Category.tops,
+                  condition: Condition.clean,
+                ),
+              ),
+            ],
+            failed: [BatchSaveFailure(tempId: 'p2', message: 'boom')],
+          ),
+      );
+      await h.send([
+        extracted,
+        generated({'generated_image_url': 'https://cdn.example.com/p1.png'}),
+        const SSEEvent(
+          type: 'item_generation_complete',
+          data: {
+            'temp_id': 'p2',
+            'total_items': 2,
+            'generated_image_url': 'https://cdn.example.com/p2.png',
+          },
+        ),
+      ]);
+      await h.notifier.saveSelectedItems();
+      expect(read(h.container).items.map((i) => i.id), ['p2']);
+
+      await h.send([extracted]);
+
+      expect(read(h.container).items.map((i) => i.id), ['p2']);
+    });
+
+    test('a removed piece is back after the job is opened again', () async {
+      final h = await live(
+        batch: FakeBatchExtractionRepository()
+          ..onGetJobStatus = (id) async => BatchJobStatusResponse(
+            jobId: id,
+            status: 'extracting',
+            totalImages: 1,
+          ),
+      );
+      await h.send([extracted]);
+      h.notifier
+        ..removeItem('p1')
+        ..resetJob();
+
+      await h.notifier.attachToJob('job-1');
+      await h.send([extracted]);
+
+      expect(read(h.container).items.map((i) => i.id), ['p1', 'p2']);
+    });
+
+    test('failed photos are counted when the event has no count', () async {
+      final h = await live();
+      await h.send([
+        const SSEEvent(
+          type: 'image_extraction_failed',
+          data: {'image_id': 'a', 'error': 'Blurry photo'},
+        ),
+      ]);
+
+      expect(read(h.container).failedCount, 1);
     });
   });
 
@@ -718,6 +1129,38 @@ void main() {
         read(h.container).socialJob?.status,
         SocialImportJobStatus.completed,
       );
+    });
+
+    test('a refused review (409) shows why and leaves the stale photo',
+        () async {
+      final repo = FakeSocialImportRepository()
+        ..reviewError = const NetworkException(
+          message: 'This import was cancelled',
+          statusCode: 409,
+          errorCode: 'SOCIAL_IMPORT_PHOTO_STATE',
+        )
+        ..onGetStatus = (id) async =>
+            socialJob(id, SocialImportJobStatus.cancelled);
+      final h = host(social: repo);
+      h.notifier.debugSetState(
+        BatchState(
+          socialJobId: 'social-1',
+          socialJob: SocialImportJobData.fromJson(const {
+            'id': 'social-1',
+            'status': 'processing',
+            'awaiting_review_photo': {'id': 'photo-1', 'ordinal': 1},
+          }),
+        ),
+      );
+      expect(read(h.container).socialJob!.awaitingReviewPhoto, isNotNull);
+
+      await h.notifier.approveAwaitingSocialPhoto();
+
+      final after = read(h.container);
+      expect(after.socialJob!.status, SocialImportJobStatus.cancelled);
+      expect(after.socialJob!.awaitingReviewPhoto, isNull);
+      expect(after.socialError, 'This import was cancelled');
+      expect(after.socialLoading, isFalse);
     });
 
     test('the password is held only until the 2FA code is sent', () async {

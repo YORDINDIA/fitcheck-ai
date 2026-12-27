@@ -1,23 +1,24 @@
 import { renderToString } from 'react-dom/server'
 import type { ReactNode } from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const noop = vi.fn()
+let closetItems: unknown[] = []
 
 function TestRouter({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
 vi.mock('react-router-dom', () => ({
-  Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
+  Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
   useNavigate: () => noop,
 }))
 
 vi.mock('@/stores/wardrobeStore', () => ({
   useClosetStore: (selector: (state: Record<string, unknown>) => unknown) =>
     selector({
-      items: [],
+      items: closetItems,
       fetchItems: noop,
       isLoading: false,
       error: null,
@@ -65,7 +66,7 @@ vi.mock('@/components/dashboard/ReferralBanner', () => ({
 
 vi.mock('@/components/dashboard/GiftPriorityCard', () => ({
   GiftPriorityCard: () => <div data-testid="gift-priority">Gift priority</div>,
-  resolveGiftPriority: () => null,
+  resolveGiftPriority: (summary: unknown) => summary,
 }))
 
 vi.mock('@/components/dashboard/ActivationChecklist', () => ({
@@ -132,5 +133,38 @@ describe('DashboardPage gift priority', () => {
 
     expect(screen.queryByTestId('referral-banner')).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('referral-banner')).toBeInTheDocument())
+  })
+})
+
+describe('DashboardPage order', () => {
+  const place = (el: HTMLElement) => [...document.body.querySelectorAll('*')].indexOf(el)
+  const open = async (summary: unknown) => {
+    vi.mocked(getGiftDashboardSummary).mockResolvedValueOnce(summary as never)
+    render(<DashboardPage />)
+    return {
+      gift: await screen.findByTestId('gift-priority'),
+      recent: screen.getByRole('region', { name: 'Recent items' }),
+      actions: screen.getByRole('region', { name: 'Quick actions' }),
+    }
+  }
+
+  beforeEach(() => {
+    cleanup()
+    closetItems = [{ id: 'i1', name: 'Shirt', category: 'tops', images: [], usage_times_worn: 0, created_at: '2026-06-01' }]
+  })
+
+  it('shows recent items, then every action once, then the offer to invite', async () => {
+    const { gift, recent, actions } = await open({ allowance: { remaining_count: 2 } })
+    expect(place(recent)).toBeLessThan(place(actions))
+    expect(place(actions)).toBeLessThan(place(gift))
+    expect(within(actions).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
+      '/outfits/new', '/recommendations', '/try-on', '/photoshoot', '/calendar',
+    ])
+    expect(within(actions).getByRole('button', { name: /add item/i })).toBeInTheDocument()
+  })
+
+  it('keeps a gift that waits to be claimed at the top', async () => {
+    const { gift, recent } = await open({ incoming: { id: 'g1' }, incomingCount: 1 })
+    expect(place(gift)).toBeLessThan(place(recent))
   })
 })

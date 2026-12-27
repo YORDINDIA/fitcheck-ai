@@ -71,7 +71,11 @@ async def test_history_strip_recurses_into_nested_lists():
         "type": "image_extraction_complete",
         "data": {
             "items": [
-                {"temp_id": "a", "generated_image_base64": "c2VjcmV0"},
+                {
+                    "temp_id": "a",
+                    "generated_image_base64": "c2VjcmV0",
+                    "generated_image_url": "https://cdn.test/a.png",
+                },
                 {"temp_id": "b"},
             ]
         },
@@ -99,7 +103,7 @@ async def test_terminal_release_frees_base64_for_items_with_url():
     job, item = await _make_job_with_item(generated_image_url="https://cdn.test/i.png")
     assert item.generated_image_base64 == "Z2VuZXJhdGVk"
 
-    await BatchJobService.release_generated_payloads(job.job_id)
+    await BatchJobService.release_payloads(job.job_id)
 
     assert item.generated_image_base64 is None
     assert item.generated_image_url == "https://cdn.test/i.png"
@@ -110,7 +114,7 @@ async def test_terminal_release_keeps_base64_when_upload_failed():
     job, item = await _make_job_with_item()  # no URL: upload failed
     assert item.generated_image_base64 == "Z2VuZXJhdGVk"
 
-    await BatchJobService.release_generated_payloads(job.job_id)
+    await BatchJobService.release_payloads(job.job_id)
 
     # Memory is the price of delivering the image; it must survive the release.
     assert item.generated_image_base64 == "Z2VuZXJhdGVk"
@@ -176,7 +180,7 @@ async def test_phase_end_release_drops_all_source_payloads():
             {"image_id": "img2", "image_base64": "c2Vjb25k"},
         ],
     )
-    await BatchJobService.release_image_payloads(job.job_id)
+    await BatchJobService.release_inputs(job.job_id)
 
     assert all(image.image_base64 == "" for image in job.images.values())
 
@@ -205,7 +209,7 @@ async def test_photoshoot_terminal_release_frees_base64_for_images_with_url():
         # No URL: upload failed, base64 must survive so the image still renders.
     )
 
-    await PhotoshootJobService.release_generated_payloads(job.job_id)
+    await PhotoshootJobService.release_payloads(job.job_id)
 
     by_index = {image["index"]: image for image in job.generated_images}
     assert "image_base64" not in by_index[0]

@@ -13,21 +13,17 @@ from app.core.exceptions import (
     DatabaseError,
     ImageNotFoundError,
     InvalidInputError,
-    InvalidTokenError,
     ItemNotFoundError,
     NotFoundError,
     OutfitNotFoundError,
     PermissionDeniedError,
     SchemaNotInitializedError,
     SharedOutfitNotFoundError,
-    TokenExpiredError,
     UserNotFoundError,
 )
 
 
 def test_default_message_subclasses():
-    assert "expired" in TokenExpiredError().message.lower()
-    assert "invalid" in InvalidTokenError().message.lower()
     assert "not found" in UserNotFoundError().message.lower()
 
 

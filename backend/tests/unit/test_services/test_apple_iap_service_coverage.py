@@ -226,9 +226,9 @@ def test_verify_notification_guards_empty_and_delegates():
     with pytest.raises(AppleIAPSignatureError, match="Missing signed payload"):
         AppleIAPService.verify_notification("")
     with patch.object(
-        AppleIAPService, "verify_jws", return_value={"notificationId": "n1"}
+        AppleIAPService, "verify_jws", return_value={"notificationUUID": "n1"}
     ) as verify:
-        assert AppleIAPService.verify_notification("a.b.c") == {"notificationId": "n1"}
+        assert AppleIAPService.verify_notification("a.b.c") == {"notificationUUID": "n1"}
         verify.assert_called_once_with("a.b.c")
 
 

@@ -101,23 +101,3 @@ class DemoTryOnResponse(BaseModel):
 
     image_base64: str = Field(..., description="Generated try-on image in base64")
     prompt: str = Field(..., description="AI prompt used for generation")
-
-
-# =============================================================================
-# RATE LIMIT INFO MODELS
-# =============================================================================
-
-
-class DemoRateLimitInfo(BaseModel):
-    """Rate limit information for demo features."""
-
-    used: int = Field(..., description="Number of requests used")
-    limit: int = Field(..., description="Maximum requests allowed")
-    remaining: int = Field(..., description="Remaining requests")
-
-
-class DemoUsageStatsResponse(BaseModel):
-    """Usage stats for demo features."""
-
-    extraction: DemoRateLimitInfo
-    try_on: DemoRateLimitInfo

@@ -8,13 +8,17 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/i18n/l10n.dart';
 import '../../../core/i18n/taxonomy_l10n.dart';
+import '../../../core/utils/changed_fields.dart';
 import '../../../core/utils/error_handler.dart';
+import '../../../core/utils/form_validation.dart';
+import '../../../core/utils/price.dart';
 import '../../../core/widgets/app_ui.dart';
 import '../../../domain/constants/use_cases.dart';
 import '../../../domain/enums/category.dart';
 import '../../../domain/enums/condition.dart' as domain;
 import '../models/item_model.dart';
 import '../providers/wardrobe_providers.dart';
+import '../widgets/manual_entry_form.dart' show ColourPicker, PriceField;
 
 /// Edits one closet piece. Loads the item first when it is not cached (deep
 /// link, or edit tapped before the list loaded).
@@ -60,11 +64,6 @@ class _EditForm extends ConsumerStatefulWidget {
 }
 
 class _EditFormState extends ConsumerState<_EditForm> {
-  static const _commonColors = [
-    'Black', 'White', 'Gray', 'Red', 'Blue', 'Green', 'Yellow', //
-    'Pink', 'Purple', 'Orange', 'Brown', 'Beige', 'Navy', 'Cream',
-  ];
-
   final _formKey = GlobalKey<FormState>();
   final _picker = ImagePicker();
   late final _name = TextEditingController(text: widget.item.name);
@@ -87,12 +86,18 @@ class _EditFormState extends ConsumerState<_EditForm> {
 
   late Category _category = widget.item.category;
   late domain.Condition _condition = widget.item.condition;
-  late final Set<String> _colors = {...?widget.item.colors};
+  late final Set<String> _colors = UseCases.normalizeList(
+    widget.item.colors,
+  ).toSet();
   late final Set<String> _useCases = UseCases.normalizeList(
     widget.item.occasionTags,
   ).toSet();
   final List<File> _newImages = [];
   final Set<String> _imagesToDelete = {};
+
+  /// Fields this form has sent. Its save may have failed after the server
+  /// applied it; see [changedFields].
+  final Set<String> _unconfirmed = {};
   bool _saving = false;
 
   @override
@@ -115,6 +120,7 @@ class _EditFormState extends ConsumerState<_EditForm> {
       // Never carry one piece's pending edits into another's form.
       _newImages.clear();
       _imagesToDelete.clear();
+      _unconfirmed.clear();
     }
     // Fresh detail arrives after the cached copy the form started from.
     // Sync only fields the user has not edited, so Save cannot overwrite
@@ -133,10 +139,10 @@ class _EditFormState extends ConsumerState<_EditForm> {
     sync(_location, prev.location ?? '', next.location ?? '');
     if (_category == prev.category) _category = next.category;
     if (_condition == prev.condition) _condition = next.condition;
-    if (setEquals(_colors, {...?prev.colors})) {
+    if (setEquals(_colors, UseCases.normalizeList(prev.colors).toSet())) {
       _colors
         ..clear()
-        ..addAll(next.colors ?? const <String>[]);
+        ..addAll(UseCases.normalizeList(next.colors));
     }
     if (setEquals(
       _useCases,
@@ -146,11 +152,6 @@ class _EditFormState extends ConsumerState<_EditForm> {
         ..clear()
         ..addAll(UseCases.normalizeList(next.occasionTags));
     }
-  }
-
-  String? _text(TextEditingController c) {
-    final value = c.text.trim();
-    return value.isEmpty ? null : value;
   }
 
   Future<void> _pickFromGallery() async {
@@ -178,33 +179,48 @@ class _EditFormState extends ConsumerState<_EditForm> {
   }
 
   Future<void> _save() async {
-    if (_saving || !_formKey.currentState!.validate()) return;
+    if (_saving || !validateAndReveal(_formKey)) return;
     // Read once: the dialogs below run after awaits.
     final l10n = context.l10n;
     setState(() => _saving = true);
     final repository = ref.read(itemRepositoryProvider);
     final id = widget.item.id;
     try {
-      await repository.updateItem(
-        id,
-        UpdateItemRequest(
-          name: _name.text.trim(),
-          description: _text(_description),
-          // Always sent: the backend applies only fields that are present.
-          category: _category,
-          colors: _colors.isEmpty ? null : _colors.toList(),
-          brand: _text(_brand),
-          size: _text(_size),
-          material: _text(_material),
-          pattern: _text(_pattern),
-          condition: _condition,
-          price: double.tryParse(_price.text.trim()),
-          location: _text(_location),
-          occasionTags: _useCases.isEmpty
-              ? null
-              : UseCases.normalizeList(_useCases),
+      final item = widget.item;
+      final changes = changedFields(
+        itemEditFields(
+          name: item.name,
+          description: item.description,
+          category: item.category,
+          colors: item.colors,
+          brand: item.brand,
+          size: item.size,
+          material: item.material,
+          pattern: item.pattern,
+          condition: item.condition,
+          price: item.price,
+          location: item.location,
+          occasionTags: item.occasionTags,
         ),
+        itemEditFields(
+          name: _name.text,
+          description: _description.text,
+          category: _category,
+          colors: _colors,
+          brand: _brand.text,
+          size: _size.text,
+          material: _material.text,
+          pattern: _pattern.text,
+          condition: _condition,
+          price: tryParsePrice(_price.text),
+          location: _location.text,
+          occasionTags: _useCases,
+        ),
+        unconfirmed: _unconfirmed,
       );
+      _unconfirmed.addAll(changes.keys);
+      final updated = await repository.updateItem(id, changes);
+      if (mounted) ref.read(wardrobeProvider.notifier).replace(updated);
     } catch (e, stack) {
       ErrorHandler.showError(
         e,
@@ -277,205 +293,184 @@ class _EditFormState extends ConsumerState<_EditForm> {
       body: AppPageBackground(
         child: Form(
           key: _formKey,
-          child: ListView(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(AppConstants.spacing16),
-            children: [
-              _PhotoStrip(
-                existing: widget.item.itemImages ?? const [],
-                toDelete: _imagesToDelete,
-                added: _newImages,
-                onToggleDelete: (id) => setState(
-                  () => _imagesToDelete.contains(id)
-                      ? _imagesToDelete.remove(id)
-                      : _imagesToDelete.add(id),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _PhotoStrip(
+                  existing: widget.item.itemImages ?? const [],
+                  toDelete: _imagesToDelete,
+                  added: _newImages,
+                  onToggleDelete: (id) => setState(
+                    () => _imagesToDelete.contains(id)
+                        ? _imagesToDelete.remove(id)
+                        : _imagesToDelete.add(id),
+                  ),
+                  onRemoveAdded: (i) => setState(() => _newImages.removeAt(i)),
+                  onGallery: _pickFromGallery,
+                  onCamera: _takePhoto,
                 ),
-                onRemoveAdded: (i) => setState(() => _newImages.removeAt(i)),
-                onGallery: _pickFromGallery,
-                onCamera: _takePhoto,
-              ),
-              const SizedBox(height: AppConstants.spacing24),
-              TextFormField(
-                controller: _name,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(labelText: context.l10n.authName),
-                validator: (v) => (v == null || v.trim().isEmpty)
-                    ? context.l10n.itemManualEnterName
-                    : null,
-              ),
-              gap,
-              DropdownButtonFormField<Category>(
-                initialValue: _category,
-                decoration: InputDecoration(
-                  labelText: context.l10n.closetCategoryLabel,
+                const SizedBox(height: AppConstants.spacing24),
+                TextFormField(
+                  controller: _name,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(labelText: context.l10n.authName),
+                  validator: (v) => (v == null || v.trim().isEmpty)
+                      ? context.l10n.itemManualEnterName
+                      : null,
                 ),
-                items: [
-                  for (final c in Category.values)
-                    DropdownMenuItem(
-                      value: c,
-                      child: Text(c.label(context.l10n)),
-                    ),
-                ],
-                onChanged: (v) => setState(() => _category = v ?? _category),
-              ),
-              gap,
-              DropdownButtonFormField<domain.Condition>(
-                initialValue: _condition,
-                decoration: InputDecoration(
-                  labelText: context.l10n.filterConditionLabel,
-                ),
-                items: [
-                  for (final c in domain.Condition.values)
-                    DropdownMenuItem(
-                      value: c,
-                      child: Text(c.label(context.l10n)),
-                    ),
-                ],
-                onChanged: (v) => setState(() => _condition = v ?? _condition),
-              ),
-              gap,
-              TextFormField(
-                controller: _description,
-                maxLines: 3,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  labelText: context.l10n.itemEditDescriptionLabel,
-                ),
-              ),
-              const SizedBox(height: AppConstants.spacing20),
-              Text(context.l10n.itemColours, style: text.titleSmall),
-              const SizedBox(height: AppConstants.spacing8),
-              Wrap(
-                spacing: AppConstants.spacing8,
-                runSpacing: AppConstants.spacing8,
-                children: [
-                  for (final color in {..._commonColors, ..._colors})
-                    FilterChip(
-                      label: Text(localizedTaxonomy(context.l10n, color)),
-                      selected: _colors.contains(color),
-                      onSelected: (on) => setState(
-                        () => on ? _colors.add(color) : _colors.remove(color),
+                gap,
+                DropdownButtonFormField<Category>(
+                  initialValue: _category,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.closetCategoryLabel,
+                  ),
+                  items: [
+                    for (final c in Category.values)
+                      DropdownMenuItem(
+                        value: c,
+                        child: Text(c.label(context.l10n)),
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppConstants.spacing20),
-              Text(context.l10n.itemUseCases, style: text.titleSmall),
-              const SizedBox(height: AppConstants.spacing8),
-              Wrap(
-                spacing: AppConstants.spacing8,
-                runSpacing: AppConstants.spacing8,
-                children: [
-                  for (final useCase in {...UseCases.defaults, ..._useCases})
-                    FilterChip(
-                      label: Text(localizedTaxonomy(context.l10n, useCase)),
-                      selected: _useCases.contains(useCase),
-                      onSelected: (on) => setState(
-                        () => on
-                            ? _useCases.add(useCase)
-                            : _useCases.remove(useCase),
+                  ],
+                  onChanged: (v) => setState(() => _category = v ?? _category),
+                ),
+                gap,
+                DropdownButtonFormField<domain.Condition>(
+                  initialValue: _condition,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.filterConditionLabel,
+                  ),
+                  items: [
+                    for (final c in domain.Condition.values)
+                      DropdownMenuItem(
+                        value: c,
+                        child: Text(c.label(context.l10n)),
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppConstants.spacing8),
-              TextField(
-                controller: _customUseCase,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _addCustomUseCase(),
-                decoration: InputDecoration(
-                  labelText: context.l10n.itemManualAddUseCase,
-                  hintText: context.l10n.closetOtherUseCaseHint,
-                  suffixIcon: IconButton(
-                    tooltip: context.l10n.itemEditAddUseCaseAction,
-                    icon: const Icon(Icons.add_rounded),
-                    onPressed: _addCustomUseCase,
+                  ],
+                  onChanged: (v) =>
+                      setState(() => _condition = v ?? _condition),
+                ),
+                gap,
+                TextFormField(
+                  controller: _description,
+                  maxLines: 3,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.itemEditDescriptionLabel,
                   ),
                 ),
-              ),
-              const SizedBox(height: AppConstants.spacing20),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _brand,
-                      decoration: InputDecoration(
-                        labelText: context.l10n.itemManualBrand,
+                const SizedBox(height: AppConstants.spacing20),
+                ColourPicker(
+                  selected: _colors,
+                  onToggle: (color) => setState(
+                    () => _colors.contains(color)
+                        ? _colors.remove(color)
+                        : _colors.add(color),
+                  ),
+                ),
+                const SizedBox(height: AppConstants.spacing20),
+                Text(context.l10n.itemUseCases, style: text.titleSmall),
+                const SizedBox(height: AppConstants.spacing8),
+                Wrap(
+                  spacing: AppConstants.spacing8,
+                  runSpacing: AppConstants.spacing8,
+                  children: [
+                    for (final useCase in {...UseCases.defaults, ..._useCases})
+                      FilterChip(
+                        label: Text(localizedTaxonomy(context.l10n, useCase)),
+                        selected: _useCases.contains(useCase),
+                        onSelected: (on) => setState(
+                          () => on
+                              ? _useCases.add(useCase)
+                              : _useCases.remove(useCase),
+                        ),
                       ),
+                  ],
+                ),
+                const SizedBox(height: AppConstants.spacing8),
+                TextField(
+                  controller: _customUseCase,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _addCustomUseCase(),
+                  decoration: InputDecoration(
+                    labelText: context.l10n.itemManualAddUseCase,
+                    hintText: context.l10n.closetOtherUseCaseHint,
+                    suffixIcon: IconButton(
+                      tooltip: context.l10n.itemEditAddUseCaseAction,
+                      icon: const Icon(Icons.add_rounded),
+                      onPressed: _addCustomUseCase,
                     ),
                   ),
-                  const SizedBox(width: AppConstants.spacing12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _size,
-                      decoration: InputDecoration(
-                        labelText: context.l10n.itemManualSize,
+                ),
+                const SizedBox(height: AppConstants.spacing20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _brand,
+                        decoration: InputDecoration(
+                          labelText: context.l10n.itemManualBrand,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              gap,
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _material,
-                      decoration: InputDecoration(
-                        labelText: context.l10n.itemMaterial,
+                    const SizedBox(width: AppConstants.spacing12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _size,
+                        decoration: InputDecoration(
+                          labelText: context.l10n.itemManualSize,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: AppConstants.spacing12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _pattern,
-                      decoration: InputDecoration(
-                        labelText: context.l10n.itemPattern,
+                  ],
+                ),
+                gap,
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _material,
+                        decoration: InputDecoration(
+                          labelText: context.l10n.itemMaterial,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              gap,
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _price,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: context.l10n.itemPrice,
-                      ),
-                      validator: (v) {
-                        final value = v?.trim() ?? '';
-                        if (value.isEmpty) return null;
-                        return double.tryParse(value) == null
-                            ? context.l10n.itemManualEnterNumber
-                            : null;
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: AppConstants.spacing12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _location,
-                      decoration: InputDecoration(
-                        labelText: context.l10n.itemKeptIn,
+                    const SizedBox(width: AppConstants.spacing12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _pattern,
+                        decoration: InputDecoration(
+                          labelText: context.l10n.itemPattern,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppConstants.spacing32),
-              Text(
-                context.l10n.itemEditRemovePieceHint,
-                style: text.bodySmall?.copyWith(color: tokens.textMuted),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: AppConstants.spacing24),
-            ],
+                  ],
+                ),
+                gap,
+                Row(
+                  children: [
+                    Expanded(child: PriceField(controller: _price)),
+                    const SizedBox(width: AppConstants.spacing12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _location,
+                        decoration: InputDecoration(
+                          labelText: context.l10n.itemKeptIn,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppConstants.spacing32),
+                Text(
+                  context.l10n.itemEditRemovePieceHint,
+                  style: text.bodySmall?.copyWith(color: tokens.textMuted),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: AppConstants.spacing24),
+              ],
+            ),
           ),
         ),
       ),

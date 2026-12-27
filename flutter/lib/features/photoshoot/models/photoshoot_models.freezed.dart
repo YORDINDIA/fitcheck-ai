@@ -292,7 +292,7 @@ as String?,
 /// @nodoc
 mixin _$PhotoshootUsage {
 
-@JsonKey(name: 'used_today') int get usedToday;@JsonKey(name: 'limit_today') int get limitToday; int get remaining;@JsonKey(name: 'plan_type') String get planType;@JsonKey(name: 'resets_at') DateTime? get resetsAt;
+@JsonKey(name: 'used_today') int get usedToday;@JsonKey(name: 'limit_today') int get limitToday; int get remaining;@JsonKey(name: 'plan_type') String get planType;@JsonKey(name: 'resets_at', fromJson: serverTimestamp) DateTime? get resetsAt;
 /// Create a copy of PhotoshootUsage
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -325,7 +325,7 @@ abstract mixin class $PhotoshootUsageCopyWith<$Res>  {
   factory $PhotoshootUsageCopyWith(PhotoshootUsage value, $Res Function(PhotoshootUsage) _then) = _$PhotoshootUsageCopyWithImpl;
 @useResult
 $Res call({
-@JsonKey(name: 'used_today') int usedToday,@JsonKey(name: 'limit_today') int limitToday, int remaining,@JsonKey(name: 'plan_type') String planType,@JsonKey(name: 'resets_at') DateTime? resetsAt
+@JsonKey(name: 'used_today') int usedToday,@JsonKey(name: 'limit_today') int limitToday, int remaining,@JsonKey(name: 'plan_type') String planType,@JsonKey(name: 'resets_at', fromJson: serverTimestamp) DateTime? resetsAt
 });
 
 
@@ -434,7 +434,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at')  DateTime? resetsAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at', fromJson: serverTimestamp)  DateTime? resetsAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _PhotoshootUsage() when $default != null:
 return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,_that.resetsAt);case _:
@@ -455,7 +455,7 @@ return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at')  DateTime? resetsAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at', fromJson: serverTimestamp)  DateTime? resetsAt)  $default,) {final _that = this;
 switch (_that) {
 case _PhotoshootUsage():
 return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,_that.resetsAt);case _:
@@ -475,7 +475,7 @@ return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at')  DateTime? resetsAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(name: 'used_today')  int usedToday, @JsonKey(name: 'limit_today')  int limitToday,  int remaining, @JsonKey(name: 'plan_type')  String planType, @JsonKey(name: 'resets_at', fromJson: serverTimestamp)  DateTime? resetsAt)?  $default,) {final _that = this;
 switch (_that) {
 case _PhotoshootUsage() when $default != null:
 return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,_that.resetsAt);case _:
@@ -490,14 +490,14 @@ return $default(_that.usedToday,_that.limitToday,_that.remaining,_that.planType,
 @JsonSerializable()
 
 class _PhotoshootUsage implements PhotoshootUsage {
-  const _PhotoshootUsage({@JsonKey(name: 'used_today') this.usedToday = 0, @JsonKey(name: 'limit_today') this.limitToday = 10, this.remaining = 0, @JsonKey(name: 'plan_type') this.planType = 'free', @JsonKey(name: 'resets_at') this.resetsAt});
+  const _PhotoshootUsage({@JsonKey(name: 'used_today') this.usedToday = 0, @JsonKey(name: 'limit_today') this.limitToday = 10, this.remaining = 0, @JsonKey(name: 'plan_type') this.planType = 'free', @JsonKey(name: 'resets_at', fromJson: serverTimestamp) this.resetsAt});
   factory _PhotoshootUsage.fromJson(Map<String, dynamic> json) => _$PhotoshootUsageFromJson(json);
 
 @override@JsonKey(name: 'used_today') final  int usedToday;
 @override@JsonKey(name: 'limit_today') final  int limitToday;
 @override@JsonKey() final  int remaining;
 @override@JsonKey(name: 'plan_type') final  String planType;
-@override@JsonKey(name: 'resets_at') final  DateTime? resetsAt;
+@override@JsonKey(name: 'resets_at', fromJson: serverTimestamp) final  DateTime? resetsAt;
 
 /// Create a copy of PhotoshootUsage
 /// with the given fields replaced by the non-null parameter values.
@@ -532,7 +532,7 @@ abstract mixin class _$PhotoshootUsageCopyWith<$Res> implements $PhotoshootUsage
   factory _$PhotoshootUsageCopyWith(_PhotoshootUsage value, $Res Function(_PhotoshootUsage) _then) = __$PhotoshootUsageCopyWithImpl;
 @override @useResult
 $Res call({
-@JsonKey(name: 'used_today') int usedToday,@JsonKey(name: 'limit_today') int limitToday, int remaining,@JsonKey(name: 'plan_type') String planType,@JsonKey(name: 'resets_at') DateTime? resetsAt
+@JsonKey(name: 'used_today') int usedToday,@JsonKey(name: 'limit_today') int limitToday, int remaining,@JsonKey(name: 'plan_type') String planType,@JsonKey(name: 'resets_at', fromJson: serverTimestamp) DateTime? resetsAt
 });
 
 
@@ -557,284 +557,6 @@ as int,remaining: null == remaining ? _self.remaining : remaining // ignore: cas
 as int,planType: null == planType ? _self.planType : planType // ignore: cast_nullable_to_non_nullable
 as String,resetsAt: freezed == resetsAt ? _self.resetsAt : resetsAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,
-  ));
-}
-
-
-}
-
-
-/// @nodoc
-mixin _$PhotoshootRequest {
-
- List<String> get photos;@JsonKey(name: 'use_case') PhotoshootUseCase get useCase;@JsonKey(name: 'custom_prompt') String? get customPrompt;@JsonKey(name: 'num_images') int get numImages;
-/// Create a copy of PhotoshootRequest
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$PhotoshootRequestCopyWith<PhotoshootRequest> get copyWith => _$PhotoshootRequestCopyWithImpl<PhotoshootRequest>(this as PhotoshootRequest, _$identity);
-
-  /// Serializes this PhotoshootRequest to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PhotoshootRequest&&const DeepCollectionEquality().equals(other.photos, photos)&&(identical(other.useCase, useCase) || other.useCase == useCase)&&(identical(other.customPrompt, customPrompt) || other.customPrompt == customPrompt)&&(identical(other.numImages, numImages) || other.numImages == numImages));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(photos),useCase,customPrompt,numImages);
-
-@override
-String toString() {
-  return 'PhotoshootRequest(photos: $photos, useCase: $useCase, customPrompt: $customPrompt, numImages: $numImages)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $PhotoshootRequestCopyWith<$Res>  {
-  factory $PhotoshootRequestCopyWith(PhotoshootRequest value, $Res Function(PhotoshootRequest) _then) = _$PhotoshootRequestCopyWithImpl;
-@useResult
-$Res call({
- List<String> photos,@JsonKey(name: 'use_case') PhotoshootUseCase useCase,@JsonKey(name: 'custom_prompt') String? customPrompt,@JsonKey(name: 'num_images') int numImages
-});
-
-
-
-
-}
-/// @nodoc
-class _$PhotoshootRequestCopyWithImpl<$Res>
-    implements $PhotoshootRequestCopyWith<$Res> {
-  _$PhotoshootRequestCopyWithImpl(this._self, this._then);
-
-  final PhotoshootRequest _self;
-  final $Res Function(PhotoshootRequest) _then;
-
-/// Create a copy of PhotoshootRequest
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? photos = null,Object? useCase = null,Object? customPrompt = freezed,Object? numImages = null,}) {
-  return _then(_self.copyWith(
-photos: null == photos ? _self.photos : photos // ignore: cast_nullable_to_non_nullable
-as List<String>,useCase: null == useCase ? _self.useCase : useCase // ignore: cast_nullable_to_non_nullable
-as PhotoshootUseCase,customPrompt: freezed == customPrompt ? _self.customPrompt : customPrompt // ignore: cast_nullable_to_non_nullable
-as String?,numImages: null == numImages ? _self.numImages : numImages // ignore: cast_nullable_to_non_nullable
-as int,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [PhotoshootRequest].
-extension PhotoshootRequestPatterns on PhotoshootRequest {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _PhotoshootRequest value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _PhotoshootRequest() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _PhotoshootRequest value)  $default,){
-final _that = this;
-switch (_that) {
-case _PhotoshootRequest():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _PhotoshootRequest value)?  $default,){
-final _that = this;
-switch (_that) {
-case _PhotoshootRequest() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<String> photos, @JsonKey(name: 'use_case')  PhotoshootUseCase useCase, @JsonKey(name: 'custom_prompt')  String? customPrompt, @JsonKey(name: 'num_images')  int numImages)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _PhotoshootRequest() when $default != null:
-return $default(_that.photos,_that.useCase,_that.customPrompt,_that.numImages);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<String> photos, @JsonKey(name: 'use_case')  PhotoshootUseCase useCase, @JsonKey(name: 'custom_prompt')  String? customPrompt, @JsonKey(name: 'num_images')  int numImages)  $default,) {final _that = this;
-switch (_that) {
-case _PhotoshootRequest():
-return $default(_that.photos,_that.useCase,_that.customPrompt,_that.numImages);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<String> photos, @JsonKey(name: 'use_case')  PhotoshootUseCase useCase, @JsonKey(name: 'custom_prompt')  String? customPrompt, @JsonKey(name: 'num_images')  int numImages)?  $default,) {final _that = this;
-switch (_that) {
-case _PhotoshootRequest() when $default != null:
-return $default(_that.photos,_that.useCase,_that.customPrompt,_that.numImages);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _PhotoshootRequest implements PhotoshootRequest {
-  const _PhotoshootRequest({required final  List<String> photos, @JsonKey(name: 'use_case') required this.useCase, @JsonKey(name: 'custom_prompt') this.customPrompt, @JsonKey(name: 'num_images') this.numImages = 10}): _photos = photos;
-  factory _PhotoshootRequest.fromJson(Map<String, dynamic> json) => _$PhotoshootRequestFromJson(json);
-
- final  List<String> _photos;
-@override List<String> get photos {
-  if (_photos is EqualUnmodifiableListView) return _photos;
-  // ignore: implicit_dynamic_type
-  return EqualUnmodifiableListView(_photos);
-}
-
-@override@JsonKey(name: 'use_case') final  PhotoshootUseCase useCase;
-@override@JsonKey(name: 'custom_prompt') final  String? customPrompt;
-@override@JsonKey(name: 'num_images') final  int numImages;
-
-/// Create a copy of PhotoshootRequest
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$PhotoshootRequestCopyWith<_PhotoshootRequest> get copyWith => __$PhotoshootRequestCopyWithImpl<_PhotoshootRequest>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$PhotoshootRequestToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PhotoshootRequest&&const DeepCollectionEquality().equals(other._photos, _photos)&&(identical(other.useCase, useCase) || other.useCase == useCase)&&(identical(other.customPrompt, customPrompt) || other.customPrompt == customPrompt)&&(identical(other.numImages, numImages) || other.numImages == numImages));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_photos),useCase,customPrompt,numImages);
-
-@override
-String toString() {
-  return 'PhotoshootRequest(photos: $photos, useCase: $useCase, customPrompt: $customPrompt, numImages: $numImages)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$PhotoshootRequestCopyWith<$Res> implements $PhotoshootRequestCopyWith<$Res> {
-  factory _$PhotoshootRequestCopyWith(_PhotoshootRequest value, $Res Function(_PhotoshootRequest) _then) = __$PhotoshootRequestCopyWithImpl;
-@override @useResult
-$Res call({
- List<String> photos,@JsonKey(name: 'use_case') PhotoshootUseCase useCase,@JsonKey(name: 'custom_prompt') String? customPrompt,@JsonKey(name: 'num_images') int numImages
-});
-
-
-
-
-}
-/// @nodoc
-class __$PhotoshootRequestCopyWithImpl<$Res>
-    implements _$PhotoshootRequestCopyWith<$Res> {
-  __$PhotoshootRequestCopyWithImpl(this._self, this._then);
-
-  final _PhotoshootRequest _self;
-  final $Res Function(_PhotoshootRequest) _then;
-
-/// Create a copy of PhotoshootRequest
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? photos = null,Object? useCase = null,Object? customPrompt = freezed,Object? numImages = null,}) {
-  return _then(_PhotoshootRequest(
-photos: null == photos ? _self._photos : photos // ignore: cast_nullable_to_non_nullable
-as List<String>,useCase: null == useCase ? _self.useCase : useCase // ignore: cast_nullable_to_non_nullable
-as PhotoshootUseCase,customPrompt: freezed == customPrompt ? _self.customPrompt : customPrompt // ignore: cast_nullable_to_non_nullable
-as String?,numImages: null == numImages ? _self.numImages : numImages // ignore: cast_nullable_to_non_nullable
-as int,
   ));
 }
 
@@ -1162,284 +884,6 @@ $PhotoshootUsageCopyWith<$Res>? get usage {
     return _then(_self.copyWith(usage: value));
   });
 }
-}
-
-
-/// @nodoc
-mixin _$UseCaseInfo {
-
- String get id; String get name; String get description;@JsonKey(name: 'example_prompts') List<String> get examplePrompts;
-/// Create a copy of UseCaseInfo
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$UseCaseInfoCopyWith<UseCaseInfo> get copyWith => _$UseCaseInfoCopyWithImpl<UseCaseInfo>(this as UseCaseInfo, _$identity);
-
-  /// Serializes this UseCaseInfo to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is UseCaseInfo&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.description, description) || other.description == description)&&const DeepCollectionEquality().equals(other.examplePrompts, examplePrompts));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode => Object.hash(runtimeType,id,name,description,const DeepCollectionEquality().hash(examplePrompts));
-
-@override
-String toString() {
-  return 'UseCaseInfo(id: $id, name: $name, description: $description, examplePrompts: $examplePrompts)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $UseCaseInfoCopyWith<$Res>  {
-  factory $UseCaseInfoCopyWith(UseCaseInfo value, $Res Function(UseCaseInfo) _then) = _$UseCaseInfoCopyWithImpl;
-@useResult
-$Res call({
- String id, String name, String description,@JsonKey(name: 'example_prompts') List<String> examplePrompts
-});
-
-
-
-
-}
-/// @nodoc
-class _$UseCaseInfoCopyWithImpl<$Res>
-    implements $UseCaseInfoCopyWith<$Res> {
-  _$UseCaseInfoCopyWithImpl(this._self, this._then);
-
-  final UseCaseInfo _self;
-  final $Res Function(UseCaseInfo) _then;
-
-/// Create a copy of UseCaseInfo
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? description = null,Object? examplePrompts = null,}) {
-  return _then(_self.copyWith(
-id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
-as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
-as String,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
-as String,examplePrompts: null == examplePrompts ? _self.examplePrompts : examplePrompts // ignore: cast_nullable_to_non_nullable
-as List<String>,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [UseCaseInfo].
-extension UseCaseInfoPatterns on UseCaseInfo {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _UseCaseInfo value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _UseCaseInfo() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _UseCaseInfo value)  $default,){
-final _that = this;
-switch (_that) {
-case _UseCaseInfo():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _UseCaseInfo value)?  $default,){
-final _that = this;
-switch (_that) {
-case _UseCaseInfo() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String description, @JsonKey(name: 'example_prompts')  List<String> examplePrompts)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _UseCaseInfo() when $default != null:
-return $default(_that.id,_that.name,_that.description,_that.examplePrompts);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String description, @JsonKey(name: 'example_prompts')  List<String> examplePrompts)  $default,) {final _that = this;
-switch (_that) {
-case _UseCaseInfo():
-return $default(_that.id,_that.name,_that.description,_that.examplePrompts);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String description, @JsonKey(name: 'example_prompts')  List<String> examplePrompts)?  $default,) {final _that = this;
-switch (_that) {
-case _UseCaseInfo() when $default != null:
-return $default(_that.id,_that.name,_that.description,_that.examplePrompts);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _UseCaseInfo implements UseCaseInfo {
-  const _UseCaseInfo({required this.id, required this.name, required this.description, @JsonKey(name: 'example_prompts') final  List<String> examplePrompts = const []}): _examplePrompts = examplePrompts;
-  factory _UseCaseInfo.fromJson(Map<String, dynamic> json) => _$UseCaseInfoFromJson(json);
-
-@override final  String id;
-@override final  String name;
-@override final  String description;
- final  List<String> _examplePrompts;
-@override@JsonKey(name: 'example_prompts') List<String> get examplePrompts {
-  if (_examplePrompts is EqualUnmodifiableListView) return _examplePrompts;
-  // ignore: implicit_dynamic_type
-  return EqualUnmodifiableListView(_examplePrompts);
-}
-
-
-/// Create a copy of UseCaseInfo
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$UseCaseInfoCopyWith<_UseCaseInfo> get copyWith => __$UseCaseInfoCopyWithImpl<_UseCaseInfo>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$UseCaseInfoToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _UseCaseInfo&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.description, description) || other.description == description)&&const DeepCollectionEquality().equals(other._examplePrompts, _examplePrompts));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode => Object.hash(runtimeType,id,name,description,const DeepCollectionEquality().hash(_examplePrompts));
-
-@override
-String toString() {
-  return 'UseCaseInfo(id: $id, name: $name, description: $description, examplePrompts: $examplePrompts)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$UseCaseInfoCopyWith<$Res> implements $UseCaseInfoCopyWith<$Res> {
-  factory _$UseCaseInfoCopyWith(_UseCaseInfo value, $Res Function(_UseCaseInfo) _then) = __$UseCaseInfoCopyWithImpl;
-@override @useResult
-$Res call({
- String id, String name, String description,@JsonKey(name: 'example_prompts') List<String> examplePrompts
-});
-
-
-
-
-}
-/// @nodoc
-class __$UseCaseInfoCopyWithImpl<$Res>
-    implements _$UseCaseInfoCopyWith<$Res> {
-  __$UseCaseInfoCopyWithImpl(this._self, this._then);
-
-  final _UseCaseInfo _self;
-  final $Res Function(_UseCaseInfo) _then;
-
-/// Create a copy of UseCaseInfo
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? description = null,Object? examplePrompts = null,}) {
-  return _then(_UseCaseInfo(
-id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
-as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
-as String,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
-as String,examplePrompts: null == examplePrompts ? _self._examplePrompts : examplePrompts // ignore: cast_nullable_to_non_nullable
-as List<String>,
-  ));
-}
-
-
 }
 
 

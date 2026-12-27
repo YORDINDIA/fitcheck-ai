@@ -4,6 +4,7 @@
  * Provides functions for starting batch jobs and connecting to SSE endpoints.
  */
 
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient, getAccessToken } from './client';
 import { API_BASE_URL } from '@/lib/apiBaseUrl';
 import { ENDPOINTS } from '@/lib/endpoints';
@@ -108,8 +109,8 @@ export async function startBatchExtractionMultipart(
  *
  * @param jobId - The job ID to cancel
  */
-export async function cancelBatchJob(jobId: string): Promise<void> {
-  await apiClient.post(`${ENDPOINTS.AI.BATCH_EXTRACT_BASE}/${jobId}/cancel`);
+export async function cancelBatchJob(jobId: string, config?: AxiosRequestConfig): Promise<void> {
+  await apiClient.post(`${ENDPOINTS.AI.BATCH_EXTRACT_BASE}/${jobId}/cancel`, undefined, config);
 }
 
 /**

@@ -56,7 +56,10 @@ class FakeOutfitRepository extends OutfitRepository {
   static final page1Empty = page(const []);
 
   @override
-  Future<OutfitModel> updateOutfit(String outfitId, UpdateOutfitRequest request) =>
+  Future<OutfitModel> updateOutfit(
+    String outfitId,
+    Map<String, Object?> changes,
+  ) =>
       onUpdate?.call(outfitId) ?? Future.value(outfit(outfitId));
 
   @override
@@ -159,7 +162,7 @@ void main() {
       repo.onUpdate = (_) async => throw serverError;
 
       expect(
-        () => outfits().save('a', const UpdateOutfitRequest(name: 'x')),
+        () => outfits().save('a', {'name': 'x'}),
         throwsA(isA<ServerException>()),
       );
     });

@@ -36,14 +36,6 @@ class WaitlistJoinRequest(BaseModel):
     full_name: Optional[str] = Field(None, max_length=255)
 
 
-class WaitlistJoinResponse(BaseModel):
-    """Response after joining waitlist."""
-    id: str
-    email: str
-    full_name: Optional[str]
-    created_at: str
-
-
 # ============================================================================
 # CUSTOM EXCEPTIONS
 # ============================================================================

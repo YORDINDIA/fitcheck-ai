@@ -1,7 +1,7 @@
 # Security
 
 Status: verified  
-Last updated: 2026-08-29
+Last updated: 2026-12-24
 
 ## Authentication and authorization
 
@@ -21,7 +21,10 @@ Details: `docs/references/mcp.md`. Security posture:
   `aud=fitcheck-mcp` from `verify_mcp_token` in `app/core/security.py`).
 - **Denylist by construction**: admin, auth session management, webhooks,
   SSE, multipart/binary, demo/waitlist never become tools
-  (`app/mcp/denylist.py`, enforced in tests).
+  (`app/mcp/denylist.py`, enforced in tests). Path arguments that are empty,
+  dot segments or contain a slash (plain or percent-encoded) are refused, so a
+  tool cannot be steered to a denied route (`_path_segment` in
+  `app/mcp/executor.py`).
 - **OAuth gateway (opt-in via `MCP_OAUTH_ISSUER`)**: DCR restricted to
   `MCP_REDIRECT_URI_ALLOWLIST` origins and path boundaries (default blank = registration
   disabled); PKCE S256 mandatory; access tokens expire after one hour;
@@ -38,6 +41,19 @@ Details: `docs/references/mcp.md`. Security posture:
 - Never commit real keys. Use `*.env.example` for names only.
 - Production secrets via host env (not git).
 - User-provided AI keys encrypted at rest (`AI_ENCRYPTION_KEY`, settings service).
+- Social import credentials (`social_import_auth_sessions`: Instagram password or OAuth token, encrypted) are
+  deleted first when the import completes, fails or is cancelled, and are not stored for an import that has
+  already ended. A deletion that fails is logged and does not change the import's outcome: the row then stays until
+  it expires, like the rows of abandoned imports. Rows of imports abandoned at the sign-in step expire after `SOCIAL_IMPORT_AUTH_SESSION_TTL_MINUTES`; a
+  timer deletes them then or, after a restart, the startup cleanup or the next import run of any user.
+- The original photos of a social import (`{user}/sources/`) are noted in the photo row's `metadata` and deleted
+  on reject, cancel, completion and failure, unless a wardrobe item uses them. A failed import keeps those of
+  photos that can still be approved. A deletion that storage refuses is logged and not repeated: the
+  file stays, and the storage inventory does not list it as an orphan, because the photo row still names it.
+- Items cut from one photo share its original. It is deleted only when the `items` table shows that no other item
+  of the user has it (`StorageService.sources_no_item_uses`) and no photo of an unfinished import needs it
+  (`SocialImportJobStore.list_needed_sources`); if either cannot be read, the file stays. Account deletion removes
+  everything.
 
 ## Input and output
 
@@ -113,7 +129,9 @@ changes per fetch), so Phase 2 of the egress RCA serves images through a
 
 `DELETE /users/me` removes the profile row, the Auth user, every storage object
 (including the deterministic `{user_id}/export/data.json` archive) and the
-wardrobe embeddings.
+wardrobe embeddings. When the storage provider refuses even one object, the
+request fails before the profile row is removed: without the row nobody could
+find that private file again. A retry deletes the rest.
 
 `support_tickets` is deliberately **anonymized, not deleted**: `user_id` and
 `contact_email` are cleared and the ticket body, category and status survive.
@@ -131,6 +149,10 @@ downloads http(s) image parts for vision/try-on). Those fetches are bounded
 (10 MB, 20 s) and gated by an SSRF guard that refuses loopback, link-local
 (`169.254.x`), RFC1918, multicast, reserved and unspecified IP literals plus
 `localhost` / `.local` / `.internal` hostnames before any request is made.
+Social imports resolve the host first and connect only to the address they
+checked. Both use one rule for "public address", `is_public_address`
+(`backend/app/utils/net.py`), which also looks inside IPv6 addresses that carry
+an IPv4 one (mapped, compatible, 6to4, and NAT64 under the well-known prefix `64:ff9b::/96`).
 Route-level input validation additionally requires owned storage paths
 (canonical layout) or public https URLs for try-on avatars, so a stored avatar
 URL can never point the backend at an internal endpoint.

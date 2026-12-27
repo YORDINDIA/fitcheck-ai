@@ -4,7 +4,6 @@ import type { LoginEnvelope, MeResponse } from '@/shared/api/types'
 import { auditHandlers } from '@/test/msw/handlers/audit'
 import { blogHandlers } from '@/test/msw/handlers/blog'
 import { dashboardHandlers } from '@/test/msw/handlers/dashboard'
-import { iapHandlers } from '@/test/msw/handlers/iap'
 import { quotasHandlers } from '@/test/msw/handlers/quotas'
 import { searchHandlers } from '@/test/msw/handlers/search'
 import { subscriptionsHandlers } from '@/test/msw/handlers/subscriptions'
@@ -35,7 +34,7 @@ const meResponse: MeResponse = {
 }
 
 const opsHealth = {
-  status: 'ok',
+  status: 'healthy',
   service: 'api',
   version: '1.0.0-test',
   commit: 'abc123',
@@ -50,7 +49,6 @@ export const handlers = [
   ...searchHandlers,
   ...blogHandlers,
   ...subscriptionsHandlers,
-  ...iapHandlers,
 
   http.get('*/api/v1/admin/me', () => HttpResponse.json(meResponse)),
 

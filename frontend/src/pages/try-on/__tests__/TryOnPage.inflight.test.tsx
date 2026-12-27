@@ -24,7 +24,9 @@ vi.mock('@/api/users', () => ({ uploadAvatar: vi.fn() }))
 
 const authState = { setUser: vi.fn(), user: { id: 'u1' } }
 vi.mock('@/stores/authStore', () => ({
-  useAuthStore: (selector: (s: unknown) => unknown) => selector(authState),
+  useAuthStore: Object.assign((selector: (s: unknown) => unknown) => selector(authState), {
+    subscribe: vi.fn(),
+  }),
   useCurrentUser: () => authState.user,
   useUserAvatar: () => 'https://example.test/avatar.png',
 }))

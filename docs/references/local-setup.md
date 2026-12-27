@@ -1,6 +1,6 @@
 # Development Setup
 
-Last updated: 2026-12-09
+Last updated: 2026-12-24
 
 ## Overview
 
@@ -176,8 +176,8 @@ This starts:
    names are read; provider-specific names (`R2_*`, `AWS_*`) are not aliased.
 
    Key layout: user content lives under `users/{user_id}/...` (private, owner
-   = segment 1), previews under `users/{user_id}/tmp|generated/...` (staging
-   only, never DB-referenced), and public no-auth assets under
+   = segment 1), previews under `users/{user_id}/tmp|generated/...` (staging;
+   job and import rows may point at them, saved items never do), and public no-auth assets under
    `public/{group}/...` (`banners|landing|blog|static`). The single grammar
    owner is `backend/app/core/storage_keys.py` (minters, `parse_key`,
    `key_from_path`); `infra/images-worker/worker.js` mirrors the allowlist.
@@ -279,6 +279,9 @@ networking prerequisites. Fill only public client credentials in this file.
   - `POST /auth/refresh` 401 with `AUTH_REFRESH_FAILED` means the refresh
     token is expired or already rotated. Sign in again; do not retry the
     same refresh token in a loop.
+  - `POST /auth/refresh` 503 (`AUTH_REFRESH_UNAVAILABLE` or
+    `AUTH_REFRESH_TIMEOUT`) means Supabase gave no verdict on the token. Keep the
+    session and try again later.
   - `GET /photoshoot/demo/{id}/status` 404 means the job expired or the
     poll came from a different egress IP (demo ownership is IP-hashed).
     Restart the demo from the same network.

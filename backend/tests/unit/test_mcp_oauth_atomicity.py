@@ -11,6 +11,7 @@ import pytest
 
 from app.core.exceptions import AuthenticationError
 from app.services import mcp_oauth_service as oauth_service
+from tests.utils.fake_db import _timestamp_expired
 
 
 CHATGPT_REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
@@ -161,7 +162,7 @@ class _ConcurrentOAuthDB:
         )
         if not record or record.get("used_at"):
             return _Result([{"outcome": "invalid"}])
-        if record.get("expires_at") and oauth_service._is_expired(record["expires_at"]):
+        if record.get("expires_at") and _timestamp_expired(record["expires_at"]):
             return _Result([{"outcome": "expired"}])
         if record.get("client_id") != params["p_client_id"] or record.get("redirect_uri") != params["p_redirect_uri"]:
             return _Result([{"outcome": "client_mismatch"}])
@@ -200,7 +201,7 @@ class _ConcurrentOAuthDB:
                     token["revoked_at"] = now
             return _Result([{"outcome": "reused"}])
 
-        if record.get("expires_at") and oauth_service._is_expired(record["expires_at"]):
+        if record.get("expires_at") and _timestamp_expired(record["expires_at"]):
             return _Result([{"outcome": "expired"}])
 
         now = oauth_service.utcnow().isoformat()

@@ -1,0 +1,44 @@
+name: Images Worker Test
+
+# The images Worker is the authorization boundary in front of the private R2
+# bucket. Its tests use the Node built-in runner, so there is nothing to install.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'infra/images-worker/**'
+      - '.github/workflows/images-worker-ci.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'infra/images-worker/**'
+      - '.github/workflows/images-worker-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/images-worker
+
+    steps:
+      - name: Checkout repository
+        # Pinned to the v4 tag's commit SHA; persist-credentials disabled.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+
+      - name: Test
+        run: npm test

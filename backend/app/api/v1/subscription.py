@@ -10,7 +10,7 @@ from supabase import Client
 
 from app.api.v1.deps import get_current_user, get_db
 from app.core.config import settings
-from app.core.exceptions import BillingNotConfiguredError, ServiceError, ValidationError
+from app.core.exceptions import BillingNotConfiguredError, DatabaseError, ServiceError, ValidationError
 from app.core.logging_config import get_context_logger
 from app.models.subscription import (
     PlanType,
@@ -21,23 +21,26 @@ from app.models.subscription import (
 from app.services.subscription_service import (
     SubscriptionService,
     claim_webhook_event,
-    downgrade_user_to_free,
     fetch_checkout_subscription_row,
     fetch_portal_customer_row,
     fetch_stripe_subscription_row,
-    fetch_user_id_by_stripe_subscription_id,
-    fetch_user_id_for_deleted_subscription,
-    fetch_user_id_for_updated_subscription,
     fetch_webhook_event_row,
     insert_webhook_event,
-    mark_subscription_past_due,
     mark_webhook_event_failed,
     mark_webhook_event_processed,
     set_checkout_customer_id,
+    stripe_subscription_rank,
 )
 from app.services.gift_service import GiftService
 from app.utils import maybe_single_data
 from app.utils.datetime_util import parse_utc_datetime, utcnow, utcnow_iso
+from app.utils.db import is_unique_violation
+from app.utils.stripe_payload import (
+    stripe_dict,
+    stripe_id,
+    stripe_invoice_subscription_id,
+    stripe_subscription_item,
+)
 
 logger = get_context_logger(__name__)
 
@@ -50,62 +53,6 @@ _WEBHOOK_STATUS_PENDING = "pending"
 _WEBHOOK_STATUS_PROCESSING = "processing"
 _WEBHOOK_STATUS_PROCESSED = "processed"
 _WEBHOOK_STATUS_FAILED = "failed"
-
-
-def _has_expanded_subscription_items(subscription: object) -> bool:
-    """Whether a Stripe subscription contains a usable first item."""
-    if isinstance(subscription, dict):
-        items = subscription.get("items") or {}
-        data = items.get("data") if isinstance(items, dict) else None
-    else:
-        items = getattr(subscription, "items", None)
-        data = getattr(items, "data", None) if items is not None else None
-    # StripeList subclasses list; requiring a concrete sequence also avoids
-    # treating MagicMock / malformed provider payloads as expanded items.
-    return isinstance(data, (list, tuple)) and bool(data)
-
-
-def _first_subscription_item_id(subscription: object) -> Optional[str]:
-    """Extract the first Stripe subscription item's ID from either payload shape."""
-    if isinstance(subscription, dict):
-        items = subscription.get("items") or {}
-        data = items.get("data", []) if isinstance(items, dict) else []
-    else:
-        items = getattr(subscription, "items", None)
-        data = getattr(items, "data", []) if items is not None else []
-    if not isinstance(data, (list, tuple)) or not data:
-        return None
-    item = data[0]
-    if isinstance(item, dict):
-        return item.get("id")
-    return getattr(item, "id", None)
-
-
-def _subscription_price_id(subscription: object) -> Optional[str]:
-    """Extract the first subscription item's price ID from either payload shape."""
-    if isinstance(subscription, dict):
-        items = subscription.get("items") or {}
-        data = items.get("data", []) if isinstance(items, dict) else []
-    else:
-        items = getattr(subscription, "items", None)
-        data = getattr(items, "data", []) if items is not None else []
-    if not isinstance(data, (list, tuple)) or not data:
-        return None
-    item = data[0]
-    if isinstance(item, dict):
-        price = item.get("price")
-    else:
-        price = getattr(item, "price", None)
-    if isinstance(price, str):
-        return price
-    if isinstance(price, dict):
-        return price.get("id")
-    return getattr(price, "id", None) if price is not None else None
-
-
-def _price_is_configured(price_id: Optional[str]) -> bool:
-    """True only for one of the four configured web billing price IDs."""
-    return price_id is not None and price_id in SubscriptionService.stripe_price_plan_map()
 
 
 def _absolute_checkout_url(url: str) -> str:
@@ -380,43 +327,56 @@ async def create_checkout_session(
         # subscriptions for one customer.
         if existing_subscription_id:
             try:
-                current_subscription = stripe.Subscription.retrieve(existing_subscription_id)
-                item_id = _first_subscription_item_id(current_subscription)
-                if not item_id:
-                    raise ServiceError(
-                        "Stripe subscription has no subscription item to update. Please contact support."
+                current_subscription = stripe_dict(
+                    stripe.Subscription.retrieve(existing_subscription_id)
+                )
+                if stripe_subscription_rank(current_subscription) == 0:
+                    # It is over, but its event has not arrived. Update the
+                    # row, then change what it holds now or start anew.
+                    current_subscription = await SubscriptionService.refresh_stripe_subscription(
+                        existing_subscription_id, db
                     )
+                if current_subscription:
+                    item_id = stripe_subscription_item(current_subscription).get("id")
+                    if not item_id:
+                        raise ServiceError(
+                            "Stripe subscription has no subscription item to update. Please contact support."
+                        )
 
-                updated_subscription = stripe.Subscription.modify(
-                    existing_subscription_id,
-                    items=[{"id": item_id, "price": price_id}],
-                    cancel_at_period_end=False,
-                    proration_behavior="create_prorations",
-                    metadata={
-                        "user_id": user["id"],
-                        "plan_type": request.plan_type.value,
-                    },
-                )
-                # The webhook remains authoritative. When Stripe returns the
-                # expanded subscription, synchronize immediately as well so
-                # clients can refresh their entitlement without waiting for
-                # webhook delivery.
-                if _has_expanded_subscription_items(updated_subscription):
-                    await SubscriptionService.sync_stripe_subscription(
-                        user["id"], updated_subscription, db
+                    updated_subscription = stripe_dict(
+                        stripe.Subscription.modify(
+                            current_subscription["id"],
+                            items=[{"id": item_id, "price": price_id}],
+                            cancel_at_period_end=False,
+                            proration_behavior="create_prorations",
+                            metadata={
+                                "user_id": user["id"],
+                                "plan_type": request.plan_type.value,
+                            },
+                        )
                     )
-                logger.info(
-                    "Updated existing Stripe subscription",
-                    user_id=user["id"],
-                    stripe_subscription_id=existing_subscription_id,
-                    plan_type=request.plan_type.value,
-                )
-                result = CheckoutSessionResponse(
-                    checkout_url=None,
-                    session_id=None,
-                    updated=True,
-                )
-                return {"data": result.model_dump(mode="json"), "message": "OK"}
+                    # The webhook remains authoritative. Synchronize right away
+                    # as well, so that clients see the new plan at once. Stripe
+                    # has made the change, so a failure here is not the user's.
+                    if stripe_subscription_item(updated_subscription):
+                        try:
+                            await SubscriptionService.sync_stripe_subscription(
+                                user["id"], updated_subscription["id"], db
+                            )
+                        except (stripe.error.StripeError, DatabaseError) as e:
+                            logger.warning(f"Plan changed, but the row waits for the webhook: {e}")
+                    logger.info(
+                        "Updated existing Stripe subscription",
+                        user_id=user["id"],
+                        stripe_subscription_id=current_subscription["id"],
+                        plan_type=request.plan_type.value,
+                    )
+                    result = CheckoutSessionResponse(
+                        checkout_url=None,
+                        session_id=None,
+                        updated=True,
+                    )
+                    return {"data": result.model_dump(mode="json"), "message": "OK"}
             except ServiceError:
                 raise
             except stripe.error.StripeError as e:
@@ -585,8 +545,10 @@ async def stripe_webhook(request: Request, db: Client = Depends(get_db)):
     sig_header = request.headers.get("stripe-signature")
 
     try:
-        event = stripe.Webhook.construct_event(
-            payload, sig_header, settings.STRIPE_WEBHOOK_SECRET
+        event = stripe_dict(
+            stripe.Webhook.construct_event(
+                payload, sig_header, settings.STRIPE_WEBHOOK_SECRET
+            )
         )
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid payload")
@@ -596,13 +558,13 @@ async def stripe_webhook(request: Request, db: Client = Depends(get_db)):
     # Stripe retries deliveries. Keep an explicit processing state so an
     # event is only acknowledged after side effects succeed. Events without an
     # ID are retained for backwards-compatible test/minimal payload handling.
-    event_id = event.get("id") if isinstance(event, dict) else getattr(event, "id", None)
+    event_id = event.get("id")
     if event_id:
         event_row = None
         try:
             await insert_webhook_event(db, event_id, event, _WEBHOOK_STATUS_PENDING)
         except Exception as exc:
-            if "duplicate" in str(exc).lower() or "unique" in str(exc).lower():
+            if is_unique_violation(exc):
                 existing = await fetch_webhook_event_row(db, event_id)
                 event_row = maybe_single_data(existing)
                 # Preserve the old safe acknowledgement when a legacy table
@@ -657,7 +619,7 @@ async def stripe_webhook(request: Request, db: Client = Depends(get_db)):
             "checkout.session.async_payment_failed",
             "checkout.session.expired",
         }:
-            metadata = event_object.get("metadata", {})
+            metadata = event_object.get("metadata") or {}
             if metadata.get("purchase_kind") == "gift_voucher":
                 gift_event_handled = True
                 if event_type in {
@@ -686,108 +648,27 @@ async def stripe_webhook(request: Request, db: Client = Depends(get_db)):
             logger.info("Processed Stripe gift event", event_type=event_type)
         elif event["type"] == "checkout.session.completed":
             session = event["data"]["object"]
-            user_id = session.get("metadata", {}).get("user_id")
-            plan_type = session.get("metadata", {}).get("plan_type", "pro_monthly")
+            user_id = metadata.get("user_id")
+            plan_type = metadata.get("plan_type", "pro_monthly")
 
             if user_id:
-                stripe_customer_id = session.get("customer")
-                stripe_subscription_id = session.get("subscription")
+                # /checkout only creates sessions in subscription mode, so
+                # a completed one names its subscription.
+                await SubscriptionService.refresh_stripe_subscription(
+                    stripe_id(session["subscription"]), db, user_id=user_id
+                )
+                logger.info(f"Processed {plan_type} checkout for user {user_id}")
 
-                # Checkout completion usually contains only the subscription
-                # ID. Hydrate the Stripe subscription so price, status, dates,
-                # and cancellation state are synchronized from Stripe. Keep a
-                # metadata-based fallback for minimal historical/test payloads
-                # that cannot provide subscription items. Only a string ID
-                # needs retrieval: an already-expanded session.subscription
-                # (StripeObject) flows to the sync path unchanged.
-                expanded_subscription = session.get("subscription")
-                if isinstance(stripe_subscription_id, str):
-                    expanded_subscription = stripe.Subscription.retrieve(stripe_subscription_id)
-                if _has_expanded_subscription_items(expanded_subscription):
-                    # A1-09: an unknown price ID must not raise — the 500
-                    # would make Stripe retry this event forever. Ack with a
-                    # warning instead: the entitlement is NOT granted (fail
-                    # closed; the operator must configure the price ID), and
-                    # the local row keeps its previous state.
-                    if not _price_is_configured(_subscription_price_id(expanded_subscription)):
-                        logger.warning(
-                            "Ignoring checkout completion with unknown Stripe price",
-                            user_id=user_id,
-                            plan_type=plan_type,
-                        )
-                    else:
-                        await SubscriptionService.sync_stripe_subscription(
-                            user_id,
-                            expanded_subscription,
-                            db,
-                            plan_type_hint=PlanType(plan_type),
-                        )
-                else:
-                    await SubscriptionService.upgrade_to_pro(
-                        user_id=user_id,
-                        plan_type=PlanType(plan_type),
-                        stripe_customer_id=stripe_customer_id,
-                        stripe_subscription_id=stripe_subscription_id,
-                        db=db,
-                    )
-                logger.info(f"Activated {plan_type} subscription for user {user_id}")
-
-        elif event["type"] == "customer.subscription.updated":
-            subscription = event["data"]["object"]
-            user_id = subscription.get("metadata", {}).get("user_id")
-
-            if not user_id and subscription.get("id"):
-                lookup = await fetch_user_id_for_updated_subscription(db, subscription)
-                lookup_data = maybe_single_data(lookup)
-                user_id = lookup_data.get("user_id") if lookup_data else None
-
-            if user_id:
-                if _has_expanded_subscription_items(subscription):
-                    # A1-09: an unknown price ID must not raise — the 500
-                    # would make Stripe retry this event forever. Ack with a
-                    # warning instead; the local row keeps its previous
-                    # state until the price ID is configured.
-                    if not _price_is_configured(_subscription_price_id(subscription)):
-                        logger.warning(
-                            "Ignoring Stripe subscription update with unknown price",
-                            user_id=user_id,
-                            stripe_subscription_id=subscription.get("id"),
-                        )
-                    else:
-                        await SubscriptionService.sync_stripe_subscription(
-                            user_id, subscription, db
-                        )
-                elif subscription.get("cancel_at_period_end"):
-                    # Backward-compatible handling for minimal webhook
-                    # payloads that omit expanded subscription items.
-                    await SubscriptionService.cancel_subscription(user_id, db)
-                    logger.info(f"Subscription set to cancel for user {user_id}")
-
-        elif event["type"] == "customer.subscription.deleted":
-            subscription = event["data"]["object"]
-            user_id = subscription.get("metadata", {}).get("user_id")
-
-            if not user_id and subscription.get("id"):
-                lookup = await fetch_user_id_for_deleted_subscription(db, subscription)
-                lookup_data = maybe_single_data(lookup)
-                user_id = lookup_data.get("user_id") if lookup_data else None
-
-            if user_id:
-                # Downgrade to free
-                await downgrade_user_to_free(db, user_id)
-                logger.info(f"Downgraded user {user_id} to free plan")
-
-        elif event["type"] == "invoice.payment_failed":
-            subscription_id = event["data"]["object"].get("subscription")
-
+        else:
+            # The payload may be older than the row: it only tells which
+            # subscription to read from Stripe.
+            subscription_id = None
+            if event_type in {"customer.subscription.updated", "customer.subscription.deleted"}:
+                subscription_id = event_object.get("id")
+            elif event_type == "invoice.payment_failed":
+                subscription_id = stripe_invoice_subscription_id(event_object)
             if subscription_id:
-                # Find user by subscription ID
-                result = await fetch_user_id_by_stripe_subscription_id(db, subscription_id)
-
-                result_data = maybe_single_data(result)
-                if result_data:
-                    await mark_subscription_past_due(db, result_data)
-                    logger.info(f"Marked subscription as past_due for subscription {subscription_id}")
+                await SubscriptionService.refresh_stripe_subscription(subscription_id, db)
 
     except Exception as e:
         # Re-raise as a 500 so Stripe retries the event (per its exponential

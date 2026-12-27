@@ -5,7 +5,6 @@
  */
 
 import { apiClient } from './client';
-import { logger } from '../lib/logger';
 import { ENDPOINTS } from '@/lib/endpoints';
 import { unwrapGenerationResult } from '@/lib/unwrap-generation-result';
 import type { AxiosRequestConfig } from 'axios';
@@ -112,12 +111,6 @@ export interface GeneratedOutfit {
   provider: string;
   view_angle?: string;
   pose?: string;
-}
-
-export interface MultiPoseOutfitResult {
-  poses: GeneratedOutfit[];
-  total_generated: number;
-  failed_poses: string[];
 }
 
 export interface GenerateProductImageOptions {
@@ -357,73 +350,6 @@ export async function generateOutfit(
   } as AxiosRequestConfig & { _skipTransportRetry?: boolean });
 
   return unwrapGenerationResult<GeneratedOutfit>(response.data);
-}
-
-/**
- * Available pose presets for multi-pose generation.
- */
-const POSE_PRESETS = {
-  front: { pose: 'standing front', view_angle: 'full body front view' },
-  side: { pose: 'standing side profile', view_angle: 'full body side view' },
-  back: { pose: 'standing back view', view_angle: 'full body back view' },
-  'three-quarter': { pose: 'standing three-quarter angle', view_angle: 'full body 3/4 view' },
-  seated: { pose: 'seated relaxed', view_angle: 'full body seated view' },
-  walking: { pose: 'walking casual', view_angle: 'full body action shot' },
-} as const;
-
-export type PosePreset = keyof typeof POSE_PRESETS;
-
-/**
- * Generate outfit visualization from multiple angles/poses.
- *
- * Generates the outfit from multiple viewing angles in parallel for
- * a comprehensive visualization.
- */
-export async function generateMultiPoseOutfit(
-  items: OutfitItemInput[],
-  poses: PosePreset[] = ['front', 'side', 'back'],
-  options: Omit<GenerateOutfitOptions, 'pose' | 'view_angle'> = {}
-): Promise<MultiPoseOutfitResult> {
-  const results: GeneratedOutfit[] = [];
-  const failedPoses: string[] = [];
-
-  // Generate poses in parallel (limit to 3 at a time to avoid rate limits)
-  const batchSize = 3;
-  for (let i = 0; i < poses.length; i += batchSize) {
-    const batch = poses.slice(i, i + batchSize);
-
-    const batchResults = await Promise.allSettled(
-      batch.map(async (posePreset) => {
-        const presetConfig = POSE_PRESETS[posePreset];
-        const result = await generateOutfit(items, {
-          ...options,
-          pose: presetConfig.pose,
-          view_angle: presetConfig.view_angle,
-        });
-        return {
-          ...result,
-          view_angle: posePreset,
-          pose: presetConfig.pose,
-        };
-      })
-    );
-
-    for (let j = 0; j < batchResults.length; j++) {
-      const result = batchResults[j];
-      if (result.status === 'fulfilled') {
-        results.push(result.value);
-      } else {
-        failedPoses.push(batch[j]);
-        logger.error(`Failed to generate pose ${batch[j]}:`, result.reason);
-      }
-    }
-  }
-
-  return {
-    poses: results,
-    total_generated: results.length,
-    failed_poses: failedPoses,
-  };
 }
 
 /**

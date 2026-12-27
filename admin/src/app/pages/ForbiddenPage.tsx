@@ -16,6 +16,7 @@ export function ForbiddenPage() {
     <div className="flex min-h-[60vh] items-center justify-center p-6">
       <EmptyState
         icon={ShieldX}
+        titleAs="h1"
         title={t('forbidden.title')}
         message={t('forbidden.message')}
         action={

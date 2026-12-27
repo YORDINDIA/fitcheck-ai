@@ -45,16 +45,6 @@ enum Style {
     }
   }
 
-  String get value => name;
-
-  static Style fromString(String value) {
-    return Style.values.firstWhere(
-      (e) => e.value == value,
-      orElse: () => Style.casual,
-    );
-  }
-
-  static List<String> get allNames => Style.values.map((e) => e.displayName).toList();
 }
 
 /// Curated first-run choices. A subset of [Style] plus Classic and Elegant,

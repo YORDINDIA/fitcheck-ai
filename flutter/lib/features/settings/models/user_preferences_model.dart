@@ -1,5 +1,7 @@
 import 'package:json_annotation/json_annotation.dart';
 
+import '../../../core/utils/server_timestamp.dart';
+
 part 'user_preferences_model.g.dart';
 
 enum AppThemeMode { system, light, dark }
@@ -32,9 +34,9 @@ class UserPreferencesModel {
   @JsonKey(name: 'default_outfit_id')
   final String? defaultOutfitId;
   final Map<String, dynamic>? metadata;
-  @JsonKey(name: 'created_at')
+  @JsonKey(name: 'created_at', fromJson: serverTimestamp)
   final DateTime? createdAt;
-  @JsonKey(name: 'updated_at')
+  @JsonKey(name: 'updated_at', fromJson: serverTimestamp)
   final DateTime? updatedAt;
 
   UserPreferencesModel({

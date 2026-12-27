@@ -96,8 +96,6 @@ class OutfitBuilderNotifier extends Notifier<OutfitDraft> {
   );
 
   void setName(String value) => state = state.copyWith(name: value);
-  void setDescription(String value) =>
-      state = state.copyWith(description: value);
   void setStyle(Style value) => state = state.copyWith(
     style: value,
     // The preview no longer matches the style.

@@ -268,7 +268,6 @@
   "filters.gridView": "Mrežni prikaz",
   "filters.listView": "Prikaz liste",
   "filters.active": "Aktivno:",
-  "filters.removeCategory": "Ukloni filter kategorije",
   "filters.removeColor": "Ukloni filter boje",
   "filters.removeUseCase": "Ukloni filter po namjeni",
   "filters.removeCondition": "Ukloni filter po stanju",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI katalogizira svaki komad (studio fotografije se uređuju u pozadini)",
   "dashboard.stepOutfit": "3. Kombinirajte",
   "dashboard.stepOutfitBody": "spajajte komade i stvarajte izglede",
-  "dashboard.aiTools": "AI alati",
   "dashboard.quickActions": "Brze radnje",
   "dashboard.recentItems": "Nedavni predmeti",
-  "dashboard.createOutfit": "Kreiraj kombinaciju",
   "dashboard.statItems": "Ukupno komada",
   "dashboard.statOutfits": "Kreirane odjevne kombinacije",
   "dashboard.statWears": "Ukupno nošenja",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Generirajte ga da vidite ovaj outfit nosivim.",
   "outfits.lastWorn": "Zadnji nošeno",
   "outfits.generationFailed": "Generiranje nije uspjelo. Pokušajte ponovno s 'Ponovi look'.",
-  "calendar.upcomingEvents": "Nadolazeći događaji"
+  "calendar.upcomingEvents": "Nadolazeći događaji",
+  "filters.allColors": "Sve boje",
+  "filters.allUseCases": "Sve namjene"
 }

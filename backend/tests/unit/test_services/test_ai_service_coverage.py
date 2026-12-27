@@ -1,8 +1,7 @@
 """Coverage-completing tests for app/services/ai_service.py.
 
 Exercises the embedding pipeline (single, item, batch - success and every
-failure branch), the module-level client factory, and the SmartMatcher
-scoring/boost/reason paths. The google-genai client is faked at the
+failure branch) and the module-level client factory. The google-genai client is faked at the
 module-level `_client` boundary (the SDK's sync `embed_content` is mocked, so
 no network or event-loop weirdness); `parallel_with_retry` is stubbed for the
 batch path.
@@ -15,7 +14,7 @@ import pytest
 
 from app.core.exceptions import AIServiceError
 from app.services import ai_service as ai_module
-from app.services.ai_service import AIService, EmbeddingService, SmartMatcher
+from app.services.ai_service import AIService, EmbeddingService
 from app.utils.parallel import ParallelResult
 
 
@@ -216,98 +215,11 @@ async def test_batch_generate_embeddings_failure_raises():
 
 
 # =============================================================================
-# SmartMatcher.find_matching_items
-# =============================================================================
-
-
-@pytest.mark.asyncio
-async def test_find_matching_items_scores_boosts_reasons_and_limit():
-    source = {"id": "s1", "category": "tops", "colors": ["blue"]}
-    candidates = [
-        {"id": "c1", "category": "bottoms", "colors": ["orange"], "embedding": [1.0, 1.0]},
-        {"id": "c2", "category": "tops", "colors": ["red"], "embedding": [0.0, 1.0]},
-        # No embedding -> skipped entirely.
-        {"id": "c3", "category": "tops", "colors": ["blue"]},
-    ]
-    with patch.object(EmbeddingService, "generate_item_embedding", AsyncMock(return_value=[1.0, 0.0])):
-        matches = await SmartMatcher.find_matching_items(source, candidates, limit=1)
-
-    assert len(matches) == 1
-    assert matches[0]["item"]["id"] == "c1"
-    # cosine([1,0],[1,1]) = 1/sqrt(2) ~ 0.7071 + category boost 0.1 + blue->orange harmony 0.1
-    assert matches[0]["score"] == pytest.approx((1 / (2**0.5)) + 0.1 + 0.1)
-    assert "excellent style match" in matches[0]["reasons"]
-    assert "complementary bottoms for your tops" in matches[0]["reasons"]
-
-
-@pytest.mark.asyncio
-async def test_find_matching_items_neutral_colors_and_ranking():
-    source = {"id": "s1", "category": "shoes", "colors": ["black"]}
-    candidates = [
-        {"id": "c1", "category": "shoes", "colors": ["white"], "embedding": [1.0, 1.0]},
-        {"id": "c2", "category": "shoes", "colors": ["black"], "embedding": [1.0, 1.0]},
-    ]
-    with patch.object(EmbeddingService, "generate_item_embedding", AsyncMock(return_value=[1.0, 0.0])):
-        matches = await SmartMatcher.find_matching_items(source, candidates, limit=10)
-
-    # Both candidates: same category (no boost) + both-neutral colors (0.05);
-    # cosine([1,0],[1,1]) = 1/sqrt(2).
-    assert matches[0]["score"] == pytest.approx((1 / (2**0.5)) + 0.05)
-    assert matches[1]["score"] == pytest.approx((1 / (2**0.5)) + 0.05)
-    assert matches[0]["reasons"] == ["good style compatibility"]
-
-
-@pytest.mark.asyncio
-async def test_find_matching_items_matching_colors_reason():
-    source = {"id": "s1", "category": "tops", "colors": ["blue"]}
-    candidate = {"id": "c1", "category": "tops", "colors": ["blue"], "embedding": [1.0, 1.0]}
-    with patch.object(EmbeddingService, "generate_item_embedding", AsyncMock(return_value=[1.0, 1.0])):
-        matches = await SmartMatcher.find_matching_items(source, [candidate], limit=10)
-    assert "matching colors" in matches[0]["reasons"]
-
-
-def test_cosine_similarity_zero_magnitude():
-    assert SmartMatcher._cosine_similarity([0, 0], [1, 1]) == 0.0
-    assert SmartMatcher._cosine_similarity([1, 1], [0, 0]) == 0.0
-    assert SmartMatcher._cosine_similarity([1, 2], [3, 4]) == pytest.approx(11 / (5**0.5 * 25**0.5))
-
-
-def test_category_boost_complementary_and_same():
-    assert SmartMatcher._get_category_boost("tops", "bottoms") == 0.1
-    assert SmartMatcher._get_category_boost("tops", "tops") == 0.0
-
-
-def test_color_harmony_bonus_branches():
-    assert SmartMatcher._get_color_harmony_bonus([], ["red"]) == 0.0
-    assert SmartMatcher._get_color_harmony_bonus(["red"], []) == 0.0
-    assert SmartMatcher._get_color_harmony_bonus(["black"], ["white"]) == 0.05
-    assert SmartMatcher._get_color_harmony_bonus(["blue"], ["orange"]) == 0.1
-    assert SmartMatcher._get_color_harmony_bonus(["red"], ["blue"]) == 0.0
-
-
-def test_match_reasons_tiers_and_categories():
-    reasons = SmartMatcher._get_match_reasons(
-        {"category": "tops", "colors": []}, {"category": "bottoms", "colors": []}, 0.9
-    )
-    assert reasons == ["excellent style match", "complementary bottoms for your tops"]
-
-    reasons = SmartMatcher._get_match_reasons(
-        {"category": "tops", "colors": []}, {"category": "bottoms", "colors": []}, 0.65
-    )
-    assert reasons == ["good style compatibility", "complementary bottoms for your tops"]
-
-    assert SmartMatcher._get_match_reasons(
-        {"category": "tops", "colors": []}, {"category": "tops", "colors": []}, 0.5
-    ) == []
-
-
-# =============================================================================
 # AIService facade aliases
 # =============================================================================
 
 
-def test_aiservice_exposes_embedding_and_matching_aliases():
+def test_aiservice_exposes_embedding_aliases():
     assert AIService.generate_embedding is EmbeddingService.generate_embedding
     assert AIService.generate_item_embedding is EmbeddingService.generate_item_embedding
     assert AIService.batch_generate_embeddings is EmbeddingService.batch_generate_embeddings
-    assert AIService.find_matching_items is SmartMatcher.find_matching_items

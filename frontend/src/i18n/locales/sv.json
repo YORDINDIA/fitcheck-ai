@@ -268,7 +268,6 @@
   "filters.gridView": "Rutnätvisning",
   "filters.listView": "Lista",
   "filters.active": "Aktivt:",
-  "filters.removeCategory": "Ta bort kategorifilter",
   "filters.removeColor": "Ta bort färgfilter",
   "filters.removeUseCase": "Ta bort anlässefilter",
   "filters.removeCondition": "Ta bort skickfilter",
@@ -335,10 +334,8 @@
   "dashboard.stepExtractBody": "AI katalogiserar varje plagg (studiobilder finslipas i bakgrunden)",
   "dashboard.stepOutfit": "3. Outfit",
   "dashboard.stepOutfitBody": "kombinera plagg och skapa stilar",
-  "dashboard.aiTools": "AI-verktyg",
   "dashboard.quickActions": "Snabba åtgärder",
   "dashboard.recentItems": "Senaste plagg",
-  "dashboard.createOutfit": "Skapa outfit",
   "dashboard.statItems": "Totalt antal plagg",
   "dashboard.statOutfits": "Skapade outfits",
   "dashboard.statWears": "Antal användningar",
@@ -842,5 +839,7 @@
   "outfits.noLookYetBody": "Generera en för att se hur outfiten ser ut.",
   "outfits.lastWorn": "Senast använd",
   "outfits.generationFailed": "Generering misslyckades. Använd Försök igen.",
-  "calendar.upcomingEvents": "Kommande evenemang"
+  "calendar.upcomingEvents": "Kommande evenemang",
+  "filters.allColors": "Alla färger",
+  "filters.allUseCases": "Alla användningar"
 }

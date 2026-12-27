@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$SubscriptionModel {
 
-@JsonKey(name: 'user_id') String get userId;@JsonKey(name: 'plan_type') PlanType get planType; SubscriptionStatus get status;@JsonKey(name: 'current_period_start') DateTime? get currentPeriodStart;@JsonKey(name: 'current_period_end') DateTime? get currentPeriodEnd;@JsonKey(name: 'cancel_at_period_end') bool get cancelAtPeriodEnd;@JsonKey(name: 'trial_end') DateTime? get trialEnd;@JsonKey(name: 'referral_credit_months') int get referralCreditMonths;/// Which billing rail owns this subscription: "stripe" (web checkout),
+@JsonKey(name: 'user_id') String get userId;@JsonKey(name: 'plan_type') PlanType get planType; SubscriptionStatus get status;@JsonKey(name: 'current_period_start', fromJson: serverTimestamp) DateTime? get currentPeriodStart;@JsonKey(name: 'current_period_end', fromJson: serverTimestamp) DateTime? get currentPeriodEnd;@JsonKey(name: 'cancel_at_period_end') bool get cancelAtPeriodEnd;@JsonKey(name: 'trial_end', fromJson: serverTimestamp) DateTime? get trialEnd;@JsonKey(name: 'referral_credit_months') int get referralCreditMonths;/// Which billing rail owns this subscription: "stripe" (web checkout),
 /// "apple" (App Store IAP) or "google" (Play Billing IAP).
 @JsonKey(name: 'billing_provider') String get billingProvider;
 /// Create a copy of SubscriptionModel
@@ -50,7 +50,7 @@ abstract mixin class $SubscriptionModelCopyWith<$Res>  {
   factory $SubscriptionModelCopyWith(SubscriptionModel value, $Res Function(SubscriptionModel) _then) = _$SubscriptionModelCopyWithImpl;
 @useResult
 $Res call({
-@JsonKey(name: 'user_id') String userId,@JsonKey(name: 'plan_type') PlanType planType, SubscriptionStatus status,@JsonKey(name: 'current_period_start') DateTime? currentPeriodStart,@JsonKey(name: 'current_period_end') DateTime? currentPeriodEnd,@JsonKey(name: 'cancel_at_period_end') bool cancelAtPeriodEnd,@JsonKey(name: 'trial_end') DateTime? trialEnd,@JsonKey(name: 'referral_credit_months') int referralCreditMonths,@JsonKey(name: 'billing_provider') String billingProvider
+@JsonKey(name: 'user_id') String userId,@JsonKey(name: 'plan_type') PlanType planType, SubscriptionStatus status,@JsonKey(name: 'current_period_start', fromJson: serverTimestamp) DateTime? currentPeriodStart,@JsonKey(name: 'current_period_end', fromJson: serverTimestamp) DateTime? currentPeriodEnd,@JsonKey(name: 'cancel_at_period_end') bool cancelAtPeriodEnd,@JsonKey(name: 'trial_end', fromJson: serverTimestamp) DateTime? trialEnd,@JsonKey(name: 'referral_credit_months') int referralCreditMonths,@JsonKey(name: 'billing_provider') String billingProvider
 });
 
 
@@ -163,7 +163,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(name: 'user_id')  String userId, @JsonKey(name: 'plan_type')  PlanType planType,  SubscriptionStatus status, @JsonKey(name: 'current_period_start')  DateTime? currentPeriodStart, @JsonKey(name: 'current_period_end')  DateTime? currentPeriodEnd, @JsonKey(name: 'cancel_at_period_end')  bool cancelAtPeriodEnd, @JsonKey(name: 'trial_end')  DateTime? trialEnd, @JsonKey(name: 'referral_credit_months')  int referralCreditMonths, @JsonKey(name: 'billing_provider')  String billingProvider)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(name: 'user_id')  String userId, @JsonKey(name: 'plan_type')  PlanType planType,  SubscriptionStatus status, @JsonKey(name: 'current_period_start', fromJson: serverTimestamp)  DateTime? currentPeriodStart, @JsonKey(name: 'current_period_end', fromJson: serverTimestamp)  DateTime? currentPeriodEnd, @JsonKey(name: 'cancel_at_period_end')  bool cancelAtPeriodEnd, @JsonKey(name: 'trial_end', fromJson: serverTimestamp)  DateTime? trialEnd, @JsonKey(name: 'referral_credit_months')  int referralCreditMonths, @JsonKey(name: 'billing_provider')  String billingProvider)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _SubscriptionModel() when $default != null:
 return $default(_that.userId,_that.planType,_that.status,_that.currentPeriodStart,_that.currentPeriodEnd,_that.cancelAtPeriodEnd,_that.trialEnd,_that.referralCreditMonths,_that.billingProvider);case _:
@@ -184,7 +184,7 @@ return $default(_that.userId,_that.planType,_that.status,_that.currentPeriodStar
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(name: 'user_id')  String userId, @JsonKey(name: 'plan_type')  PlanType planType,  SubscriptionStatus status, @JsonKey(name: 'current_period_start')  DateTime? currentPeriodStart, @JsonKey(name: 'current_period_end')  DateTime? currentPeriodEnd, @JsonKey(name: 'cancel_at_period_end')  bool cancelAtPeriodEnd, @JsonKey(name: 'trial_end')  DateTime? trialEnd, @JsonKey(name: 'referral_credit_months')  int referralCreditMonths, @JsonKey(name: 'billing_provider')  String billingProvider)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(name: 'user_id')  String userId, @JsonKey(name: 'plan_type')  PlanType planType,  SubscriptionStatus status, @JsonKey(name: 'current_period_start', fromJson: serverTimestamp)  DateTime? currentPeriodStart, @JsonKey(name: 'current_period_end', fromJson: serverTimestamp)  DateTime? currentPeriodEnd, @JsonKey(name: 'cancel_at_period_end')  bool cancelAtPeriodEnd, @JsonKey(name: 'trial_end', fromJson: serverTimestamp)  DateTime? trialEnd, @JsonKey(name: 'referral_credit_months')  int referralCreditMonths, @JsonKey(name: 'billing_provider')  String billingProvider)  $default,) {final _that = this;
 switch (_that) {
 case _SubscriptionModel():
 return $default(_that.userId,_that.planType,_that.status,_that.currentPeriodStart,_that.currentPeriodEnd,_that.cancelAtPeriodEnd,_that.trialEnd,_that.referralCreditMonths,_that.billingProvider);case _:
@@ -204,7 +204,7 @@ return $default(_that.userId,_that.planType,_that.status,_that.currentPeriodStar
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(name: 'user_id')  String userId, @JsonKey(name: 'plan_type')  PlanType planType,  SubscriptionStatus status, @JsonKey(name: 'current_period_start')  DateTime? currentPeriodStart, @JsonKey(name: 'current_period_end')  DateTime? currentPeriodEnd, @JsonKey(name: 'cancel_at_period_end')  bool cancelAtPeriodEnd, @JsonKey(name: 'trial_end')  DateTime? trialEnd, @JsonKey(name: 'referral_credit_months')  int referralCreditMonths, @JsonKey(name: 'billing_provider')  String billingProvider)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(name: 'user_id')  String userId, @JsonKey(name: 'plan_type')  PlanType planType,  SubscriptionStatus status, @JsonKey(name: 'current_period_start', fromJson: serverTimestamp)  DateTime? currentPeriodStart, @JsonKey(name: 'current_period_end', fromJson: serverTimestamp)  DateTime? currentPeriodEnd, @JsonKey(name: 'cancel_at_period_end')  bool cancelAtPeriodEnd, @JsonKey(name: 'trial_end', fromJson: serverTimestamp)  DateTime? trialEnd, @JsonKey(name: 'referral_credit_months')  int referralCreditMonths, @JsonKey(name: 'billing_provider')  String billingProvider)?  $default,) {final _that = this;
 switch (_that) {
 case _SubscriptionModel() when $default != null:
 return $default(_that.userId,_that.planType,_that.status,_that.currentPeriodStart,_that.currentPeriodEnd,_that.cancelAtPeriodEnd,_that.trialEnd,_that.referralCreditMonths,_that.billingProvider);case _:
@@ -219,16 +219,16 @@ return $default(_that.userId,_that.planType,_that.status,_that.currentPeriodStar
 @JsonSerializable()
 
 class _SubscriptionModel implements SubscriptionModel {
-  const _SubscriptionModel({@JsonKey(name: 'user_id') required this.userId, @JsonKey(name: 'plan_type') this.planType = PlanType.free, this.status = SubscriptionStatus.active, @JsonKey(name: 'current_period_start') this.currentPeriodStart, @JsonKey(name: 'current_period_end') this.currentPeriodEnd, @JsonKey(name: 'cancel_at_period_end') this.cancelAtPeriodEnd = false, @JsonKey(name: 'trial_end') this.trialEnd, @JsonKey(name: 'referral_credit_months') this.referralCreditMonths = 0, @JsonKey(name: 'billing_provider') this.billingProvider = 'stripe'});
+  const _SubscriptionModel({@JsonKey(name: 'user_id') required this.userId, @JsonKey(name: 'plan_type') this.planType = PlanType.free, this.status = SubscriptionStatus.active, @JsonKey(name: 'current_period_start', fromJson: serverTimestamp) this.currentPeriodStart, @JsonKey(name: 'current_period_end', fromJson: serverTimestamp) this.currentPeriodEnd, @JsonKey(name: 'cancel_at_period_end') this.cancelAtPeriodEnd = false, @JsonKey(name: 'trial_end', fromJson: serverTimestamp) this.trialEnd, @JsonKey(name: 'referral_credit_months') this.referralCreditMonths = 0, @JsonKey(name: 'billing_provider') this.billingProvider = 'stripe'});
   factory _SubscriptionModel.fromJson(Map<String, dynamic> json) => _$SubscriptionModelFromJson(json);
 
 @override@JsonKey(name: 'user_id') final  String userId;
 @override@JsonKey(name: 'plan_type') final  PlanType planType;
 @override@JsonKey() final  SubscriptionStatus status;
-@override@JsonKey(name: 'current_period_start') final  DateTime? currentPeriodStart;
-@override@JsonKey(name: 'current_period_end') final  DateTime? currentPeriodEnd;
+@override@JsonKey(name: 'current_period_start', fromJson: serverTimestamp) final  DateTime? currentPeriodStart;
+@override@JsonKey(name: 'current_period_end', fromJson: serverTimestamp) final  DateTime? currentPeriodEnd;
 @override@JsonKey(name: 'cancel_at_period_end') final  bool cancelAtPeriodEnd;
-@override@JsonKey(name: 'trial_end') final  DateTime? trialEnd;
+@override@JsonKey(name: 'trial_end', fromJson: serverTimestamp) final  DateTime? trialEnd;
 @override@JsonKey(name: 'referral_credit_months') final  int referralCreditMonths;
 /// Which billing rail owns this subscription: "stripe" (web checkout),
 /// "apple" (App Store IAP) or "google" (Play Billing IAP).
@@ -267,7 +267,7 @@ abstract mixin class _$SubscriptionModelCopyWith<$Res> implements $SubscriptionM
   factory _$SubscriptionModelCopyWith(_SubscriptionModel value, $Res Function(_SubscriptionModel) _then) = __$SubscriptionModelCopyWithImpl;
 @override @useResult
 $Res call({
-@JsonKey(name: 'user_id') String userId,@JsonKey(name: 'plan_type') PlanType planType, SubscriptionStatus status,@JsonKey(name: 'current_period_start') DateTime? currentPeriodStart,@JsonKey(name: 'current_period_end') DateTime? currentPeriodEnd,@JsonKey(name: 'cancel_at_period_end') bool cancelAtPeriodEnd,@JsonKey(name: 'trial_end') DateTime? trialEnd,@JsonKey(name: 'referral_credit_months') int referralCreditMonths,@JsonKey(name: 'billing_provider') String billingProvider
+@JsonKey(name: 'user_id') String userId,@JsonKey(name: 'plan_type') PlanType planType, SubscriptionStatus status,@JsonKey(name: 'current_period_start', fromJson: serverTimestamp) DateTime? currentPeriodStart,@JsonKey(name: 'current_period_end', fromJson: serverTimestamp) DateTime? currentPeriodEnd,@JsonKey(name: 'cancel_at_period_end') bool cancelAtPeriodEnd,@JsonKey(name: 'trial_end', fromJson: serverTimestamp) DateTime? trialEnd,@JsonKey(name: 'referral_credit_months') int referralCreditMonths,@JsonKey(name: 'billing_provider') String billingProvider
 });
 
 

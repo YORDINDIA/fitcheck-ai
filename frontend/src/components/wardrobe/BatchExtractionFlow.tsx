@@ -524,6 +524,7 @@ export function BatchExtractionFlow({
         updateItem(tempId, {
           status: 'generated',
           generatedImageUrl: imageUrl,
+          generatedImageStoragePath: result.storage_path,
           generationError: undefined,
         });
       } catch (error) {

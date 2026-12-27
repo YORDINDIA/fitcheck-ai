@@ -209,8 +209,6 @@
   "common.termsOfService": "Pogoji uporabe",
   "common.unsavedChanges": "Neshranjene spremembe – za uveljavitev kliknite Shrani nastavitve.",
   "dashboard.addFirstPhotos": "Dodajte prve fotografije",
-  "dashboard.aiTools": "Orodja AI",
-  "dashboard.createOutfit": "Ustvari opravo",
   "dashboard.emptySubtitle": "Začnite s fotografijami oblačil. AI prepozna vsak kos, da lahko takoj sestavite oprave.",
   "dashboard.howItWorks": "Kako deluje",
   "dashboard.loadErrorBody": "Povezava s strežnikom ni uspela. Preverite povezavo in poskusite znova.",
@@ -331,7 +329,6 @@
   "filters.listView": "Seznam",
   "filters.name": "Ime",
   "filters.quickFilters": "Hitri filtri",
-  "filters.removeCategory": "Odstrani filter po kategoriji",
   "filters.removeColor": "Odstrani filter po barvi",
   "filters.removeCondition": "Odstrani filter po stanju",
   "filters.removeFavorites": "Odstrani filter po priljubljenih",
@@ -842,5 +839,7 @@
   "welcome.styles": "Stili",
   "welcome.whatDoYouWearMost": "Kaj najpogosteje nosite?",
   "welcome.whoAreWeStyling": "Koga stiliziramo?",
-  "welcome.whoDescription": "Nastavi model za preizkušanje in fotosesije. To lahko spremenite v profilu."
+  "welcome.whoDescription": "Nastavi model za preizkušanje in fotosesije. To lahko spremenite v profilu.",
+  "filters.allColors": "Vse barve",
+  "filters.allUseCases": "Vsi nameni"
 }

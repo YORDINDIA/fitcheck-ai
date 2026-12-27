@@ -2,7 +2,8 @@
 """Validate knowledge-base structure, relative markdown links, and freshness.
 
 Fails when required harness files are missing, internal .md links break, or docs carrying a 'Last updated'
-header are stale relative to their last git commit.
+header are stale relative to their last git commit. Also fails when a page that
+cites tests as proof names one that does not exist.
 """
 
 from __future__ import annotations
@@ -298,6 +299,41 @@ def check_docs_path_references() -> None:
             _scan_text_for_docs_paths(path, text, use_backtick_only=False)
 
 
+# Pages that name tests as the proof of a claim.
+PROOF_PAGES = [
+    DOCS / "references" / "bug-ledger.md",
+    DOCS / "references" / "invariants.md",
+    DOCS / "design-docs" / "state-machines.md",
+]
+TEST_FILE_RE = re.compile(r"`(?:[\w./-]+/)?(test_\w+\.py|[\w.-]+\.test\.\w+|\w+_test\.dart)`")
+# A pytest function, or a Hypothesis state machine.
+TEST_NAME_RE = re.compile(r"`(test_\w+|[A-Z]\w*Machine)`")
+TEST_DEF_RE = re.compile(r"^\s*(?:async def|def|class) (\w+)", re.MULTILINE)
+
+
+def check_cited_tests_exist() -> None:
+    """Fail when a proof page names a test that is not in the repo."""
+    listed = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    paths = [ROOT / name for name in listed if (ROOT / name).is_file()]
+    existing = {path.name for path in paths}
+    for path in paths:
+        if path.suffix == ".py" and ROOT / "backend" / "tests" in path.parents:
+            existing.update(TEST_DEF_RE.findall(path.read_text(encoding="utf-8")))
+    for page in PROOF_PAGES:
+        text = page.read_text(encoding="utf-8")
+        for name in sorted({*TEST_FILE_RE.findall(text), *TEST_NAME_RE.findall(text)} - existing):
+            errors.append(
+                f"{page.relative_to(ROOT)}: test `{name}` does not exist. "
+                f"REMEDIATE: name the test that holds the claim now, or correct the claim."
+            )
+
+
 def main() -> int:
     """Run every docs-structure check; exit 1 with a report when anything fails."""
     check_required()
@@ -305,6 +341,7 @@ def main() -> int:
     check_last_updated_freshness()
     check_markdown_links()
     check_docs_path_references()
+    check_cited_tests_exist()
     if errors:
         print(f"Docs structure check failed ({len(errors)} issue(s)):\n", file=sys.stderr)
         for e in errors:

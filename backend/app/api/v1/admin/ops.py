@@ -23,6 +23,7 @@ from app.services.admin_service import (
     storage_temp_inventory,
 )
 from app.services.audit_service import record_audit
+from app.services.storage_cleanup import ReferencesUnavailable
 
 router = APIRouter()
 
@@ -95,11 +96,17 @@ async def admin_ops_storage_cleanup(
     """Delete temp objects up to a per-call safety cap (5,000). Audit logged.
 
     Deletes the oldest-first subset of the found temp keys, capped by
-    ``TEMP_DELETE_MAX_OBJECTS``; ``truncated`` is true when more temp objects
-    remain (call again to continue).
+    ``TEMP_DELETE_MAX_OBJECTS``. Referenced and recent objects are kept and
+    not counted: ``truncated`` is true when another call can delete more (call
+    again to continue). ``scan_truncated`` is true when the bucket holds more
+    objects than one call looks at. ``failed`` counts objects the storage
+    provider refused to delete.
     """
     try:
         result = await storage_temp_cleanup(db)
+    except ReferencesUnavailable as exc:
+        # Names the table and the row that somebody has to repair.
+        raise StorageServiceError(message=f"Storage cleanup stopped, nothing was deleted: {exc}") from exc
     except Exception as exc:
         raise StorageServiceError(
             message="Storage cleanup failed",
@@ -112,10 +119,12 @@ async def admin_ops_storage_cleanup(
         entity_id="temp",
         payload={
             "deleted": result["deleted"],
+            "failed": result["failed"],
             "bytes_freed": result["bytes_freed"],
             "remaining": result["remaining"],
             "max_objects_per_call": TEMP_DELETE_MAX_OBJECTS,
             "truncated": result["truncated"],
+            "scan_truncated": result["scan_truncated"],
         },
         ip=http_request.client.host if http_request.client else None,
         user_agent=http_request.headers.get("user-agent"),

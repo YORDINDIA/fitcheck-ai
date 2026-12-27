@@ -74,7 +74,7 @@ from app.db.connection import SupabaseDB  # noqa: E402
 
 # Canonical categories that can back a DB-referenced image row come from the
 # shared grammar (app.core.storage_keys). Preview keys (``tmp/``,
-# ``generated/``) are never DB-referenced, so a derived key that lands there
+# ``generated/``) never back a saved image, so a derived key that lands there
 # means the URL is not one of ours and must NOT be written.
 
 # (table, storage column to fill, URL columns to derive from, label)
