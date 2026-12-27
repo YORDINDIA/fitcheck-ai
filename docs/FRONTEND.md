@@ -51,8 +51,9 @@ The four stages run inside npm lifecycle hooks: `prebuild`
 - Every way out (logout, rejected refresh, forced logout) runs `clearSession()` in
   `authStore`. A new store or module-level value with user data must be emptied there;
   `signOut.test.ts` fails for a store it does not know
-- `useClosetStore.items` is the whole closet everywhere except on the closet page.
-  That page calls `leaveClosetPage()` when it closes, which ends its filters
+- `useClosetStore.items` holds the pages loaded so far (`fetchMore()` adds one), without
+  filters everywhere except on the closet page. That page calls `leaveClosetPage()` when
+  it closes, which ends its filters
 - **React Hook Form + Zod** for forms
 
 ### API layer
@@ -70,8 +71,9 @@ Domain modules: `src/api/*.ts` (auth, items, outfits, ai, batch, etc.).
 
 - `useAuthStore` with `hasHydrated` to avoid auth flash
 - `ProtectedRoute` / `PublicRoute` in `App.tsx`
-- Tokens live only in localStorage `fitcheck_auth_tokens`, owned by `lib/auth.ts`
-  (`getTokens` / `setTokens`). The auth store persists the user, never tokens; on
+- The one source of the tokens is localStorage `fitcheck_auth_tokens`, owned by `lib/auth.ts`
+  (`getTokens` / `setTokens`). It copies the access token to the `sb-<ref>-auth-token`
+  cookie, which the images Worker reads. The auth store persists the user, never tokens; on
   load it adopts the copy older builds kept in `fitcheck-auth-storage` only when
   the owner key is empty.
 - `refreshTokens()` in `api/client.ts` is the only refresh. Tabs take turns through

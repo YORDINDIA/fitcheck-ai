@@ -280,8 +280,8 @@ networking prerequisites. Fill only public client credentials in this file.
     token is expired or already rotated. Sign in again; do not retry the
     same refresh token in a loop.
   - `POST /auth/refresh` 503 (`AUTH_REFRESH_UNAVAILABLE` or
-    `AUTH_REFRESH_TIMEOUT`) means Supabase gave no verdict on the token. The
-    session is still valid; try again.
+    `AUTH_REFRESH_TIMEOUT`) means Supabase gave no verdict on the token. Keep the
+    session and try again later.
   - `GET /photoshoot/demo/{id}/status` 404 means the job expired or the
     poll came from a different egress IP (demo ownership is IP-hashed).
     Restart the demo from the same network.

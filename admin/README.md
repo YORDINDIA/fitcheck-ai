@@ -270,5 +270,6 @@ backend response shapes typed against `schema.d.ts`.
   namespace; feature pages should move to their own namespaces as copy is
   finalized (see `docs/exec-plans/tech-debt-tracker.md` TD-079).
 - **Hand-written types** — `src/shared/api/types.ts` holds only the auth
-  envelopes and `/admin/me`, which the generated schema leaves untyped.
+  envelopes and `/admin/me`, which the generated schema types only partly, and the
+  generic `Paginated`.
 - **Field-level permissions** — RBAC is role-level only by design (TD-081).

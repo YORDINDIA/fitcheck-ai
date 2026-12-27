@@ -42,12 +42,14 @@ Details: `docs/references/mcp.md`. Security posture:
 - Production secrets via host env (not git).
 - User-provided AI keys encrypted at rest (`AI_ENCRYPTION_KEY`, settings service).
 - Social import credentials (`social_import_auth_sessions`: Instagram password or OAuth token, encrypted) are
-  deleted first when the import completes, fails or is cancelled, and are never stored for an import that has
-  ended. Rows of imports abandoned at the sign-in step expire after `SOCIAL_IMPORT_AUTH_SESSION_TTL_MINUTES`; a
+  deleted first when the import completes, fails or is cancelled, and are not stored for an import that has
+  already ended. A deletion that fails is logged and does not change the import's outcome: the row then stays until
+  it expires, like the rows of abandoned imports. Rows of imports abandoned at the sign-in step expire after `SOCIAL_IMPORT_AUTH_SESSION_TTL_MINUTES`; a
   timer deletes them then or, after a restart, the startup cleanup or the next import run of any user.
 - The original photos of a social import (`{user}/sources/`) are noted in the photo row's `metadata` and deleted
   on reject, cancel, completion and failure, unless a wardrobe item uses them. A failed import keeps those of
-  photos that can still be approved.
+  photos that can still be approved. A deletion that storage refuses is logged and not repeated; the storage
+  inventory reports such a file as an orphan.
 - Items cut from one photo share its original. It is deleted only when the `items` table shows that no other item
   of the user has it (`StorageService.sources_no_item_uses`) and no photo of an unfinished import needs it
   (`SocialImportJobStore.list_needed_sources`); if either cannot be read, the file stays. Account deletion removes
@@ -150,7 +152,7 @@ downloads http(s) image parts for vision/try-on). Those fetches are bounded
 Social imports resolve the host first and connect only to the address they
 checked. Both use one rule for "public address", `is_public_address`
 (`backend/app/utils/net.py`), which also looks inside IPv6 addresses that carry
-an IPv4 one (mapped, compatible, NAT64, 6to4).
+an IPv4 one (mapped, compatible, 6to4, and NAT64 under the well-known prefix `64:ff9b::/96`).
 Route-level input validation additionally requires owned storage paths
 (canonical layout) or public https URLs for try-on avatars, so a stored avatar
 URL can never point the backend at an internal endpoint.
