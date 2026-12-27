@@ -48,8 +48,8 @@ Details: `docs/references/mcp.md`. Security posture:
   timer deletes them then or, after a restart, the startup cleanup or the next import run of any user.
 - The original photos of a social import (`{user}/sources/`) are noted in the photo row's `metadata` and deleted
   on reject, cancel, completion and failure, unless a wardrobe item uses them. A failed import keeps those of
-  photos that can still be approved. A deletion that storage refuses is logged and not repeated; the storage
-  inventory reports such a file as an orphan.
+  photos that can still be approved. A deletion that storage refuses is logged and not repeated: the
+  file stays, and the storage inventory does not list it as an orphan, because the photo row still names it.
 - Items cut from one photo share its original. It is deleted only when the `items` table shows that no other item
   of the user has it (`StorageService.sources_no_item_uses`) and no photo of an unfinished import needs it
   (`SocialImportJobStore.list_needed_sources`); if either cannot be read, the file stays. Account deletion removes

@@ -1,6 +1,6 @@
 # Tech debt tracker
 
-Last updated: 2026-12-25 (TD-030–TD-163)
+Last updated: 2026-12-27 (TD-030–TD-165)
 
 | ID | Item | Severity | Domain | Notes |
 |----|------|----------|--------|-------|
@@ -177,7 +177,7 @@ Last updated: 2026-12-25 (TD-030–TD-163)
 | TD-161 | Translations were never read by native speakers | medium | i18n | Malayalam looks worst. `ca` and `ms` are almost untranslated on the web. The filter texts added in December 2026 are unreviewed too |
 | TD-162 | The backend test database double accepts some things production refuses | low | backend | `is_(col, False)` matches every row that is not NULL, unknown operators inside `or_` count as false, RPC parameters are not checked for JSON, and columns that were not selected are still returned. No app code depends on one today (review 2026-12-25) |
 | TD-163 | Three edit paths lose or repeat work | low | backend, mobile | `PATCH` of an import item drops `null`, so a cleared name comes back (`backend/app/api/v1/social_import.py`). The mobile outfit form sends new photos again when a later one fails (`outfit_edit_page.dart`). A failed download of the sign-in keys answers 401, not 503 (`backend/app/core/security.py`). Found by reading, 2026-12-25 |
-| TD-164 | Expired social import logins are found by a full table scan | low | backend | `SocialAuthService.cleanup_expired_sessions` filters `social_import_auth_sessions` on `expires_at` alone; the only index starts with `user_id`. It runs at startup and with each import. The table stays small, because an import deletes its row when it ends. Add an index on `expires_at` with the next migration (pull request 40 review) |
+| TD-164 | Expired social import logins are found by a full table scan | low | backend | `SocialAuthService.cleanup_expired_sessions` filters `social_import_auth_sessions` on `expires_at` alone; the index that holds it starts with `user_id` (`idx_social_import_auth_sessions_user_expires`), so it does not help. The cleanup runs at startup, when an import run starts, and when a stored login has expired. The table stays small, because an import deletes its row when it ends. Add an index on `expires_at` with the next migration (pull request 40 review) |
 | TD-165 | A scan stopped during its upload can still run on the server | low | mobile | `JobStart.run` cancels the job once its id arrives. If that one request fails, nothing repeats it: the job finishes on its own and uses its quota (`flutter/lib/core/network/job_start.dart`, pull request 40 review) |
 
 ## Process
