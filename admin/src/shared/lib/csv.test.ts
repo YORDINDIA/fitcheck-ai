@@ -69,8 +69,8 @@ describe('buildCsv', () => {
     expect(csv).toBe('\uFEFFn,b,e,u\r\n-5,false,,')
   })
 
-  it('never exports a formula and always round-trips', async () => {
-    await fc.assert(
+  it('never exports a formula and always round-trips', () => {
+    fc.assert(
       fc.property(
         fc.array(fc.tuple(cellText, cellText), { minLength: 1, maxLength: 5 }),
         cellText,
