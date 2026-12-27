@@ -68,3 +68,12 @@ jobs:
 
       - name: Test
         run: flutter test --exclude-tags golden
+
+      # The runner's clock is UTC, where reading a server time as local time
+      # goes unnoticed. These tests only bite in another zone.
+      - name: Test server times away from UTC
+        run: |
+          for zone in America/New_York Australia/Sydney; do
+            echo "== $zone"
+            TZ=$zone flutter test test/core/utils/server_timestamp_test.dart
+          done
