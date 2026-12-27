@@ -80,6 +80,8 @@ def test_temp_source_extraction(script):
 def test_age_hours_round_trips(script):
     assert script.age_hours(NOW - timedelta(hours=3, minutes=15), NOW) == 3.25
     assert script.age_hours(None, NOW) is None
+    # is_old_enough() reads a time without a zone as UTC; so must the audit.
+    assert script.age_hours((NOW - timedelta(hours=2)).replace(tzinfo=None), NOW) == 2
 
 
 # --------------------------------------------------------------------------- #

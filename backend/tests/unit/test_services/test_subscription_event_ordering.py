@@ -446,6 +446,12 @@ async def test_repeated_notification_does_not_undo_the_conversion_script(monkeyp
     await LATE_RENEWAL(db)
     assert _plan(db) == "free"
 
+    # Accounts converted before 2026-12 still carry the product id.
+    db.rows["subscriptions"][0]["billing_product_id"] = "converted_earlier"
+    assert script.main() == 0
+    await LATE_RENEWAL(db)
+    assert _plan(db) == "free"
+
 
 # --- banked referral months ---------------------------------------------------
 

@@ -32,6 +32,7 @@ async def fetch_connection_by_provider(db: Any, user_id: Any, provider: str) -> 
         .eq("user_id", user_id)
         .eq("provider", provider)
         .order("created_at")
+        .order("id")
         .limit(1)
         .maybe_single()
         .execute

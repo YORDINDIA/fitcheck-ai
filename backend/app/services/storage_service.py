@@ -1686,7 +1686,7 @@ class StorageService:
             }
         """
         backend = get_storage_backend()
-        objects = await backend.scan_keys(prefix="", max_pages=max_pages)
+        objects, truncated = await backend.scan_keys(prefix="", max_pages=max_pages)
         temp = [
             o
             for o in objects
@@ -1704,7 +1704,7 @@ class StorageService:
             "oldest": oldest,
             "newest": newest,
             "items": temp,
-            "truncated": len(objects) >= max_pages * 1000,
+            "truncated": truncated,
         }
 
     @staticmethod

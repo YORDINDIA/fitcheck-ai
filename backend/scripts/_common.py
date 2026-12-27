@@ -54,9 +54,14 @@ def _fmt_bytes(value: int) -> str:
 
 
 def age_hours(modified: Optional[datetime], now: datetime) -> Optional[float]:
-    """Age of an object in hours (2 decimals), or None when it is unknown."""
+    """Age of an object in hours (2 decimals), or None when it is unknown.
+
+    A time without a zone is UTC, as in ``storage_cleanup.is_old_enough``.
+    """
     if modified is None:
         return None
+    if modified.tzinfo is None:
+        modified = modified.replace(tzinfo=timezone.utc)
     return round((now - modified).total_seconds() / 3600.0, 2)
 
 

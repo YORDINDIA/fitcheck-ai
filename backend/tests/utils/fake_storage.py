@@ -79,9 +79,10 @@ class FakeS3Backend:
         self.list_calls.append(prefix)
         return []
 
-    async def scan_keys(self, prefix: str = "", max_pages: int = 50) -> List[dict]:
+    async def scan_keys(self, prefix: str = "", max_pages: int = 50) -> tuple:
         self.scan_calls.append((prefix, max_pages))
-        return [o for o in self.objects if o.get("key", "").startswith(prefix)]
+        found = [o for o in self.objects if o.get("key", "").startswith(prefix)]
+        return found[: max_pages * 1000], len(found) > max_pages * 1000
 
     async def close(self) -> None:
         self.closed = True

@@ -293,7 +293,7 @@ class S3StorageBackend:
 
     async def scan_keys(
         self, prefix: str = "", *, max_pages: int = 50
-    ) -> List[dict]:
+    ) -> tuple[List[dict], bool]:
         """List object keys with size/last-modified metadata, bounded by pages.
 
         Each page yields up to ~1000 keys (``PageSize``). Scanning stops after
@@ -301,12 +301,14 @@ class S3StorageBackend:
         bucket (a bucket can hold millions of objects; admin ops endpoints use
         this to sample the ``tmp/`` previews under user folders).
 
-        Returns a list of ``{"key", "size", "last_modified"}`` dicts.
+        Returns the ``{"key", "size", "last_modified"}`` dicts, and whether the
+        bucket holds more. Only the store knows that: a page can be short.
         """
         client = await self._get_client()
         out: List[dict] = []
         paginator = client.get_paginator("list_objects_v2")
         pages = 0
+        truncated = False
         async for page in paginator.paginate(
             Bucket=self.bucket,
             Prefix=prefix,
@@ -322,8 +324,9 @@ class S3StorageBackend:
                     }
                 )
             if pages >= max_pages:
+                truncated = bool(page.get("IsTruncated"))
                 break
-        return out
+        return out, truncated
 
     async def close(self) -> None:
         """Release the aioboto3 client at app shutdown (idempotent)."""

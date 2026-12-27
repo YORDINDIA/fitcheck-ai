@@ -548,8 +548,10 @@ async def social_import_events(
                     # Only locally-generated events (e.g. stream_overflow) lack
                     # a DB id; emitting "None" would poison the client's
                     # Last-Event-ID and 422 the int query param on reconnect.
+                    # Never lower than an id already sent: the client resumes
+                    # after the last one it saw.
                     if event.get("id") is not None:
-                        payload["id"] = str(event["id"])
+                        payload["id"] = str(max_replayed_id)
                     yield payload
                     if event["type"] in _TERMINAL_SSE_EVENTS:
                         break

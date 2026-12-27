@@ -178,6 +178,19 @@ async def test_connect_updates_an_existing_connection():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ids", [("conn-1", "conn-2"), ("conn-2", "conn-1")])
+async def test_connect_settles_on_the_same_row_of_two_made_at_once(ids):
+    rows = [{**_connection(row_id), "created_at": "2026-01-01T00:00:00"} for row_id in ids]
+    result = await calendar_module.connect_calendar(
+        CalendarConnectRequest(provider="google", auth_code="new-code"),
+        user_id=USER_ID,
+        user_email="new@example.com",
+        db=FakeDB(rows={"calendar_connections": rows}),
+    )
+    assert result["data"]["id"] == "conn-1"
+
+
+@pytest.mark.asyncio
 async def test_connect_rejects_an_unknown_provider():
     with pytest.raises(ValidationError) as exc:
         await calendar_module.connect_calendar(

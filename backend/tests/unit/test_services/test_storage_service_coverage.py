@@ -639,7 +639,7 @@ async def test_list_temp_objects_flags_truncation():
     backend = FakeS3Backend(objects=objects)
     with patch.object(storage_module, "get_storage_backend", return_value=backend):
         result = await StorageService.list_temp_objects(max_pages=0)
-    # With a zero page cap every scan looks truncated.
+    # The one object is beyond a zero page cap.
     assert result["truncated"] is True
 
 

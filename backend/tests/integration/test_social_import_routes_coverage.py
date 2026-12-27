@@ -489,7 +489,9 @@ async def _stream(fake_db, **kwargs):
 @pytest.mark.asyncio
 async def test_events_are_sent_once_when_published_during_the_replay(monkeypatch, fake_db):
     """Event 9 is in the replay and in the live queue. Event 8 committed late:
-    it missed the replay although its id is lower, so it must still be sent."""
+    it missed the replay although its id is lower, so it must still be sent. It
+    carries id 9: a client resumes after the last id it saw, and 8 would make
+    the server repeat event 9."""
     _enable_social_import(monkeypatch)
     fake_db.rows["social_import_jobs"] = [_job_row()]
     _patch_service(monkeypatch, SimpleNamespace(get_status=AsyncMock(return_value=_status_payload())))
@@ -508,7 +510,12 @@ async def test_events_are_sent_once_when_published_during_the_replay(monkeypatch
 
     chunks = await _stream(fake_db)
 
-    assert [chunk.get("id") for chunk in chunks] == [None, "9", "8", "10"]
+    assert [(chunk["event"], chunk.get("id")) for chunk in chunks] == [
+        ("connected", None),
+        ("job_updated", "9"),
+        ("photo_approved", "9"),
+        ("job_completed", "10"),
+    ]
 
 
 @pytest.mark.asyncio

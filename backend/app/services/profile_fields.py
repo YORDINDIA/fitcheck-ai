@@ -13,6 +13,10 @@ from app.core.storage_keys import percent_decoded
 FULL_NAME_MAX_LENGTH = 255  # public.users.full_name is VARCHAR(255), migration 001
 
 
+def _first_text(*values: Any) -> Optional[str]:
+    return next((value for value in values if isinstance(value, str) and value), None)
+
+
 def profile_fields_from_metadata(
     user_metadata: Optional[Mapping[str, Any]],
     *,
@@ -22,14 +26,15 @@ def profile_fields_from_metadata(
     """Return ``(full_name, avatar_url)`` for a new profile row.
 
     Explicit values win over provider metadata. An empty value falls through to
-    the next source. Google sends ``name`` and ``picture`` where other providers
+    the next source, and so does one that is not text: providers fill the
+    metadata, so any JSON type can stand there. Google sends ``name`` and ``picture`` where other providers
     send ``full_name`` and ``avatar_url``. A missing avatar stays ``None``. The
     name is cut to its column width. The avatar URL is kept whole, or left out
     when the storage cleanup could not read it.
     """
     metadata = user_metadata or {}
-    name = full_name or metadata.get("full_name") or metadata.get("name") or ""
-    picture = avatar_url or metadata.get("avatar_url") or metadata.get("picture")
+    name = _first_text(full_name, metadata.get("full_name"), metadata.get("name")) or ""
+    picture = _first_text(avatar_url, metadata.get("avatar_url"), metadata.get("picture"))
     try:
         percent_decoded(picture or "")
     except ValueError:

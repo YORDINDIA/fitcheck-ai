@@ -514,12 +514,15 @@ async def test_scan_keys_maps_metadata_and_breaks_at_max_pages(monkeypatch):
                 {"Key": "k2"},
             ]
         },
-        {"Contents": [{"Key": "k3", "Size": 5, "LastModified": None}]},
+        {"Contents": [{"Key": "k3", "Size": 5, "LastModified": None}], "IsTruncated": False},
     )
     _install_fake_session(monkeypatch, client)
     backend = S3StorageBackend()
 
-    scanned = await backend.scan_keys(prefix="tmp/", max_pages=2)
+    scanned, truncated = await backend.scan_keys(prefix="tmp/", max_pages=2)
+
+    # The page limit was reached, but it was also the last page.
+    assert truncated is False
 
     # Both pages scanned (pages < max_pages after the first), then the
     # max_pages guard fired at the second page boundary.
@@ -536,13 +539,16 @@ async def test_scan_keys_maps_metadata_and_breaks_at_max_pages(monkeypatch):
 async def test_scan_keys_halts_at_max_pages(monkeypatch):
     client = _fake_client()
     client.get_paginator.return_value = _paginator_for(
-        {"Contents": [{"Key": "k1", "Size": 1, "LastModified": None}]},
+        {"Contents": [{"Key": "k1", "Size": 1, "LastModified": None}], "IsTruncated": True},
         {"Contents": [{"Key": "k2", "Size": 2, "LastModified": None}]},
     )
     _install_fake_session(monkeypatch, client)
     backend = S3StorageBackend()
 
-    scanned = await backend.scan_keys(max_pages=1)
+    scanned, truncated = await backend.scan_keys(max_pages=1)
+
+    # A page may hold fewer than 1000 keys, so the count cannot tell.
+    assert truncated is True
 
     assert [entry["key"] for entry in scanned] == ["k1"]
 
@@ -556,7 +562,9 @@ async def test_scan_keys_exhausts_paginator_naturally(monkeypatch):
     _install_fake_session(monkeypatch, client)
     backend = S3StorageBackend()
 
-    scanned = await backend.scan_keys()
+    scanned, truncated = await backend.scan_keys()
+
+    assert truncated is False
 
     assert [entry["key"] for entry in scanned] == ["k1"]
 
