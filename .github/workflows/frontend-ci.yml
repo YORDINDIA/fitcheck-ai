@@ -12,12 +12,16 @@ on:
       - 'frontend/**'
       # frontend/src/lib/__tests__/widget-openai.test.ts covers widgets/src.
       - 'widgets/**'
+      - 'backend/app/mcp/static/**'
+      - '.github/workflows/frontend-ci.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'frontend/**'
       - 'widgets/**'
+      - 'backend/app/mcp/static/**'
+      - '.github/workflows/frontend-ci.yml'
 
 jobs:
   lint-and-build:
@@ -73,3 +77,7 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # The backend serves the committed bundles, not this build.
+      - name: Check that the committed bundles are current
+        run: test -z "$(git status --porcelain -- ../backend/app/mcp/static)"
