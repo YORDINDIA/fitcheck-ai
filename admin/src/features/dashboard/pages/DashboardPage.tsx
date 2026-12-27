@@ -17,7 +17,7 @@ import {
 } from '@/features/dashboard/api/dashboard'
 import { normalizeError } from '@/shared/api/errors'
 import type { AdminFunnelResponse } from '@/shared/api/schemaTypes'
-import { useOpsHealthQuery } from '@/shared/hooks/useOpsHealthQuery'
+import { OPS_HEALTH_KEY, useOpsHealthQuery } from '@/shared/hooks/useOpsHealthQuery'
 import { formatMoney, formatNumber, relativeTimeValue } from '@/shared/lib/formatters'
 import { pickArray, pickNumber, pickString, type JsonRecord } from '@/shared/lib/json'
 import { Badge } from '@/shared/ui/badge'
@@ -116,6 +116,7 @@ export function DashboardPage() {
 
   const handleRefresh = (): void => {
     void queryClient.invalidateQueries({ queryKey: dashboardKeys.all })
+    void queryClient.invalidateQueries({ queryKey: OPS_HEALTH_KEY })
   }
 
   const overviewData = overview.data as unknown as JsonRecord | undefined
@@ -234,7 +235,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header with title + updated-ago + Refresh that invalidates dashboardKeys.all */}
+      {/* Header with title + updated-ago + Refresh of every card */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-baseline gap-3">
           <h1 className="text-lg font-bold tracking-tight text-ink">{t('title')}</h1>

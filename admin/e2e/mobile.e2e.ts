@@ -21,14 +21,16 @@ function expectNoDocumentOverflow(page: Page) {
     .toBe(true)
 }
 
-/** Labels of tabs that stick out of the page or of their own tab strip. */
+/** Labels of tabs that are hidden or stick out of the page or of their own tab strip. */
 function clippedTabs(page: Page): Promise<string[]> {
-  return page.getByRole('tab').evaluateAll((tabs) =>
+  // Not getByRole: it leaves out hidden tabs.
+  return page.locator('[role="tab"]').evaluateAll((tabs) =>
     tabs
       .filter((tab) => {
         const box = tab.getBoundingClientRect()
         const strip = tab.closest('[role="tablist"]')!.getBoundingClientRect()
         return (
+          !tab.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
           box.left < strip.left - 1 ||
           box.right > Math.min(strip.right, window.innerWidth) + 1 ||
           box.bottom > strip.bottom + 1

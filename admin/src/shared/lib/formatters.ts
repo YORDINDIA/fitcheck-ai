@@ -39,14 +39,16 @@ export function relativeTime(iso: string | null | undefined): string {
 
 const moneyFormatterCache = new Map<string, Intl.NumberFormat>()
 
-function moneyFormatter(currency: string): Intl.NumberFormat {
-  const cached = moneyFormatterCache.get(currency)
+function moneyFormatter(currency: string, maxDigits?: number): Intl.NumberFormat {
+  const key = `${currency}:${maxDigits ?? ''}`
+  const cached = moneyFormatterCache.get(key)
   if (cached) return cached
   const formatter = new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency,
+    maximumFractionDigits: maxDigits,
   })
-  moneyFormatterCache.set(currency, formatter)
+  moneyFormatterCache.set(key, formatter)
   return formatter
 }
 
@@ -73,7 +75,9 @@ function invoiceMinorUnit(currency: string): number {
 /** Format an amount in the currency's minor unit, as Stripe reports it (1999 USD → "$19.99"). */
 export function formatMinorMoney(amount: number, currency: string): string {
   const code = currency.toUpperCase()
-  return formatMoney(amount / 10 ** invoiceMinorUnit(code), code)
+  const digits = invoiceMinorUnit(code)
+  // Without the digits, Intl rounds a currency that Stripe divides further than ISO does.
+  return moneyFormatter(code, digits).format(amount / 10 ** digits)
 }
 
 const numberFormatter = new Intl.NumberFormat('en-US')

@@ -64,7 +64,8 @@ describe('SubscriptionsPage', () => {
     const statuses = ['active', 'trial', 'past_due', 'cancelled', 'refunded']
     const rows = plans.flatMap((plan) =>
       statuses.flatMap((status) =>
-        [true, false].flatMap((cancels) =>
+        // null: the store has not said whether it renews.
+        [true, false, null].flatMap((cancels) =>
           ['sub_stripe', null].map((stripeId) => {
             const renews =
               plan !== null &&
@@ -83,7 +84,7 @@ describe('SubscriptionsPage', () => {
                 cancel_at_period_end: cancels,
                 stripe_subscription_id: stripeId,
               },
-              shown: cancels ? 'Ends' : renews ? 'Renews' : '—',
+              shown: cancels ? 'Ends' : renews && cancels === false ? 'Renews' : '—',
             }
           }),
         ),

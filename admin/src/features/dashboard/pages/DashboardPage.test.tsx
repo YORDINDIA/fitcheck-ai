@@ -140,6 +140,27 @@ describe('DashboardPage', () => {
     expect(healthCalls).toBe(2)
   })
 
+  it('Refresh asks for the server health again too', async () => {
+    authedAs(['*'])
+    let healthCalls = 0
+    server.use(
+      http.get('*/api/v1/admin/ops/health', () => {
+        healthCalls += 1
+        return HttpResponse.json({ error: 'down', code: 'HTTP_ERROR' }, { status: 404 })
+      }),
+      ...createDashboardHandlers(),
+      ...createAuditHandlers().handlers,
+    )
+    renderWithProviders(<DashboardPage />)
+    await screen.findByText('Signups (7 days)')
+    await screen.findByRole('alert')
+    const before = healthCalls
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh' }))
+
+    await waitFor(() => expect(healthCalls).toBeGreaterThan(before))
+  })
+
   it('shows no endless skeleton for roles without ops.read', async () => {
     authedAs(['dashboards.read'])
     server.use(...createDashboardHandlers(), ...createAuditHandlers().handlers)

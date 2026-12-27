@@ -31,6 +31,8 @@ describe('formatMinorMoney', () => {
     // No subdivision, but Stripe still reports hundredths.
     ['UGX', 500000, 'UGX 5,000'],
     ['ISK', 500000, 'ISK 5,000'],
+    ['UGX', 500050, 'UGX 5,000.5'],
+    ['IQD', 1999, 'IQD 1.999'],
   ])('reads %s amounts in the unit Stripe reports', (currency, amount, shown) => {
     expect(formatMinorMoney(amount, currency).replace(/\u00a0/g, ' ')).toBe(shown)
   })

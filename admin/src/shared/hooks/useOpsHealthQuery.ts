@@ -5,6 +5,8 @@ import type { components } from '@/shared/api/schema'
 import { usePermission } from '@/shared/hooks/usePermission'
 import { QUERY_STALE_TIMES } from '@/shared/lib/constants'
 
+export const OPS_HEALTH_KEY = ['ops', 'health'] as const
+
 /**
  * GET /api/v1/admin/ops/health, polled every 60s. The Topbar pill and the
  * dashboard's health card share this query.
@@ -12,7 +14,7 @@ import { QUERY_STALE_TIMES } from '@/shared/lib/constants'
 export function useOpsHealthQuery() {
   const { can } = usePermission()
   return useQuery({
-    queryKey: ['ops', 'health'],
+    queryKey: OPS_HEALTH_KEY,
     queryFn: () =>
       apiGet<components['schemas']['AdminOpsHealthResponse']>('/api/v1/admin/ops/health'),
     refetchInterval: 60_000,

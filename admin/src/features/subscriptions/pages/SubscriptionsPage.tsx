@@ -82,6 +82,8 @@ function rowProvider(row: AdminSubscriptionListItem): 'stripe' | 'apple' | 'goog
 /** What happens at the end of the period; null when nothing is billed again. */
 function renewalOf(row: AdminSubscriptionListItem): 'ends' | 'renews' | null {
   if (row.cancel_at_period_end) return 'ends'
+  // Null: the store has not said.
+  if (row.cancel_at_period_end == null) return null
   if (!(PLAN_TYPES as readonly unknown[]).includes(row.plan_type)) return null
   // A promo or referral trial has no subscription behind it and simply runs out.
   if (row.status === 'trial') return stringField(row, 'stripe_subscription_id') ? 'renews' : null
