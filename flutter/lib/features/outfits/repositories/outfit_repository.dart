@@ -74,7 +74,8 @@ class OutfitRepository {
   }
 
   /// Update outfit. [changes] is the request body: a field it leaves out
-  /// keeps its value, a null clears it.
+  /// keeps its value, a null clears it. The API ignores a null for a field that
+  /// always has a value (name, items, flags).
   Future<OutfitModel> updateOutfit(
     String outfitId,
     Map<String, Object?> changes,

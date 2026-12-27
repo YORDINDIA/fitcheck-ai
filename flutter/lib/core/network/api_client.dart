@@ -287,7 +287,7 @@ class ApiClient {
     );
   }
 
-  /// Multipart bodies are up to [AppConstants.maxFileSize] and can crawl on a
+  /// Multipart bodies are up to `ImageUtils.maxFileSize` and can crawl on a
   /// mobile link, so uploads never run on the base CRUD timeouts.
   static Options get _uploadOptions => Options(
     sendTimeout: ApiConstants.aiSendTimeout,

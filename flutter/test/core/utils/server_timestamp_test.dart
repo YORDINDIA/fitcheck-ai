@@ -1,4 +1,5 @@
 import 'package:fitcheck_ai/core/utils/date_utils.dart';
+import 'package:fitcheck_ai/core/utils/server_timestamp.dart';
 import 'package:fitcheck_ai/features/auth/models/user_model.dart';
 import 'package:fitcheck_ai/features/calendar/models/calendar_connection_model.dart';
 import 'package:fitcheck_ai/features/calendar/models/calendar_event_model.dart';
@@ -135,6 +136,25 @@ void main() {
       }
     });
   }
+
+  test('a time the device clock skips in spring is read as it is', () {
+    // Local parsing moves 02:30 to 03:30 where the clock jumps on that day:
+    // New York, London and Sydney. Only bites with TZ set, as said above.
+    for (final (month, day, hour) in [(3, 8, 2), (3, 29, 1), (10, 4, 2)]) {
+      final instant = DateTime.utc(2026, month, day, hour, 30);
+      expect(serverTimestamp(wire(instant)), instant);
+      expect(
+        serverTimestamp(wire(instant).replaceFirst('T', ' ')),
+        instant,
+      );
+    }
+    expect(serverTimestamp('2026-12-24'), DateTime.utc(2026, 12, 24));
+    expect(
+      serverTimestamp('2026-12-24T10:00:00+05:30'),
+      DateTime.utc(2026, 12, 24, 4, 30),
+    );
+    expect(serverTimestamp('soon'), isNull);
+  });
 
   test('worn a moment ago says Today at any hour of the device day', () {
     // 08:00 in Sydney is still the previous day in UTC.

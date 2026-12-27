@@ -9,8 +9,14 @@
 /// a calendar day has no zone, and reading it as UTC shows the day before to
 /// everyone west of Greenwich.
 DateTime? serverTimestamp(Object? value) {
-  final parsed = DateTime.tryParse(value?.toString() ?? '');
+  final text = value?.toString() ?? '';
+  final parsed = DateTime.tryParse(text);
   if (parsed == null || parsed.isUtc) return parsed;
+  // Read as UTC from the start: local parsing moves a time that the device
+  // clock skips in spring.
+  final utc = DateTime.tryParse('${text}Z');
+  if (utc != null) return utc;
+  // A date alone takes no `Z`.
   return DateTime.utc(
     parsed.year,
     parsed.month,
